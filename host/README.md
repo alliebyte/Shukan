@@ -9,7 +9,9 @@ Loads Mihon extension jars and executes source calls inside the embedded Java 17
 
 ```bash
 cd host
-JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./contract-tests.sh /opt/homebrew/opt/openjdk@21/bin/java
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
+./gradlew printContractTestPaths     # once online on a fresh checkout to populate Gradle cache
+./contract-tests.sh /opt/homebrew/opt/openjdk@21/bin/java
 ./contract-tests.sh openj9           # same suite on embedded OpenJ9
 ./contract-tests.sh --record         # record fixtures into ../docs/bridge-fixtures (review diff!)
 ./shim-tests.sh openj9               # graphics/text/QuickJs native shim tests
