@@ -191,6 +191,8 @@ struct SeriesView: View {
         }
         .navigationTitle(details.title)
         .navigationBarTitleDisplayMode(.inline)
+        .contentMargins(.top, 12, for: .scrollContent)
+        .listSectionSpacing(12)
         .refreshable { await model.refresh() }
         .task { model.start() }
         .onChange(of: model.phase) {
@@ -415,7 +417,7 @@ struct SeriesView: View {
         } header: {
             if model.hasLoaded, let primaryAction {
                 chapterControlsBar(primaryAction: primaryAction)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 10, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
             }
         }
     }
