@@ -290,7 +290,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator";
-				MARKETING_VERSION = 0.1.4;
+				MARKETING_VERSION = 0.1;
 				OTHER_LDFLAGS = (
 					"-lopenj9-runtime",
 					"-Wl,-export_dynamic",
@@ -349,7 +349,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator";
-				MARKETING_VERSION = 0.1.4;
+				MARKETING_VERSION = 0.1;
 				OTHER_LDFLAGS = (
 					"-lopenj9-runtime",
 					"-Wl,-export_dynamic",
