@@ -2,9 +2,7 @@
 //  SettingsView.swift
 //  Shukan
 //
-//  The Settings sheet. Each setting arrives with the feature it controls; so far Search (where
-//  the search bar sits) and Extensions (adult content). The Developer section holds the bridge diagnostics until the App Store
-//  release (M27).
+//  Settings arrive with the features they control.
 //
 
 import SwiftUI
@@ -20,6 +18,12 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section {
+                    NavigationLink("Appearance") {
+                        List {
+                            NavigationLink("App Icon") { AppIconView() }
+                        }
+                        .navigationTitle("Appearance")
+                    }
                     NavigationLink("Library") { LibrarySettingsView() }
                     NavigationLink("Search") {
                         SearchSettingsView()

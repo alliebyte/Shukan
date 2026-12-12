@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="1024" height="1024" viewBox="0 0 1024 1024">
+<g id="layer-01-Background" inkscape:groupmode="layer" inkscape:label="01-Background">
+<defs><linearGradient id="sky-1" gradientUnits="userSpaceOnUse" x1="224.45" y1="-104.64" x2="799.55" y2="1128.64"><stop offset="0.0" stop-color="#fff6df"/><stop offset="0.0625" stop-color="#fff5db"/><stop offset="0.125" stop-color="#fef3d7"/><stop offset="0.1875" stop-color="#fdf1d3"/><stop offset="0.25" stop-color="#fdefcf"/><stop offset="0.3125" stop-color="#fcedcb"/><stop offset="0.375" stop-color="#fbecc7"/><stop offset="0.4375" stop-color="#fbeac3"/><stop offset="0.5" stop-color="#fae8bf"/><stop offset="0.5625" stop-color="#f8e5ba"/><stop offset="0.625" stop-color="#f8e3b6"/><stop offset="0.6875" stop-color="#f7e2b2"/><stop offset="0.75" stop-color="#f6e0ae"/><stop offset="0.8125" stop-color="#f6deaa"/><stop offset="0.875" stop-color="#f5dca6"/><stop offset="0.9375" stop-color="#f4daa2"/><stop offset="1.0" stop-color="#f4d99e"/></linearGradient></defs>
+<path fill="url(#sky-1)" d="M0 0H1024V1024H0Z"/>
+</g>
+
+</svg>

@@ -47,6 +47,12 @@
     "Address" : {
 
     },
+    "App Icon" : {
+
+    },
+    "Appearance" : {
+
+    },
     "Apply" : {
 
     },
@@ -116,6 +122,9 @@
     "Completed" : {
 
     },
+    "Couldn’t change the app icon" : {
+
+    },
     "Couldn't install %@" : {
 
     },
@@ -156,6 +165,9 @@
 
     },
     "Couldn't update %@" : {
+
+    },
+    "Crescent" : {
 
     },
     "Default" : {
@@ -505,6 +517,9 @@
     "Paste the repository's address. Shūkan only adds repositories whose extensions are signed." : {
 
     },
+    "Please try again later." : {
+
+    },
     "Popular" : {
 
     },
@@ -695,6 +710,9 @@
     "Status: %@" : {
 
     },
+    "Sunrise" : {
+
+    },
     "Tap to cycle between Ignore, Include and Exclude" : {
 
     },
@@ -831,6 +849,9 @@
 
     },
     "This version is already installed." : {
+
+    },
+    "Tide Seal" : {
 
     },
     "Title" : {

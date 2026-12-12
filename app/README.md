@@ -127,9 +127,11 @@ uses publication status. Category membership is many-to-many and removing a cate
 
 ## App icon
 
-`Shukan/Assets.xcassets/AppIcon.appiconset/AppIcon.png` is a placeholder (yellowish paper, 週刊
-stacked at the top right in black, a red rule beside it) until the real icon in milestone M23.
-Regenerate it with `../tools/make-app-icon.swift` (the file lists the command).
+Edit Sunrise (primary), TideSeal and Crescent in Icon Composer. Keep the full 1024 × 1024
+SVG artboards aligned within each document. After changing a design, export its default
+iOS rendition at 180 × 180 pixels to the matching Preview image set in Assets.xcassets.
+Settings reads the active icon from UIKit. Sunrise uses the system default (nil).
+
 
 ## Release builds
 
