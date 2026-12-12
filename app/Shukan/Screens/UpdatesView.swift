@@ -30,8 +30,6 @@ struct UpdatesView: View {
     @State private var selectedSeries: SeriesRoute?
     @State private var showingSettings = false
     @State private var confirmingClear = false
-    @State private var openingEntryID: UUID?
-    @State private var openTask: Task<Void, Never>?
 
     private struct DaySection: Identifiable {
         let day: Date
@@ -147,13 +145,12 @@ struct UpdatesView: View {
             }
             .onDisappear {
                 updater.isViewingUpdatesTab = false
-                openTask?.cancel()
-                openTask = nil
-                openingEntryID = nil
             }
             .navigationDestination(item: $selectedSeries) { route in
-                let entry = libraryEntries.first {
-                    $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
+                let entry = visibleLibraryEntries.first {
+                    $0.sourceID == route.source.id.rawValue
+                        && $0.seriesURL == route.manga.url
+                        && (route.package.isEmpty || $0.package == route.package)
                 }
                 SeriesView(route: route, snapshot: entry?.snapshot, fromLibrary: entry != nil, provider: provider(for: route))
             }
@@ -170,8 +167,13 @@ struct UpdatesView: View {
             .fullScreenCover(item: $reading) { readerRoute in
                 let backend: @Sendable () async throws -> ReaderBackend = if let series = readerRoute.series,
                                                                              !series.package.isEmpty {
-                    { [extensions = library.extensions, package = series.package, source = series.source.id] in
-                        try await extensions.libraryReaderBackend(package: package, source: source)
+                    { [extensions = library.extensions, package = series.package, source = series.source.id,
+                       requestManga = chapterRequestManga(for: series), fallback = series.manga] in
+                        try await extensions.libraryReaderBackend(
+                            package: package,
+                            source: source,
+                            chaptersRequest: (manga: requestManga, fallback: fallback)
+                        )
                     }
                 } else {
                     ReaderBackend.live
@@ -180,8 +182,10 @@ struct UpdatesView: View {
             }
             .confirmationDialog("Clear updates list?", isPresented: $confirmingClear) {
                 Button("Clear Updates", role: .destructive) {
-                    library.clearUpdates()
-                    updater.clearDeliveredUpdateNotifications()
+                    if library.clearUpdates() {
+                        updater.clearUnseenDiscoveries()
+                        updater.clearDeliveredUpdateNotifications()
+                    }
                 }
             } message: {
                 Text("Your library series and reading progress will stay.")
@@ -304,16 +308,11 @@ struct UpdatesView: View {
             Button {
                 openChapterOrSeries(entry)
             } label: {
-                UpdateRowDetails(
-                    entry: entry,
-                    progress: progress,
-                    isOpening: openingEntryID == entry.uuid
-                )
+                UpdateRowDetails(entry: entry, progress: progress)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(openingEntryID == entry.uuid)
             .accessibilityHint(Text("Opens the chapter in the reader"))
         }
         .padding(.vertical, 2)
@@ -398,84 +397,31 @@ struct UpdatesView: View {
 
     private func openChapterOrSeries(_ entry: UpdateEntry) {
         guard let route = entry.route else { return }
-        guard let fallbackChapter = entry.chapter else {
-            selectedSeries = route
-            return
-        }
-
-        openTask?.cancel()
-        let targetID = entry.uuid
-        let targetChapterURL = entry.chapterURL
-        let seriesTitle = entry.seriesTitle
-        let cover = entry.cover
-        let extensions = library.extensions
-        var chapterRequestManga = libraryEntries.first {
-            $0.sourceID == entry.sourceID && $0.seriesURL == entry.seriesURL && $0.package == entry.package
-        }?.snapshot ?? route.manga
-        chapterRequestManga.url = route.manga.url
-        chapterRequestManga.memo = route.manga.memo
-
-        // Fallback chapter list built from known UpdateEntry rows for this series in case offline.
-        let fallbackRows: [ChapterRow] = updates
-            .filter {
-                $0.sourceID == entry.sourceID
-                    && $0.seriesURL == entry.seriesURL
-                    && $0.package == entry.package
-            }
-            .compactMap(\.chapter)
-            .enumerated()
-            .map { ChapterRow(position: $0.offset, chapter: $0.element) }
-
-        openingEntryID = targetID
-        openTask = Task {
-            defer {
-                if openingEntryID == targetID {
-                    openingEntryID = nil
-                }
-            }
-
-            var chapters: [ChapterRow] = []
-            do {
-                let service = try await extensions.libraryService(package: route.package, source: route.source.id)
-                try Task.checkCancellation()
-                let update = try await service.mangaUpdate(
-                    route.source.id,
-                    manga: chapterRequestManga,
-                    chapters: [],
-                    fetchDetails: false,
-                    fetchChapters: true
-                )
-                try Task.checkCancellation()
-                chapters = SeriesDetails(initial: route.manga, update: update).chapters
-            } catch {
-                if Task.isCancelled { return }
-            }
-
-            guard !Task.isCancelled else { return }
-
-            let resolvedChapters: [ChapterRow]
-            let selectedRow: ChapterRow
-            if let matched = chapters.first(where: { $0.chapter.url == targetChapterURL }) {
-                resolvedChapters = chapters
-                selectedRow = matched
-            } else if let matchedFallback = fallbackRows.first(where: { $0.chapter.url == targetChapterURL }) {
-                resolvedChapters = fallbackRows
-                selectedRow = matchedFallback
-            } else {
-                let single = ChapterRow(position: 0, chapter: fallbackChapter)
-                resolvedChapters = [single]
-                selectedRow = single
-            }
-
+        if let row = entry.chapterRow {
+            // Open immediately with the saved chapter so page loading starts right away;
+            // ReaderModel fetches the full source-ordered chapter list in parallel for neighbours.
             reading = ReaderRoute(
                 source: route.source,
-                seriesTitle: seriesTitle,
-                row: selectedRow,
-                chapters: resolvedChapters,
+                seriesTitle: entry.seriesTitle,
+                row: row,
+                chapters: [row],
                 series: route,
-                cover: cover
+                cover: entry.cover
             )
+        } else {
+            selectedSeries = route
         }
+    }
+
+    private func chapterRequestManga(for series: SeriesRoute) -> Manga {
+        var requestManga = visibleLibraryEntries.first {
+            $0.sourceID == series.source.id.rawValue
+                && $0.seriesURL == series.manga.url
+                && (series.package.isEmpty || $0.package == series.package)
+        }?.snapshot ?? series.manga
+        requestManga.url = series.manga.url
+        requestManga.memo = series.manga.memo
+        return requestManga
     }
 
     private func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
@@ -545,7 +491,6 @@ private struct UpdateCoverThumbnail: View {
 private struct UpdateRowDetails: View {
     let entry: UpdateEntry
     let progress: ChapterProgress?
-    var isOpening = false
 
     private var isRead: Bool { progress?.isRead ?? false }
     private var isBookmarked: Bool { progress?.isBookmarked ?? false }
@@ -602,10 +547,7 @@ private struct UpdateRowDetails: View {
 
             Spacer(minLength: 0)
 
-            if isOpening {
-                ProgressView()
-                    .controlSize(.small)
-            } else if isRead {
+            if isRead {
                 Image(systemName: "checkmark")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)

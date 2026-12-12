@@ -547,12 +547,14 @@ import SwiftUI
         route: SeriesRoute,
         details: SeriesDetails,
         expectedRevision: Int? = nil,
+        reconcileStale: Bool = false,
         now: Date = Date()
     ) -> SeriesUpdateCommit {
         if !entry.package.isEmpty && !route.package.isEmpty && entry.package != route.package {
             return .stale
         }
-        if let expectedRevision, entryRevision(for: entry.uuid) != expectedRevision {
+        let isRevisionStale = expectedRevision.map { entryRevision(for: entry.uuid) != $0 } ?? false
+        if isRevisionStale && !reconcileStale {
             return .stale
         }
 
@@ -574,12 +576,27 @@ import SwiftUI
 
         var recorded: [DiscoveredChapter] = []
         let saved = write { context in
-            try entry.update(
-                details,
-                chapterURLs: diff.knownChapterURLs,
-                seenChapterURLs: diff.seenChapterURLs
-            )
-            entry.applyFetchSchedule(schedule)
+            if isRevisionStale {
+                // Reconcile a manual refresh against a newer concurrent commit without overwriting
+                // newer metadata/status or regressing the latest chapter list: merge any newly
+                // discovered chapters into seen history and refresh the schedule if needed.
+                if let seenURLs = diff.seenChapterURLs {
+                    let encoded = try JSONEncoder().encode(seenURLs)
+                    if encoded != entry.seenChapterURLsData {
+                        entry.seenChapterURLsData = encoded
+                    }
+                }
+                if !diff.newChapters.isEmpty || entry.fetchIntervalDays == 0 {
+                    entry.applyFetchSchedule(schedule)
+                }
+            } else {
+                try entry.update(
+                    details,
+                    chapterURLs: diff.knownChapterURLs,
+                    seenChapterURLs: diff.seenChapterURLs
+                )
+                entry.applyFetchSchedule(schedule)
+            }
 
             guard !diff.newChapters.isEmpty else { return }
             let sourceID = entry.sourceID
@@ -627,7 +644,8 @@ import SwiftUI
         }
     }
 
-    func clearUpdates() {
+    @discardableResult
+    func clearUpdates() -> Bool {
         write { context in
             for entry in try context.fetch(FetchDescriptor<UpdateEntry>()) {
                 context.delete(entry)

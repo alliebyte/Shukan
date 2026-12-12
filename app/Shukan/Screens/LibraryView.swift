@@ -23,18 +23,38 @@ extension ExtensionsModel {
     }
 
     /// Binds reader page and deferred image requests to the same package, adult-visibility, and source checks.
-    func libraryReaderBackend(package: String, source: SourceID) async throws -> ReaderBackend {
+    func libraryReaderBackend(
+        package: String,
+        source: SourceID,
+        chaptersRequest: (manga: Manga, fallback: Manga)? = nil
+    ) async throws -> ReaderBackend {
         _ = try await libraryService(package: package, source: source)
         let authorize: @Sendable () async throws -> ExtensionService = { [weak self] in
             guard let self else { throw LibrarySourceUnavailable() }
             return try await self.libraryService(package: package, source: source)
+        }
+        let chaptersLoader: (@Sendable () async throws -> [ChapterRow])? = if let chaptersRequest {
+            {
+                let authorized = try await authorize()
+                let update = try await authorized.mangaUpdate(
+                    source,
+                    manga: chaptersRequest.manga,
+                    chapters: [],
+                    fetchDetails: false,
+                    fetchChapters: true
+                )
+                return SeriesDetails(initial: chaptersRequest.fallback, update: update).chapters
+            }
+        } else {
+            nil
         }
         return ReaderBackend(
             pages: { sourceID, chapter in
                 let authorized = try await authorize()
                 return try await authorized.pages(sourceID, chapter: chapter)
             },
-            images: AuthorizedPageImageProvider(authorize: authorize)
+            images: AuthorizedPageImageProvider(authorize: authorize),
+            chapters: chaptersLoader
         )
     }
 }

@@ -135,12 +135,7 @@ struct SeriesView: View {
         _showingInfo = State(initialValue: !fromLibrary)
         let source = route.source.id.rawValue
         let url = route.manga.url
-        let pkg = route.package
-        if pkg.isEmpty {
-            _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
-        } else {
-            _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url && $0.package == pkg })
-        }
+        _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
         _chapterStates = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
         _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, snapshot: snapshot, provider: provider))
     }
@@ -215,18 +210,14 @@ struct SeriesView: View {
             case .loaded:
                 let target = pendingCommitTarget
                 pendingCommitTarget = nil
-                let entry: LibraryEntry?
-                if let targetID = target?.entryID {
-                    entry = saved.first { $0.uuid == targetID }
-                } else {
-                    entry = saved.first.flatMap { library.entryRevision(for: $0.uuid) == 0 ? $0 : nil }
-                }
-                if let entry {
+                if let targetID = target?.entryID,
+                   let entry = saved.first(where: { $0.uuid == targetID }) {
                     let outcome = library.applySeriesUpdate(
                         entry: entry,
                         route: route,
                         details: details,
-                        expectedRevision: target?.revision
+                        expectedRevision: target?.revision,
+                        reconcileStale: true
                     )
                     if case .saved(let added) = outcome, !added.isEmpty {
                         updater?.recordExternalDiscoveries(added)
@@ -260,11 +251,16 @@ struct SeriesView: View {
                         removing = true
                     }
                     .confirmationDialog("Remove from Library?", isPresented: $removing) {
-                        Button("Remove from Library", role: .destructive) { library.remove(entry) }
+                        Button("Remove from Library", role: .destructive) {
+                            let removedID = entry.uuid
+                            library.remove(entry)
+                            updater?.removeUnseenDiscoveries(forEntryID: removedID)
+                        }
                     }
                 } else {
                     Button("Add to Library", systemImage: "bookmark") {
-                        library.write { context in
+                        var insertedID: UUID?
+                        let added = library.write { context in
                             let chapters = model.hasLoaded ? details.chapters.map(\.chapter) : []
                             let entry = try LibraryEntry(
                                 route: route,
@@ -277,6 +273,11 @@ struct SeriesView: View {
                                 entry.applyFetchSchedule(schedule)
                             }
                             context.insert(entry)
+                            insertedID = entry.uuid
+                        }
+                        // Bind an in-flight load explicitly to the membership just created.
+                        if added, model.phase == .loading, let insertedID {
+                            pendingCommitTarget = (entryID: insertedID, revision: 0)
                         }
                     }
                 }

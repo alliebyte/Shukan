@@ -24,6 +24,7 @@ import UIKit
 
 struct ReaderWebtoon: UIViewControllerRepresentable {
     let model: ReaderModel
+    let chaptersRevision: Int
 
     func makeUIViewController(context: Context) -> WebtoonViewController {
         let controller = WebtoonViewController(model: model)
@@ -32,6 +33,7 @@ struct ReaderWebtoon: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: WebtoonViewController, context: Context) {
+        controller.syncChaptersRevision(chaptersRevision)
         // A jump made outside the strip (the slider) scrolls it to that page.
         controller.follow(model.currentIndex)
     }
@@ -65,16 +67,40 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
     /// True while `step(forward:animated:)` is programmatically scrolling for a tap/VoiceOver turn.
     private var isStepping = false
     private var dismantled = false
+    private var observedChaptersRevision: Int
     /// Distance pulled past either end that, on letting go, opens the chapter further on.
     private let pullDistance: CGFloat = 80
 
     init(model: ReaderModel) {
         self.model = model
+        self.observedChaptersRevision = model.chaptersRevision
         aspects = Array(repeating: nil, count: model.pageCount)
         reportedIndex = model.currentIndex
         // A chapter reached by going back opens at its last page: show that page's end.
         pendingJump = (model.currentIndex, model.startAtEnd)
         super.init(nibName: nil, bundle: nil)
+    }
+
+    func syncChaptersRevision(_ revision: Int) {
+        guard revision != observedChaptersRevision else { return }
+        observedChaptersRevision = revision
+        guard !dismantled, isViewLoaded else { return }
+        let oldTop = topCard
+        let oldBottom = bottomCard
+        let rawAnchor = currentAnchor()
+        oldTop?.removeFromSuperview()
+        oldBottom?.removeFromSuperview()
+        let top = ReaderTransitionView(direction: .previous, model: model)
+        let bottom = ReaderTransitionView(direction: .next, model: model)
+        [top, bottom].forEach(strip.addSubview)
+        topCard = top
+        bottomCard = bottom
+        let mappedAnchor: Anchor? = rawAnchor.map { anchor in
+            if anchor.view === oldTop { return Anchor(view: top, fraction: anchor.fraction) }
+            if anchor.view === oldBottom { return Anchor(view: bottom, fraction: anchor.fraction) }
+            return anchor
+        }
+        layoutStrip(keeping: mappedAnchor)
     }
 
     @available(*, unavailable)

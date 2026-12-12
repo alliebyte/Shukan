@@ -16,6 +16,7 @@ enum AppTab: Hashable {
 
 struct RootView: View {
     @Environment(LibraryUpdateManager.self) private var updater
+    @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @Binding var selectedTab: AppTab
     @State private var showingSettings = false
 
@@ -31,7 +32,7 @@ struct RootView: View {
             Tab("Updates", systemImage: "bell", value: AppTab.updates) {
                 UpdatesView()
             }
-            .badge(updater.unseenUpdatesCount)
+            .badge(updater.visibleUnseenCount(showAdult: showAdult))
             Tab("Browse", systemImage: "globe", value: AppTab.browse) {
                 BrowseView()
             }

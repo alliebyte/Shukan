@@ -26,6 +26,9 @@ import SwiftUI
 struct ReaderBackend: Sendable {
     let pages: @Sendable (SourceID, Chapter) async throws -> [Page]
     let images: any PageImageProvider
+    /// Optional asynchronous loader for the series' full chapter list when opened from a single
+    /// chapter (e.g., UpdatesView) so page loading starts immediately without blocking on neighbours.
+    var chapters: (@Sendable () async throws -> [ChapterRow])? = nil
 
     /// The running host: page lists from the extension, images through the Java provider.
     static let live: @Sendable () async throws -> ReaderBackend = {
@@ -67,6 +70,11 @@ final class ReaderModel {
     let route: ReaderRoute
     /// The open chapter (the route's at first; another one after a chapter change).
     private(set) var chapter: ChapterRow
+    /// The series' chapter list in source order (populated from `route.chapters`, or loaded
+    /// asynchronously via `ReaderBackend.chapters` when opened from a single chapter).
+    private(set) var chapters: [ChapterRow]
+    /// Bumped when `chapters` updates asynchronously so the pager/strip refreshes neighbours.
+    private(set) var chaptersRevision = 0
     private(set) var mode: ReadingMode = .default
     private(set) var phase: Phase = .loading
     private(set) var pageCount = 0
@@ -99,6 +107,7 @@ final class ReaderModel {
     @ObservationIgnored private var onScreenPages: ClosedRange<Int>?
     @ObservationIgnored private var preloader: PagePreloader?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var chaptersTask: Task<Void, Never>?
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
     @ObservationIgnored private var focusTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
@@ -114,6 +123,7 @@ final class ReaderModel {
          store: LibraryStore? = nil) {
         self.route = route
         self.chapter = route.row
+        self.chapters = route.chapters
         self.backend = backend
         self.store = store
         self.isBookmarked = Self.savedProgress(store: store, route: route, chapter: route.row)?.isBookmarked ?? false
@@ -193,7 +203,7 @@ final class ReaderModel {
 
     /// The chapter in `direction` from the open one, if the series has one there.
     func neighbour(_ direction: ChapterDirection) -> ChapterRow? {
-        let rows = route.chapters
+        let rows = chapters
         guard let here = rows.firstIndex(where: { $0.position == chapter.position }),
               let target = ChapterNeighbours.position(direction, from: here, count: rows.count) else { return nil }
         return rows[target]
@@ -204,7 +214,29 @@ final class ReaderModel {
 
     func start() {
         guard !closed, loadTask == nil, phase != .reading else { return }
+        if chapters.count <= 1 && chaptersTask == nil {
+            loadChaptersInBackground()
+        }
         load()
+    }
+
+    private func loadChaptersInBackground() {
+        let backend = self.backend
+        chaptersTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let resolved = try await backend()
+                guard let loader = resolved.chapters else { return }
+                let fetched = try await loader()
+                guard !self.closed, !Task.isCancelled, !fetched.isEmpty else { return }
+                guard let matched = fetched.first(where: { $0.chapter.url == self.chapter.chapter.url }) else { return }
+                self.chapters = fetched
+                self.chapter = matched
+                self.chaptersRevision += 1
+            } catch {
+                // Neighbour list is best-effort; keep reading the opened chapter cleanly.
+            }
+        }
     }
 
     func retry() {
@@ -336,6 +368,8 @@ final class ReaderModel {
         closed = true
         generation += 1
         loadTask?.cancel()
+        chaptersTask?.cancel()
+        chaptersTask = nil
         updatesTask?.cancel()
         decoder.close()
         if let preloader { Task { await preloader.close() } }
