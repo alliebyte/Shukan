@@ -107,6 +107,9 @@
     "Close" : {
 
     },
+    "Collapsed" : {
+
+    },
     "Complete the check to continue" : {
 
     },
@@ -192,6 +195,9 @@
 
     },
     "Exclude" : {
+
+    },
+    "Expanded" : {
 
     },
     "Extensions" : {

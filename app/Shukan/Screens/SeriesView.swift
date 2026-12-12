@@ -109,6 +109,7 @@ struct SeriesView: View {
     @Environment(LibraryStore.self) private var library
     @Query private var saved: [LibraryEntry]
     @State private var showingInfo: Bool
+    @State private var showingAllGenres = false
     @State private var assigning = false
     @State private var removing = false
     private let route: SeriesRoute
@@ -152,10 +153,20 @@ struct SeriesView: View {
                 if !details.genres.isEmpty || details.description != nil {
                     DisclosureGroup("More Info", isExpanded: $showingInfo) {
                         if !details.genres.isEmpty {
-                            info("Genres", text: details.genres.joined(separator: ", "))
+                            Button {
+                                withAnimation { showingAllGenres.toggle() }
+                            } label: {
+                                info("Genres", text: details.genres.joined(separator: ", "))
+                                    .lineLimit(showingAllGenres ? nil : 1)
+                                    .truncationMode(.tail)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityValue(showingAllGenres ? Text("Expanded") : Text("Collapsed"))
                         }
                         if let description = details.description {
-                            info("Description", text: description)
+                            info("Description", text: description).textSelection(.enabled)
                         }
                     }
                 }
@@ -220,7 +231,7 @@ struct SeriesView: View {
     private func info(_ label: LocalizedStringKey, text: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(text).font(.subheadline).textSelection(.enabled)
+            Text(text).font(.subheadline)
         }
     }
 
