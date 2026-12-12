@@ -205,14 +205,17 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
 
     private var maxOffset: CGFloat { max(scrollView.contentSize.height - scrollView.bounds.height, 0) }
 
-    private func setOffset(y: CGFloat, animated: Bool = false) {
+    @discardableResult
+    private func setOffset(y: CGFloat, animated: Bool = false) -> Bool {
         let clamped = min(max(y, 0), maxOffset)
+        let moved = abs(clamped - scrollView.contentOffset.y) > 0.5
         let point = CGPoint(x: scrollView.contentOffset.x, y: clamped)
         if animated {
             scrollView.setContentOffset(point, animated: true)
         } else {
             scrollView.contentOffset = point
         }
+        return moved
     }
 
     private func scroll(toPage index: Int, alignBottom: Bool) {
@@ -321,9 +324,19 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
         updateVisible(userInitiated: interactive)
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { pinnedToEnd = nil }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        pinnedToEnd = nil
+        isStepping = false
+    }
 
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { pinnedToEnd = nil }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        pinnedToEnd = nil
+        isStepping = false
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        isStepping = false
+    }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { strip }
 
@@ -345,26 +358,34 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
     private func step(forward: Bool, animated: Bool) -> Bool {
         guard !dismantled else { return false }
         pinnedToEnd = nil
-        isStepping = true
-        defer { isStepping = false }
         let distance = scrollView.bounds.height * 0.8
         let y = scrollView.contentOffset.y
+        let targetY: CGFloat
         if forward {
             if y >= maxOffset - 1 {
                 guard model.hasNext else { return false }
+                isStepping = false
                 model.open(.next)
                 return true
             }
-            setOffset(y: y + distance, animated: animated)
+            targetY = y + distance
         } else {
             if y <= 1 {
                 guard model.hasPrevious else { return false }
+                isStepping = false
                 model.open(.previous)
                 return true
             }
-            setOffset(y: y - distance, animated: animated)
+            targetY = y - distance
         }
-        if !animated { updateVisible(userInitiated: true) }
+        isStepping = true
+        let moved = setOffset(y: targetY, animated: animated)
+        if !animated {
+            updateVisible(userInitiated: true)
+            isStepping = false
+        } else if !moved {
+            isStepping = false
+        }
         UIAccessibility.post(notification: .pageScrolled,
                              argument: String(localized: "Page \(model.currentIndex + 1) of \(model.pageCount)"))
         return true
