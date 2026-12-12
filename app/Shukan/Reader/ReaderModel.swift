@@ -131,6 +131,15 @@ final class ReaderModel {
     func flushProgress() {
         guard !closed, phase == .reading, pageCount > 0, !suppressProgressUntilMoved,
               case .page(let index) = position else { return }
+        // If final-page completion was already committed (e.g. a short final webtoon page
+        // became visible while the midpoint remained on an earlier page), do not overwrite
+        // that completion with an earlier resume position during a no-movement flush.
+        if let lastRecorded,
+           lastRecorded.chapterURL == chapter.chapter.url,
+           lastRecorded.page == pageCount - 1,
+           lastRecorded.canComplete {
+            return
+        }
         recordProgress(page: index)
     }
 
@@ -214,7 +223,6 @@ final class ReaderModel {
         suppressProgressUntilMoved = false
         switch item {
         case .chapter(let direction):
-            if direction == .next, pageCount > 0 { recordProgress(page: pageCount - 1, forceComplete: true) }
             open(direction)
         case .transition(let direction):
             if direction == .next, pageCount > 0 { recordProgress(page: pageCount - 1, forceComplete: true) }
@@ -273,11 +281,11 @@ final class ReaderModel {
         guard !closed, let target = neighbour(direction) else { return }
         if direction == .next {
             if phase == .reading, pageCount > 0 {
-                recordProgress(page: pageCount - 1, forceComplete: true)
+                guard recordProgress(page: pageCount - 1, forceComplete: true) else { return }
             } else if phase == .empty, let store, let series = route.series {
-                store.setRead(true, sourceID: series.source.id.rawValue,
-                              seriesURL: series.manga.url,
-                              chapterURLs: [chapter.chapter.url])
+                guard store.setRead(true, sourceID: series.source.id.rawValue,
+                                    seriesURL: series.manga.url,
+                                    chapterURLs: [chapter.chapter.url]) else { return }
             }
         } else {
             flushProgress()
@@ -448,15 +456,16 @@ final class ReaderModel {
                                      chapterURL: chapter.chapter.url)
     }
 
-    private func recordProgress(page: Int, forceComplete: Bool = false) {
-        guard let store, let series = route.series, pageCount > 0 else { return }
+    @discardableResult
+    private func recordProgress(page: Int, forceComplete: Bool = false) -> Bool {
+        guard let store, let series = route.series, pageCount > 0 else { return true }
         let clamped = min(max(page, 0), pageCount - 1)
         let chapterURL = chapter.chapter.url
         let canComplete = forceComplete || clamped < pageCount - 1 || (displayedPages.contains(clamped) && isPageVisible(clamped))
         if let lastRecorded, lastRecorded.chapterURL == chapterURL,
            lastRecorded.page == clamped, lastRecorded.count == pageCount,
            lastRecorded.canComplete == canComplete {
-            return
+            return true
         }
         if store.recordReadingProgress(route: series,
                                        seriesTitle: route.seriesTitle,
@@ -466,7 +475,9 @@ final class ReaderModel {
                                        pageCount: pageCount,
                                        canComplete: canComplete) {
             lastRecorded = (chapterURL, clamped, pageCount, canComplete)
+            return true
         }
+        return false
     }
 
     // MARK: The images folder

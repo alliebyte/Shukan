@@ -186,7 +186,7 @@ struct SourceView: View {
         return LazyVGrid(columns: columns, spacing: 16) {
             ForEach(model.mangas, id: \.url) { manga in
                 NavigationLink(value: SeriesRoute(source: model.source, manga: manga, package: package, adult: adult)) {
-                    MangaCell(manga: manga, source: model.source.id, provider: coverProvider)
+                    MangaCell(manga: manga, source: model.source.id, package: package, provider: coverProvider)
                 }
                 .buttonStyle(.plain)
                 .onAppear { model.loadNextIfNeeded(current: manga) }
@@ -229,11 +229,11 @@ enum CoverCache {
 
     /// Fetches one cover through the source's own client (contract D4), downsamples it for
     /// the grid, and always removes the transient file, including on cancellation.
-    static func load(source: SourceID, urlString: String?,
+    static func load(source: SourceID, package: String = "", urlString: String?,
                      provider: @Sendable () async throws -> any SourceServing) async -> UIImage? {
         guard let urlString, let url = URL(string: urlString),
               url.scheme == "http" || url.scheme == "https" else { return nil }
-        let key = "\(source.rawValue)\n\(urlString)" as NSString
+        let key = "\(package)\n\(source.rawValue)\n\(urlString)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         let folder = URL.cachesDirectory.appending(path: "shukan-covers", directoryHint: .isDirectory)
         let destination = folder.appending(path: UUID().uuidString + ".img")
@@ -300,12 +300,15 @@ struct CoverArtwork: View {
 struct MangaCell: View {
     let manga: Manga
     let source: SourceID
+    let package: String
     let provider: @Sendable () async throws -> any SourceServing
     @State private var cover: UIImage?
 
-    init(manga: Manga, source: SourceID, provider: @escaping @Sendable () async throws -> any SourceServing) {
+    init(manga: Manga, source: SourceID, package: String = "",
+         provider: @escaping @Sendable () async throws -> any SourceServing) {
         self.manga = manga
         self.source = source
+        self.package = package
         self.provider = provider
     }
 
@@ -320,7 +323,8 @@ struct MangaCell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(manga.title))
         .task(id: manga.thumbnailUrl) {
-            cover = await CoverCache.load(source: source, urlString: manga.thumbnailUrl, provider: provider)
+            cover = await CoverCache.load(source: source, package: package,
+                                          urlString: manga.thumbnailUrl, provider: provider)
         }
     }
 }

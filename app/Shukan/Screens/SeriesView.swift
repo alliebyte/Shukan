@@ -122,11 +122,11 @@ struct SeriesView: View {
     @State private var reading: ReaderRoute?
     @State private var website: WebsiteRoute?
     private let provider: @Sendable () async throws -> any SourceServing
-    private let readerBackend: @Sendable () async throws -> ReaderBackend
+    private let readerBackend: (@Sendable () async throws -> ReaderBackend)?
 
     init(route: SeriesRoute, snapshot: Manga? = nil, fromLibrary: Bool = false,
          provider: @escaping @Sendable () async throws -> any SourceServing,
-         readerBackend: @escaping @Sendable () async throws -> ReaderBackend = ReaderBackend.live) {
+         readerBackend: (@Sendable () async throws -> ReaderBackend)? = nil) {
         self.provider = provider
         self.readerBackend = readerBackend
         self.route = route
@@ -201,8 +201,17 @@ struct SeriesView: View {
             }
         }
         .onDisappear { model.cancelAll() }
-        .fullScreenCover(item: $reading) { route in
-            ReaderView(route: route, backend: readerBackend, store: library)
+        .fullScreenCover(item: $reading) { readerRoute in
+            let backend: @Sendable () async throws -> ReaderBackend = if let readerBackend {
+                readerBackend
+            } else if !route.package.isEmpty {
+                { [extensions = library.extensions, package = route.package, source = route.source.id] in
+                    try await extensions.libraryReaderBackend(package: package, source: source)
+                }
+            } else {
+                ReaderBackend.live
+            }
+            ReaderView(route: readerRoute, backend: backend, store: library)
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -237,11 +246,14 @@ struct SeriesView: View {
             let preferredURL = details.thumbnailUrl
             let originalURL = model.initial.thumbnailUrl
             let source = model.source.id
+            let package = route.package
 
-            if let image = await CoverCache.load(source: source, urlString: preferredURL, provider: provider) {
+            if let image = await CoverCache.load(source: source, package: package,
+                                                 urlString: preferredURL, provider: provider) {
                 if !Task.isCancelled { cover = image }
             } else if !Task.isCancelled, cover == nil, originalURL != preferredURL,
-                      let image = await CoverCache.load(source: source, urlString: originalURL, provider: provider),
+                      let image = await CoverCache.load(source: source, package: package,
+                                                        urlString: originalURL, provider: provider),
                       !Task.isCancelled {
                 // Details can arrive before the original cover finishes. Retry it if the
                 // replacement fails and there is no cover on screen yet.

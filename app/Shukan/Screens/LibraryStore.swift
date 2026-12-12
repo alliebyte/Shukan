@@ -312,11 +312,12 @@ import SwiftUI
         }
     }
 
-    func setRead(_ isRead: Bool, sourceID: String, seriesURL: String, chapterURLs: [String]) {
-        guard !chapterURLs.isEmpty else { return }
+    @discardableResult
+    func setRead(_ isRead: Bool, sourceID: String, seriesURL: String, chapterURLs: [String]) -> Bool {
+        guard !chapterURLs.isEmpty else { return true }
         let uniqueURLs = Set(chapterURLs)
         let now = Date()
-        write { context in
+        return write { context in
             let fetch = FetchDescriptor<ChapterState>(
                 predicate: #Predicate { $0.sourceID == sourceID && $0.seriesURL == seriesURL },
                 sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]

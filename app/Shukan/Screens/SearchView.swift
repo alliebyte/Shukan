@@ -241,7 +241,8 @@ private struct LibrarySearchRow: View {
         .accessibilityElement(children: .combine)
         .task(id: entry.cover) {
             guard let route = entry.route else { return }
-            cover = await CoverCache.load(source: route.source.id, urlString: entry.cover, provider: provider)
+            cover = await CoverCache.load(source: route.source.id, package: route.package,
+                                          urlString: entry.cover, provider: provider)
         }
     }
 }
