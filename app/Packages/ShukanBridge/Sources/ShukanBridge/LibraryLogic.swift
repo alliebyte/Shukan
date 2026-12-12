@@ -77,7 +77,7 @@ public enum ChapterFilter: String, CaseIterable, Sendable, Hashable {
     }
 }
 
-/// Helpers for batch actions on a series' chapter list.
+/// Helpers for batch actions and primary reading target on a series' chapter list.
 public enum ChapterBatch {
     /// Returns the URLs of chapters read *before* `row` in reading order.
     /// Because sources list chapters newest-first, older chapters sit at higher list indices.
@@ -85,6 +85,56 @@ public enum ChapterBatch {
         guard let index = chapters.firstIndex(where: { $0.position == row.position }),
               index + 1 < chapters.count else { return [] }
         return chapters[(index + 1)...].map(\.chapter.url)
+    }
+
+    /// The primary action shown above a series' chapter list.
+    public enum PrimaryAction: Equatable, Sendable {
+        /// Never read before: opens the first (oldest) chapter.
+        case start(ChapterRow)
+        /// Previously started with unread chapters remaining: picks up from the next chapter.
+        case continueReading(ChapterRow)
+        /// Every listed chapter is marked read.
+        case finished
+    }
+
+    /// Determines the primary reading action for a newest-first chapter list.
+    public static func primaryAction(in chapters: [ChapterRow],
+                                     progressByURL: [String: ChapterProgress]) -> PrimaryAction? {
+        guard let oldest = chapters.last else { return nil }
+
+        let hasAnyReadingActivity = chapters.contains { row in
+            progressByURL[row.chapter.url]?.hasStarted == true
+        }
+        if !hasAnyReadingActivity {
+            return .start(oldest)
+        }
+
+        let allRead = chapters.allSatisfy { progressByURL[$0.chapter.url]?.isRead == true }
+        if allRead {
+            return .finished
+        }
+
+        // 1. Prefer an unread chapter that is already in progress (oldest in reading order).
+        if let inProgress = chapters.reversed().first(where: { row in
+            guard let p = progressByURL[row.chapter.url] else { return false }
+            return !p.isRead && p.lastPage > 0
+        }) {
+            return .continueReading(inProgress)
+        }
+
+        // 2. Otherwise pick the next unread chapter after the newest read chapter.
+        if let newestReadIndex = chapters.firstIndex(where: { progressByURL[$0.chapter.url]?.isRead == true }),
+           newestReadIndex > 0,
+           let nextUnread = chapters[0..<newestReadIndex].last(where: { progressByURL[$0.chapter.url]?.isRead != true }) {
+            return .continueReading(nextUnread)
+        }
+
+        // 3. Fallback: oldest unread chapter in reading order.
+        if let firstUnread = chapters.last(where: { progressByURL[$0.chapter.url]?.isRead != true }) {
+            return .continueReading(firstUnread)
+        }
+
+        return .finished
     }
 }
 
