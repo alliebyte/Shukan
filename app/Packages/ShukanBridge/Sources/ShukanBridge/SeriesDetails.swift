@@ -18,6 +18,7 @@ public struct SeriesDetails: Hashable, Sendable {
     public let artist: String?
     /// `nil` when the extension does not know it.
     public let status: MangaStatus?
+    public let updateStrategy: UpdateStrategy
     public let genres: [String]
     public let description: String?
     public let chapters: [ChapterRow]
@@ -39,6 +40,7 @@ public struct SeriesDetails: Hashable, Sendable {
         author = Self.text(manga.author)
         artist = Self.text(manga.artist)
         status = manga.status == .unknown ? nil : manga.status
+        updateStrategy = manga.updateStrategy
         genres = manga.genres.compactMap(Self.text)
         description = Self.text(manga.description)
         self.chapters = chapters.enumerated().map { ChapterRow(position: $0.offset, chapter: $0.element) }

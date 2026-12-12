@@ -17,7 +17,10 @@ struct LibrarySettingsView: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             }
-            Button("Manage Categories", systemImage: "folder") { managing = true }
+            Section {
+                Button("Manage Categories", systemImage: "folder") { managing = true }
+                NavigationLink("Updates & Smart Filters") { UpdatesSettingsView() }
+            }
         }
         .navigationTitle("Library")
         .sheet(isPresented: $managing) { CategoryEditor(entry: nil) }

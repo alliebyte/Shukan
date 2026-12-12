@@ -2,25 +2,49 @@
 
 import SwiftData
 import SwiftUI
+import UserNotifications
 
 @main
 struct ShukanApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var library: LibraryStore?
+    @State private var updater: LibraryUpdateManager?
+    @State private var selectedTab: AppTab = .library
+    @State private var notificationDelegate: UpdateNotificationDelegate?
 
     init() {
         WebBridge.install()
-        _library = State(initialValue: try? LibraryStore())
+        let store = try? LibraryStore()
+        _library = State(initialValue: store)
+        _updater = State(initialValue: store.map { LibraryUpdateManager(library: $0) })
     }
 
     var body: some Scene {
+        let currentUpdater = updater
         WindowGroup {
-            if let library {
+            if let library, let updater {
                 @Bindable var library = library
-                RootView()
+                RootView(selectedTab: $selectedTab)
                     .environment(library)
                     .environment(library.extensions)
+                    .environment(updater)
                     .modelContainer(library.database)
-                    .task { await library.extensions.loadSaved() }
+                    .task {
+                        installNotificationDelegate(updater: updater)
+                        await library.extensions.loadSaved()
+                        await updater.refreshNotificationStatus()
+                        await updater.refreshOnOpenIfDue()
+                    }
+                    .onChange(of: scenePhase) { _, newPhase in
+                        switch newPhase {
+                        case .active:
+                            Task { await updater.refreshOnOpenIfDue() }
+                        case .background:
+                            updater.scheduleBackgroundRefresh()
+                        default:
+                            break
+                        }
+                    }
                     .alert("Couldn’t save library changes", isPresented: $library.saveFailed) {
                         Button("OK") {}
                     } message: {
@@ -30,9 +54,26 @@ struct ShukanApp: App {
                 ContentUnavailableView {
                     Label("Couldn’t open storage", systemImage: "externaldrive.badge.exclamationmark")
                 } actions: {
-                    Button("Try Again") { library = try? LibraryStore() }
+                    Button("Try Again") {
+                        let store = try? LibraryStore()
+                        library = store
+                        updater = store.map { LibraryUpdateManager(library: $0) }
+                    }
                 }
             }
         }
+        .backgroundTask(.appRefresh(LibraryUpdateManager.backgroundTaskIdentifier)) {
+            await currentUpdater?.runBackgroundRefresh()
+        }
+    }
+
+    private func installNotificationDelegate(updater: LibraryUpdateManager) {
+        guard notificationDelegate == nil else { return }
+        let delegate = UpdateNotificationDelegate(
+            onOpenUpdates: { selectedTab = .updates },
+            isViewingUpdates: { updater.isViewingUpdatesTab }
+        )
+        notificationDelegate = delegate
+        UNUserNotificationCenter.current().delegate = delegate
     }
 }

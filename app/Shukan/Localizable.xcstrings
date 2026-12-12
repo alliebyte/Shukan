@@ -10,6 +10,9 @@
     "%lld" : {
 
     },
+    "%lld checked" : {
+
+    },
     "%lld extensions" : {
       "localizations" : {
         "en" : {
@@ -32,6 +35,12 @@
         }
       }
     },
+    "%lld failed" : {
+
+    },
+    "%lld new" : {
+
+    },
     "%lld of %lld (adult content hidden)" : {
       "localizations" : {
         "en" : {
@@ -42,7 +51,28 @@
         }
       }
     },
+    "%lld skipped" : {
+
+    },
+    "1 hour" : {
+
+    },
+    "3 hours" : {
+
+    },
+    "6 hours" : {
+
+    },
+    "12 hours" : {
+
+    },
+    "15 minutes" : {
+
+    },
     "18+" : {
+
+    },
+    "30 minutes" : {
 
     },
     "About" : {
@@ -84,6 +114,9 @@
     "All Statuses" : {
 
     },
+    "Allow notifications for Shūkan in iOS Settings to get alerts for new chapters." : {
+
+    },
     "App Icon" : {
 
     },
@@ -102,7 +135,13 @@
     "Author: %@" : {
 
     },
+    "Automatic Checks" : {
+
+    },
     "Back" : {
+
+    },
+    "Background Refresh" : {
 
     },
     "Bookmark" : {
@@ -132,6 +171,9 @@
     "Cancel" : {
 
     },
+    "Cancel Update" : {
+
+    },
     "Cancelled" : {
 
     },
@@ -150,8 +192,21 @@
     "Chapters you read appear here." : {
 
     },
+    "Check for Updates" : {
+
+    },
     "Check the available storage on this device and try again." : {
 
+    },
+    "Checking updates (%lld of %lld)…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Checking updates (%1$lld of %2$lld)…"
+          }
+        }
+      }
     },
     "Choose a unique name." : {
 
@@ -166,6 +221,12 @@
 
     },
     "Clear reading history?" : {
+
+    },
+    "Clear Updates" : {
+
+    },
+    "Clear updates list?" : {
 
     },
     "Close" : {
@@ -270,6 +331,9 @@
     "Enter the SHA-256 certificate fingerprint from the repository publisher." : {
 
     },
+    "Estimates each series' cadence from recent chapter upload dates (1–30 days) and waits until it's due." : {
+
+    },
     "Every chapter is marked as read." : {
 
     },
@@ -277,6 +341,9 @@
 
     },
     "Expanded" : {
+
+    },
+    "Expected Release Schedule" : {
 
     },
     "Extensions" : {
@@ -400,6 +467,12 @@
     "Languages" : {
 
     },
+    "Last checked %@" : {
+
+    },
+    "Last checked just now" : {
+
+    },
     "Last Read" : {
 
     },
@@ -460,6 +533,9 @@
     "Mark Previous as Unread" : {
 
     },
+    "Minimum Interval" : {
+
+    },
     "More Info" : {
 
     },
@@ -473,6 +549,9 @@
 
     },
     "New Category" : {
+
+    },
+    "New Chapter Notifications" : {
 
     },
     "New chapters of series in your library appear here." : {
@@ -532,6 +611,9 @@
     "No results for “%@”" : {
 
     },
+    "No series in library" : {
+
+    },
     "No series in your library match the current filters." : {
 
     },
@@ -583,6 +665,12 @@
     "Nothing was found at this address (error 404). Check the address." : {
 
     },
+    "Notifications" : {
+
+    },
+    "Notifications are disabled" : {
+
+    },
     "OK" : {
 
     },
@@ -592,19 +680,37 @@
     "On hiatus" : {
 
     },
+    "On-open checks wait for the minimum interval so rapid relaunches don't spam sources. Background refresh runs when iOS schedules it." : {
+
+    },
     "Ongoing" : {
 
     },
     "Only secure addresses (starting with https://) can be added." : {
 
     },
+    "Open %@" : {
+
+    },
     "Open Extensions for %@" : {
+
+    },
+    "Open Notification Settings" : {
+
+    },
+    "Open Series" : {
+
+    },
+    "Open Settings" : {
 
     },
     "Open Website" : {
 
     },
     "Open-source licenses" : {
+
+    },
+    "Opens the chapter in the reader" : {
 
     },
     "Opens the reader" : {
@@ -638,6 +744,9 @@
     "Popular" : {
 
     },
+    "Preparing update check…" : {
+
+    },
     "Previous" : {
 
     },
@@ -648,6 +757,9 @@
 
     },
     "Read" : {
+
+    },
+    "Read Chapter" : {
 
     },
     "Read chapters hidden" : {
@@ -666,6 +778,9 @@
 
     },
     "Reading State" : {
+
+    },
+    "Refresh on App Open" : {
 
     },
     "Reinstall" : {
@@ -693,6 +808,9 @@
 
     },
     "Remove from Library?" : {
+
+    },
+    "Remove from Updates" : {
 
     },
     "Remove Repository and %lld Extensions" : {
@@ -774,10 +892,16 @@
     "Select all categories that apply. New categories are selected automatically." : {
 
     },
+    "Sends grouped notifications when new chapters are found. Hidden adult extensions are excluded unless shown in Extension settings." : {
+
+    },
     "Series you add from Browse appear here." : {
 
     },
     "Series you add from Browse can be searched here." : {
+
+    },
+    "Series you add from Browse will be checked here for new chapters." : {
 
     },
     "Setting up sources…" : {
@@ -831,6 +955,27 @@
     "Signing key fingerprint" : {
 
     },
+    "Skip Completed Series" : {
+
+    },
+    "Skip Series with Unread Chapters" : {
+
+    },
+    "Skip Unstarted Series" : {
+
+    },
+    "Skips series marked Completed or Publishing finished." : {
+
+    },
+    "Skips series where you haven't started reading any chapter." : {
+
+    },
+    "Smart filters apply to automatic and library-wide updates. Opening or refreshing an individual series always checks it." : {
+
+    },
+    "Smart Updates" : {
+
+    },
     "Something went wrong. Try again; if it keeps happening, reinstall the extension from Extensions." : {
 
     },
@@ -871,6 +1016,9 @@
 
     },
     "Status: %@" : {
+
+    },
+    "Stop" : {
 
     },
     "Sunrise" : {
@@ -1053,7 +1201,16 @@
     "Update %@" : {
 
     },
+    "Update Options" : {
+
+    },
     "Updates" : {
+
+    },
+    "Updates & Smart Filters" : {
+
+    },
+    "Updates Settings" : {
 
     },
     "Version" : {
@@ -1063,6 +1220,9 @@
 
     },
     "Vertical" : {
+
+    },
+    "Waits until you catch up on existing chapters." : {
 
     },
     "Website" : {
@@ -1090,6 +1250,9 @@
 
     },
     "Your library is empty" : {
+
+    },
+    "Your library series and reading progress will stay." : {
 
     },
     "Your read chapters and bookmarks will stay." : {

@@ -16,7 +16,12 @@ import SwiftUI
     var title = ""
     var cover: String?
     var status = ""
-    /// JSON-encoded chapter URLs from the latest `SeriesView` fetch, or `nil` before chapters load.
+    var updateStrategy = UpdateStrategy.alwaysUpdate.rawValue
+    /// Computed Smart Updates release cadence in days (`0` = not yet computed).
+    var fetchIntervalDays = 0
+    /// Earliest date Smart Updates should check this series again (`nil` = due immediately).
+    var nextUpdate: Date?
+    /// JSON-encoded chapter URLs from the latest `SeriesView` or update fetch, or `nil` before chapters load.
     var chapterURLsData: Data?
     // Keep the exact input (including opaque memo) apart from the display snapshot.
     var routeData = Data()
@@ -39,15 +44,24 @@ import SwiftUI
         }
         let snapshot = Manga(url: seriesURL, title: details.title, thumbnailUrl: details.thumbnailUrl,
                              artist: details.artist, author: details.author, description: details.description,
-                             genres: details.genres, status: details.status ?? .unknown)
+                             genres: details.genres, status: details.status ?? .unknown,
+                             updateStrategy: details.updateStrategy)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let data = try encoder.encode(snapshot)
+        if updateStrategy != snapshot.updateStrategy.rawValue {
+            updateStrategy = snapshot.updateStrategy.rawValue
+        }
         guard data != metadata else { return }
         metadata = data
         title = snapshot.title
         cover = snapshot.thumbnailUrl
         status = snapshot.status.rawValue
+    }
+
+    func applyFetchSchedule(_ schedule: FetchIntervalResult) {
+        fetchIntervalDays = schedule.intervalDays
+        nextUpdate = schedule.nextUpdate
     }
 
     var route: SeriesRoute? { try? JSONDecoder().decode(SeriesRoute.self, from: routeData) }
@@ -168,6 +182,69 @@ import SwiftUI
     var route: SeriesRoute? { try? JSONDecoder().decode(SeriesRoute.self, from: routeData) }
 }
 
+/// A newly discovered chapter recorded by a library update or series refresh.
+/// Keyed logically by `(sourceID, seriesURL, chapterURL)` with no uniqueness constraints
+/// so `Shared.store` stays CloudKit-compatible.
+@Model final class UpdateEntry {
+    var uuid = UUID()
+    var sourceID = ""
+    var seriesURL = ""
+    var package = ""
+    var adult = false
+    var sourceName = ""
+    var seriesTitle = ""
+    var cover: String?
+    var chapterURL = ""
+    var chapterName = ""
+    var chapterNumber = -1.0
+    var discoveredAt = Date()
+    /// Order within the same discovery batch (0 = newest in extension order).
+    var batchPosition = 0
+    /// JSON-encoded `Chapter` (including opaque `memo`) for opening directly in the reader.
+    var chapterData = Data()
+    /// JSON-encoded `SeriesRoute` (including opaque `Manga.memo`) for opening the series or reader.
+    var routeData = Data()
+
+    init(
+        route: SeriesRoute,
+        seriesTitle: String,
+        cover: String?,
+        chapter: Chapter,
+        discoveredAt: Date = Date(),
+        batchPosition: Int = 0
+    ) throws {
+        self.sourceID = route.source.id.rawValue
+        self.seriesURL = route.manga.url
+        self.package = route.package
+        self.adult = route.adult
+        self.sourceName = route.source.name
+        self.seriesTitle = seriesTitle
+        self.cover = cover
+        self.chapterURL = chapter.url
+        self.chapterName = chapter.name
+        self.chapterNumber = chapter.chapterNumber
+        self.discoveredAt = discoveredAt
+        self.batchPosition = batchPosition
+        self.chapterData = try JSONEncoder().encode(chapter)
+        self.routeData = try JSONEncoder().encode(route)
+    }
+
+    var chapter: Chapter? { try? JSONDecoder().decode(Chapter.self, from: chapterData) }
+    var route: SeriesRoute? { try? JSONDecoder().decode(SeriesRoute.self, from: routeData) }
+
+    var chapterRow: ChapterRow? {
+        guard let chapter else { return nil }
+        return ChapterRow(position: batchPosition, chapter: chapter)
+    }
+
+    var displayChapterName: String {
+        let trimmed = chapterName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if chapterNumber >= 0 { return String(localized: "Chapter \(chapterNumber.formatted())") }
+        return String(localized: "Untitled chapter")
+    }
+}
+
 @MainActor @Observable final class LibraryStore {
     let database: ModelContainer
     let extensions: ExtensionsModel
@@ -192,6 +269,7 @@ import SwiftUI
                 CategoryMembership.self,
                 ChapterState.self,
                 ReadingHistoryEntry.self,
+                UpdateEntry.self,
             ]
         )
         extensions = .live(database: database)
@@ -233,8 +311,14 @@ import SwiftUI
     func remove(_ entry: LibraryEntry) {
         write { context in
             let id = entry.uuid
+            let sourceID = entry.sourceID
+            let seriesURL = entry.seriesURL
             let matches = FetchDescriptor<CategoryMembership>(predicate: #Predicate { $0.entryID == id })
             for link in try context.fetch(matches) { context.delete(link) }
+            let updateMatches = FetchDescriptor<UpdateEntry>(
+                predicate: #Predicate { $0.sourceID == sourceID && $0.seriesURL == seriesURL }
+            )
+            for update in try context.fetch(updateMatches) { context.delete(update) }
             context.delete(entry)
         }
     }
@@ -398,6 +482,145 @@ import SwiftUI
             for entry in try context.fetch(FetchDescriptor<ReadingHistoryEntry>()) {
                 context.delete(entry)
             }
+        }
+    }
+
+    // MARK: - M14: Updates & Smart Update Persistence
+
+    /// Applies fetched series details and chapters to a saved `LibraryEntry`: diffs against
+    /// previously known chapter URLs (so baseline fetches do not flood Updates), persists any
+    /// newly discovered chapters as `UpdateEntry` rows, and updates the Smart Update schedule.
+    @discardableResult
+    func applySeriesUpdate(
+        entry: LibraryEntry,
+        route: SeriesRoute,
+        details: SeriesDetails,
+        now: Date = Date()
+    ) -> [UpdateNotificationItem] {
+        let fetchedChapters = details.chapters.map(\.chapter)
+        let diff = ChapterDiff.diff(previousURLs: entry.knownChapterURLs, fetched: fetchedChapters)
+        let schedule = FetchInterval.calculate(
+            chapters: fetchedChapters,
+            previousIntervalDays: entry.fetchIntervalDays,
+            now: now
+        )
+        let adultPackages = Set(extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
+        let isAdult = entry.adult || adultPackages.contains(entry.package)
+
+        var recorded: [UpdateNotificationItem] = []
+        let saved = write { context in
+            try entry.update(details, chapterURLs: diff.knownChapterURLs)
+            entry.applyFetchSchedule(schedule)
+
+            guard !diff.newChapters.isEmpty else { return }
+            let sourceID = entry.sourceID
+            let seriesURL = entry.seriesURL
+            let existingFetch = FetchDescriptor<UpdateEntry>(
+                predicate: #Predicate { $0.sourceID == sourceID && $0.seriesURL == seriesURL }
+            )
+            let existingURLs = Set((try context.fetch(existingFetch)).map(\.chapterURL))
+
+            for (index, chapter) in diff.newChapters.enumerated() {
+                guard !existingURLs.contains(chapter.url) else { continue }
+                let updateEntry = try UpdateEntry(
+                    route: route,
+                    seriesTitle: entry.title,
+                    cover: entry.cover,
+                    chapter: chapter,
+                    discoveredAt: now,
+                    batchPosition: index
+                )
+                context.insert(updateEntry)
+                recorded.append(UpdateNotificationItem(
+                    seriesTitle: entry.title,
+                    chapterName: updateEntry.displayChapterName,
+                    isAdult: isAdult
+                ))
+            }
+        }
+        return saved ? recorded : []
+    }
+
+    func removeUpdateEntry(_ entry: UpdateEntry) {
+        write { context in
+            context.delete(entry)
+        }
+    }
+
+    func clearUpdates() {
+        write { context in
+            for entry in try context.fetch(FetchDescriptor<UpdateEntry>()) {
+                context.delete(entry)
+            }
+        }
+    }
+
+    func pruneOldUpdates(olderThanDays days: Int = 90, now: Date = Date()) {
+        let cutoff = now.addingTimeInterval(-Double(max(days, 1)) * 86_400)
+        write { context in
+            let old = FetchDescriptor<UpdateEntry>(predicate: #Predicate { $0.discoveredAt < cutoff })
+            for entry in try context.fetch(old) {
+                context.delete(entry)
+            }
+        }
+    }
+
+    /// Builds `UpdateCandidate` snapshots for all saved library entries to feed `SmartUpdatePlanner`.
+    func updateCandidates() -> [(entry: LibraryEntry, candidate: UpdateCandidate)] {
+        let context = database.mainContext
+        let entries = (try? context.fetch(FetchDescriptor<LibraryEntry>(sortBy: [SortDescriptor(\.added, order: .reverse)]))) ?? []
+        let states = (try? context.fetch(FetchDescriptor<ChapterState>())) ?? []
+        let adultPackages = Set(extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
+
+        let statesBySeries = Dictionary(grouping: states) {
+            SeriesKey(sourceID: $0.sourceID, seriesURL: $0.seriesURL)
+        }
+
+        return entries.map { entry in
+            let key = SeriesKey(sourceID: entry.sourceID, seriesURL: entry.seriesURL)
+            let seriesStates = statesBySeries[key] ?? []
+            var latestByChapter: [String: ChapterState] = [:]
+            for state in seriesStates {
+                if let existing = latestByChapter[state.chapterURL], existing.updatedAt >= state.updatedAt {
+                    continue
+                }
+                latestByChapter[state.chapterURL] = state
+            }
+
+            let nonEmptyKnownURLs = entry.knownChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
+            let knownSet = nonEmptyKnownURLs.map(Set.init)
+            let relevantStates: [ChapterState]
+            if let knownSet {
+                relevantStates = latestByChapter.values.filter { knownSet.contains($0.chapterURL) }
+            } else {
+                relevantStates = Array(latestByChapter.values)
+            }
+
+            let readCount = relevantStates.count { $0.isRead }
+            let isStarted = readCount > 0 || relevantStates.contains { $0.progress.hasStarted }
+            let hasUnread: Bool
+            if let knownSet {
+                hasUnread = readCount < knownSet.count
+            } else {
+                hasUnread = false
+            }
+
+            let candidate = UpdateCandidate(
+                id: entry.uuid,
+                sourceID: entry.sourceID,
+                packageName: entry.package,
+                seriesURL: entry.seriesURL,
+                title: entry.title,
+                status: MangaStatus(rawValue: entry.status) ?? .unknown,
+                updateStrategy: UpdateStrategy(rawValue: entry.updateStrategy) ?? .alwaysUpdate,
+                isAdult: entry.adult || adultPackages.contains(entry.package),
+                hasKnownChapters: nonEmptyKnownURLs != nil,
+                hasUnreadChapters: hasUnread,
+                isStarted: isStarted,
+                fetchIntervalDays: entry.fetchIntervalDays,
+                nextUpdate: entry.nextUpdate
+            )
+            return (entry, candidate)
         }
     }
 
