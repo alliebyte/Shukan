@@ -27,7 +27,7 @@ struct LibraryView: View {
     @Environment(LibraryStore.self) private var library
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
-    @Query(sort: \LibraryCategory.created) private var categories: [LibraryCategory]
+    @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
     @Query private var memberships: [CategoryMembership]
     @State private var managing = false
     @State private var collapsed: Set<String> = []
@@ -132,7 +132,7 @@ struct LibraryView: View {
                 let snapshot = entries.first {
                     $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
                 }?.snapshot
-                SeriesView(route: route, snapshot: snapshot, provider: provider(for: route))
+                SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
             }
         }
     }

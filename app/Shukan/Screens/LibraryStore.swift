@@ -52,6 +52,10 @@ import SwiftUI
     var uuid = UUID()
     var name = ""
     var created = Date()
+    var position = 0
+
+    // Existing categories all start at zero. Preserve their creation order until the first move.
+    static let displayOrder = [SortDescriptor(\LibraryCategory.position), SortDescriptor(\LibraryCategory.created)]
 
     init(name: String) { self.name = name }
 }

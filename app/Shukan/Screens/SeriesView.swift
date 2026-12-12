@@ -108,6 +108,7 @@ final class SeriesModel {
 struct SeriesView: View {
     @Environment(LibraryStore.self) private var library
     @Query private var saved: [LibraryEntry]
+    @State private var showingInfo: Bool
     @State private var assigning = false
     @State private var removing = false
     private let route: SeriesRoute
@@ -118,11 +119,13 @@ struct SeriesView: View {
     private let provider: @Sendable () async throws -> any SourceServing
     private let readerBackend: @Sendable () async throws -> ReaderBackend
 
-    init(route: SeriesRoute, snapshot: Manga? = nil, provider: @escaping @Sendable () async throws -> any SourceServing,
+    init(route: SeriesRoute, snapshot: Manga? = nil, fromLibrary: Bool = false,
+         provider: @escaping @Sendable () async throws -> any SourceServing,
          readerBackend: @escaping @Sendable () async throws -> ReaderBackend = ReaderBackend.live) {
         self.provider = provider
         self.readerBackend = readerBackend
         self.route = route
+        _showingInfo = State(initialValue: !fromLibrary)
         let source = route.source.id.rawValue
         let url = route.manga.url
         _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
@@ -146,34 +149,15 @@ struct SeriesView: View {
         List {
             Section {
                 header
-                if let entry = saved.first {
-                    Button("Categories", systemImage: "folder") { assigning = true }
-                        .sheet(isPresented: $assigning) { CategoryEditor(entry: entry) }
-                    Button("Remove from Library", systemImage: "bookmark.slash", role: .destructive) {
-                        removing = true
-                    }
-                    .confirmationDialog("Remove from Library?", isPresented: $removing) {
-                        Button("Remove from Library", role: .destructive) { library.remove(entry) }
-                    }
-                } else {
-                    Button("Add to Library", systemImage: "bookmark") {
-                        library.write { context in
-                            context.insert(try LibraryEntry(route: route, details: details))
+                if !details.genres.isEmpty || details.description != nil {
+                    DisclosureGroup("More Info", isExpanded: $showingInfo) {
+                        if !details.genres.isEmpty {
+                            info("Genres", text: details.genres.joined(separator: ", "))
+                        }
+                        if let description = details.description {
+                            info("Description", text: description)
                         }
                     }
-                }
-            }
-            if !details.genres.isEmpty {
-                Section("Genres") {
-                    Text(details.genres.joined(separator: ", "))
-                        .font(.subheadline)
-                }
-            }
-            if let description = details.description {
-                Section("Description") {
-                    Text(description)
-                        .font(.subheadline)
-                        .textSelection(.enabled)
                 }
             }
             chapterSection
@@ -192,7 +176,23 @@ struct SeriesView: View {
             ReaderView(route: route, backend: readerBackend)
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let entry = saved.first {
+                    Button("Categories", systemImage: "folder") { assigning = true }
+                        .sheet(isPresented: $assigning) { CategoryEditor(entry: entry) }
+                    Button("Remove from Library", systemImage: "bookmark.fill") {
+                        removing = true
+                    }
+                    .confirmationDialog("Remove from Library?", isPresented: $removing) {
+                        Button("Remove from Library", role: .destructive) { library.remove(entry) }
+                    }
+                } else {
+                    Button("Add to Library", systemImage: "bookmark") {
+                        library.write { context in
+                            context.insert(try LibraryEntry(route: route, details: details))
+                        }
+                    }
+                }
                 Button("Open Website", systemImage: "globe") { openWebsite() }
             }
         }
@@ -214,6 +214,13 @@ struct SeriesView: View {
                 // replacement fails and there is no cover on screen yet.
                 cover = image
             }
+        }
+    }
+
+    private func info(_ label: LocalizedStringKey, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(text).font(.subheadline).textSelection(.enabled)
         }
     }
 
