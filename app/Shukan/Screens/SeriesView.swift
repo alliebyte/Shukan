@@ -197,7 +197,7 @@ struct SeriesView: View {
         .task { model.start() }
         .onChange(of: model.phase) {
             if model.phase == .loaded, let entry = saved.first {
-                library.write { _ in try entry.update(details, chapterURLs: details.chapters.map(\.chapter.url)) }
+                library.applySeriesUpdate(entry: entry, route: route, details: details)
             }
         }
         .onDisappear { model.cancelAll() }
@@ -227,11 +227,18 @@ struct SeriesView: View {
                 } else {
                     Button("Add to Library", systemImage: "bookmark") {
                         library.write { context in
-                            context.insert(try LibraryEntry(
+                            let chapters = model.hasLoaded ? details.chapters.map(\.chapter) : []
+                            let entry = try LibraryEntry(
                                 route: route,
                                 details: details,
-                                chapterURLs: model.hasLoaded ? details.chapters.map(\.chapter.url) : nil
-                            ))
+                                chapterURLs: chapters.isEmpty ? nil : chapters.map(\.url)
+                            )
+                            if !chapters.isEmpty {
+                                let now = Date()
+                                let schedule = FetchInterval.calculate(chapters: chapters, now: now)
+                                entry.applyFetchSchedule(schedule)
+                            }
+                            context.insert(entry)
                         }
                     }
                 }

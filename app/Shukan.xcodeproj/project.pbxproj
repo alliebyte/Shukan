@@ -300,6 +300,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Shukan-Info.plist";
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime/include";
 				"HEADER_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator/include";
 				INFOPLIST_KEY_CFBundleDisplayName = "週刊 Shūkan";
@@ -361,6 +362,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Shukan-Info.plist";
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime/include";
 				"HEADER_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator/include";
 				INFOPLIST_KEY_CFBundleDisplayName = "週刊 Shūkan";

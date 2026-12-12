@@ -25,6 +25,7 @@ struct SettingsView: View {
                         .navigationTitle("Appearance")
                     }
                     NavigationLink("Library") { LibrarySettingsView() }
+                    NavigationLink("Updates") { UpdatesSettingsView() }
                     NavigationLink("Search") {
                         SearchSettingsView()
                     }
