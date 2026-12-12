@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Add the Shūkan source</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      font-family: -apple-system, system-ui, sans-serif;
+      max-width: 36rem;
+      margin: 0 auto;
+      padding: 2rem 1.25rem;
+      line-height: 1.5;
+    }
+    h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+    .lede { opacity: 0.8; margin-top: 0; }
+    .button {
+      display: block;
+      text-align: center;
+      text-decoration: none;
+      color: #fff;
+      font-weight: 600;
+      border-radius: 12px;
+      padding: 0.9rem 1rem;
+      margin: 0.75rem 0;
+    }
+    .altstore { background: #2b6cb0; }
+    .sidestore { background: #5b3fd1; }
+    .feather { background: #0f766e; }
+    .source {
+      word-break: break-all;
+      font-family: ui-monospace, monospace;
+      font-size: 0.85rem;
+      padding: 0.75rem;
+      border-radius: 8px;
+      background: rgba(127, 127, 127, 0.15);
+    }
+    button.copy {
+      font: inherit;
+      padding: 0.5rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid currentColor;
+      background: transparent;
+      color: inherit;
+      margin-top: 0.5rem;
+    }
+    .note { font-size: 0.9rem; opacity: 0.8; }
+  </style>
+</head>
+<body>
+  <h1>週刊 Shūkan</h1>
+  <p class="lede">Tap your sideloading tool to add the Shūkan source. It then offers Shūkan for install and shows updates.</p>
+
+  <a class="button altstore" href="altstore://source?url=https%3A%2F%2Fgithub.com%2Falliebyte%2FShukan%2Freleases%2Flatest%2Fdownload%2Fsource.json">Add to AltStore</a>
+  <a class="button sidestore" href="sidestore://source?url=https%3A%2F%2Fgithub.com%2Falliebyte%2FShukan%2Freleases%2Flatest%2Fdownload%2Fsource.json">Add to SideStore</a>
+  <a class="button feather" href="feather://source/https://github.com/alliebyte/Shukan/releases/latest/download/source.json">Add to Feather</a>
+
+  <p>Button not working? Copy the source URL and paste it into your tool's Sources screen.</p>
+  <div class="source" id="source">https://github.com/alliebyte/Shukan/releases/latest/download/source.json</div>
+  <button class="copy" id="copy" type="button">Copy source URL</button>
+
+  <p class="note">Shūkan is an independent project and is not affiliated with AltStore, SideStore or Feather. Sideloaded copies are signed with your own Apple ID. <a href="https://github.com/alliebyte/Shukan#install">Install guide</a></p>
+
+  <script>
+    document.getElementById('copy').addEventListener('click', function () {
+      navigator.clipboard.writeText(document.getElementById('source').textContent.trim());
+      this.textContent = 'Copied';
+    });
+  </script>
+</body>
+</html>
