@@ -60,7 +60,7 @@ SWEEP_WORKERS=32 SWEEP_STEPS=first-image SWEEP_BUDGET=600 tools/sweep.sh all
 SWEEP_WORKERS=32 SWEEP_RESUME=build/sweep-results/<run>.tsv tools/sweep.sh all
 ```
 
-- Parallel-only flags (require `SWEEP_WORKERS`): `SWEEP_BUDGET=S`, `SWEEP_MAX_SOURCES=K`, `SWEEP_PROGRESS=S`, `SWEEP_JAVA_OPTS`. `SWEEP_SKIP=<file.tsv>` also works. For decoded-page (`pageRead`) counts, add `--read-pages` after the delay and before jar paths in the run's `*-arguments.txt` file and relaunch with `--sweep <file> --classpath "$classpath"` (from `cd host && ./gradlew -q --offline printContractTestPaths | sed -n 's/^CLASSPATH=//p'`).
+- Parallel-only flags (require `SWEEP_WORKERS`): `SWEEP_BUDGET=S`, `SWEEP_MAX_SOURCES=K`, `SWEEP_PROGRESS=S`, `SWEEP_JAVA_OPTS`. `SWEEP_SKIP=<file.tsv>` also works. For decoded-page (`pageRead`) counts, add `--read-pages` after the delay and before jar paths in the run's `*-arguments.txt` file and relaunch with `--sweep <file> --classpath "$classpath"` (from `cd host && ./gradlew -q --offline printContractTestPaths | sed -n 's/^CLASSPATH=//p'`); relaunching truncates the output TSV and its `.done` file, so change the output path on line 1 or copy both files first.
 - Offline sweep tests: `(cd host && ./sweep-tests.sh openj9)` (or pass HotSpot 21 path).
 
 ## 4. Physical Device & Archive Checks
