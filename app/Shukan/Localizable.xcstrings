@@ -35,6 +35,16 @@
         }
       }
     },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "%lld of %lld (adult content hidden)" : {
       "localizations" : {
         "en" : {
@@ -69,6 +79,21 @@
     "Address" : {
 
     },
+    "All" : {
+
+    },
+    "All Categories" : {
+
+    },
+    "All Chapters" : {
+
+    },
+    "All chapters read" : {
+
+    },
+    "All Statuses" : {
+
+    },
     "App Icon" : {
 
     },
@@ -88,6 +113,18 @@
 
     },
     "Back" : {
+
+    },
+    "Bookmark" : {
+
+    },
+    "Bookmark Chapter" : {
+
+    },
+    "Bookmark chapters from their menu or swipe actions." : {
+
+    },
+    "Bookmarked" : {
 
     },
     "Bottom" : {
@@ -120,6 +157,9 @@
     "Chapters" : {
 
     },
+    "Chapters you read appear here." : {
+
+    },
     "Check the available storage on this device and try again." : {
 
     },
@@ -130,6 +170,12 @@
 
     },
     "Clear Filters" : {
+
+    },
+    "Clear History" : {
+
+    },
+    "Clear reading history?" : {
 
     },
     "Close" : {
@@ -192,6 +238,9 @@
     "Crescent" : {
 
     },
+    "Date Added" : {
+
+    },
     "Default" : {
 
     },
@@ -246,7 +295,13 @@
     "Extensions marked as mixed or adult can show sexual content. You must be 18 or older to turn this on." : {
 
     },
+    "Filter" : {
+
+    },
     "Filter by name" : {
+
+    },
+    "Filter Chapters" : {
 
     },
     "Filters" : {
@@ -255,7 +310,7 @@
     "Filters, changed" : {
 
     },
-    "Find series you've added by title." : {
+    "Find series by title, author, genre, source, or category." : {
 
     },
     "Finished" : {
@@ -349,6 +404,9 @@
     "Languages" : {
 
     },
+    "Last Read" : {
+
+    },
     "Latest" : {
 
     },
@@ -391,7 +449,22 @@
     "Manage Categories" : {
 
     },
+    "Mark All as Read" : {
+
+    },
+    "Mark All as Unread" : {
+
+    },
     "Mark as Outdated (Debug)" : {
+
+    },
+    "Mark as Read" : {
+
+    },
+    "Mark as Unread" : {
+
+    },
+    "Mark Previous as Read" : {
 
     },
     "More Info" : {
@@ -418,6 +491,9 @@
     "No answer from the site. Check your connection, or the site may be down." : {
 
     },
+    "No bookmarked chapters" : {
+
+    },
     "No chapters" : {
 
     },
@@ -439,10 +515,16 @@
     "No matching filters" : {
 
     },
+    "No matching series" : {
+
+    },
     "No new chapters" : {
 
     },
     "No pages" : {
+
+    },
+    "No reading history" : {
 
     },
     "No repositories" : {
@@ -452,6 +534,9 @@
 
     },
     "No results for “%@”" : {
+
+    },
+    "No series in your library match the current filters." : {
 
     },
     "No series yet" : {
@@ -523,7 +608,13 @@
     "Opens the reader" : {
 
     },
+    "Organize" : {
+
+    },
     "Page" : {
+
+    },
+    "Page %lld" : {
 
     },
     "Page %lld of %lld" : {
@@ -554,6 +645,9 @@
     "Pull down to try again." : {
 
     },
+    "Read" : {
+
+    },
     "Read Next Chapter" : {
 
     },
@@ -561,6 +655,9 @@
 
     },
     "Reading Mode" : {
+
+    },
+    "Reading State" : {
 
     },
     "Reinstall" : {
@@ -579,6 +676,9 @@
 
     },
     "Remove %@" : {
+
+    },
+    "Remove Bookmark" : {
 
     },
     "Remove from Library" : {
@@ -669,6 +769,9 @@
     "Series you add from Browse appear here." : {
 
     },
+    "Series you add from Browse can be searched here." : {
+
+    },
     "Setting up sources…" : {
 
     },
@@ -682,6 +785,9 @@
 
     },
     "Show adult extensions?" : {
+
+    },
+    "Show All Chapters" : {
 
     },
     "Show Controls" : {
@@ -711,6 +817,9 @@
     "Something went wrong. Try again." : {
 
     },
+    "Sort by" : {
+
+    },
     "Source" : {
 
     },
@@ -724,6 +833,9 @@
 
     },
     "Start of" : {
+
+    },
+    "Started" : {
 
     },
     "Status" : {
@@ -879,6 +991,9 @@
     "Title" : {
 
     },
+    "Today" : {
+
+    },
     "Top" : {
 
     },
@@ -895,6 +1010,9 @@
 
     },
     "Unknown" : {
+
+    },
+    "Unread" : {
 
     },
     "Untitled chapter" : {
@@ -927,7 +1045,13 @@
     "When this is off, only extensions that their repository marks as safe are listed. Extensions marked as mixed or adult can show sexual content." : {
 
     },
+    "Yesterday" : {
+
+    },
     "You're offline. Connect to the internet and try again." : {
+
+    },
+    "You’ve read every listed chapter." : {
 
     },
     "Your extensions offered no sources Browse can show. Open Extensions to check them." : {
@@ -940,6 +1064,9 @@
 
     },
     "Your library is empty" : {
+
+    },
+    "Your read chapters and bookmarks will stay." : {
 
     }
   },

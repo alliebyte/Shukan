@@ -42,6 +42,9 @@ struct ReaderRoute: Identifiable, Hashable {
     let seriesTitle: String
     let row: ChapterRow
     var chapters: [ChapterRow] = []
+    /// Full series route for persisting reading progress, bookmarks, and history.
+    var series: SeriesRoute? = nil
+    var cover: String? = nil
 
     var id: Int { row.position }
 
@@ -72,6 +75,7 @@ final class ReaderModel {
     private(set) var states: [PagePreloader.State] = []
     /// Bumped whenever another chapter is opened; the page views of the old one are rebuilt.
     private(set) var chapterGeneration = 0
+    private(set) var isBookmarked = false
     var chromeVisible = false
 
     /// Decoded images of the pages next to the shown one, so a page turn rarely waits.
@@ -82,6 +86,15 @@ final class ReaderModel {
     @ObservationIgnored let onPageStateChange = OwnedCallback<Int>()
 
     private let backend: @Sendable () async throws -> ReaderBackend
+    @ObservationIgnored private let store: LibraryStore?
+    @ObservationIgnored private var lastRecorded: (chapterURL: String, page: Int, count: Int, canComplete: Bool)?
+    /// True after navigating backward to an older chapter until the user actually turns a page,
+    /// independent of `startAtEnd` (which mode switches clear for layout).
+    @ObservationIgnored private var suppressProgressUntilMoved = false
+    /// Pages whose decoded image has been successfully displayed in the current chapter.
+    @ObservationIgnored private var displayedPages: Set<Int> = []
+    /// Pages currently intersecting the viewport in webtoon mode (`nil` when only a card is visible).
+    @ObservationIgnored private var onScreenPages: ClosedRange<Int>?
     @ObservationIgnored private var preloader: PagePreloader?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
@@ -95,10 +108,50 @@ final class ReaderModel {
     /// ones either side).
     @ObservationIgnored private var visiblePages: ClosedRange<Int>?
 
-    init(route: ReaderRoute, backend: @escaping @Sendable () async throws -> ReaderBackend) {
+    init(route: ReaderRoute, backend: @escaping @Sendable () async throws -> ReaderBackend,
+         store: LibraryStore? = nil) {
         self.route = route
         self.chapter = route.row
         self.backend = backend
+        self.store = store
+        self.isBookmarked = Self.savedProgress(store: store, route: route, chapter: route.row)?.isBookmarked ?? false
+    }
+
+    var canPersist: Bool { store != nil && route.series != nil }
+
+    func toggleBookmark() {
+        guard let store, let series = route.series else { return }
+        if let updated = store.toggleBookmark(sourceID: series.source.id.rawValue,
+                                              seriesURL: series.manga.url,
+                                              chapterURL: chapter.chapter.url) {
+            isBookmarked = updated
+        }
+    }
+
+    func flushProgress() {
+        guard !closed, phase == .reading, pageCount > 0, !suppressProgressUntilMoved else { return }
+        recordProgress(page: currentIndex)
+    }
+
+    /// Called by the pager or webtoon view once a page's image has been decoded and displayed.
+    func pageDisplayed(_ index: Int) {
+        guard !closed, phase == .reading, index >= 0, index < pageCount else { return }
+        displayedPages.insert(index)
+        if !suppressProgressUntilMoved, index == pageCount - 1, isPageVisible(index) {
+            recordProgress(page: index)
+        }
+    }
+
+    /// Called when a page view releases or clears its displayed image.
+    func pageCleared(_ index: Int) {
+        displayedPages.remove(index)
+    }
+
+    private func isPageVisible(_ index: Int) -> Bool {
+        if mode.isPaged {
+            return position == .page(index)
+        }
+        return onScreenPages?.contains(index) ?? false
     }
 
     var chapterTitle: String { ReaderRoute.title(of: chapter) }
@@ -139,6 +192,7 @@ final class ReaderModel {
         self.mode = mode
         startAtEnd = false
         visiblePages = nil
+        onScreenPages = nil
         // The strip has no transition screens; it shows the page next to one.
         if !mode.isPaged, position.page == nil { position = .page(currentIndex) }
         // Back to the paged window (the strip reports what it shows once laid out).
@@ -156,31 +210,55 @@ final class ReaderModel {
     func arrive(at item: ReaderItem) {
         guard !closed, phase == .reading, item != position else { return }
         startAtEnd = false
+        suppressProgressUntilMoved = false
         switch item {
         case .chapter(let direction):
+            if direction == .next, pageCount > 0 { recordProgress(page: pageCount - 1, forceComplete: true) }
             open(direction)
-        case .transition:
+        case .transition(let direction):
+            if direction == .next, pageCount > 0 { recordProgress(page: pageCount - 1, forceComplete: true) }
             position = item
         case .page(let index):
             guard index >= 0, index < pageCount else { return }
             let moved = index != currentIndex
             position = item
-            if moved { focus(index) }
+            if moved {
+                focus(index)
+                recordProgress(page: index)
+            }
             predecodeNeighbours()
         }
     }
 
     /// The webtoon strip scrolled: `current` is the page in the middle of the screen and
-    /// `visible` the pages on screen.
-    func scrolled(current: Int, visible: ClosedRange<Int>) {
+    /// `visible` the pages on screen. `userInitiated` is `false` during automatic layout
+    /// adjustments (such as initial layout or pinning to the end on backward chapter navigation).
+    /// `onScreen` is the range of pages actually intersecting the viewport (`nil` when only a card is visible).
+    func scrolled(current: Int, visible: ClosedRange<Int>, userInitiated: Bool = true,
+                  onScreen: ClosedRange<Int>? = nil) {
         guard !closed, phase == .reading, pageCount > 0 else { return }
         let range = visible.clamped(to: 0...(pageCount - 1))
         let rangeChanged = range != visiblePages
+        let previousOnScreen = onScreenPages
         visiblePages = range
+        onScreenPages = onScreen?.clamped(to: 0...(pageCount - 1))
         let current = min(max(current, 0), pageCount - 1)
-        if position != .page(current) {
-            startAtEnd = false
+        let positionChanged = position != .page(current)
+        if positionChanged {
             position = .page(current)
+            if userInitiated {
+                startAtEnd = false
+                suppressProgressUntilMoved = false
+            }
+            if !suppressProgressUntilMoved {
+                recordProgress(page: current)
+            }
+        } else if !suppressProgressUntilMoved,
+                  onScreenPages != previousOnScreen,
+                  current == pageCount - 1,
+                  isPageVisible(current),
+                  displayedPages.contains(current) {
+            recordProgress(page: current)
         }
         // Every page on screen is fetched, not only those near the middle one.
         if rangeChanged || focusedIndex != current { focus(current) }
@@ -191,9 +269,16 @@ final class ReaderModel {
     /// last. The open chapter's fetches are cancelled and its images deleted.
     func open(_ direction: ChapterDirection) {
         guard !closed, let target = neighbour(direction) else { return }
+        if direction == .next, phase == .reading, pageCount > 0 {
+            recordProgress(page: pageCount - 1, forceComplete: true)
+        } else {
+            flushProgress()
+        }
         leaveChapter()
         chapter = target
+        isBookmarked = Self.savedProgress(store: store, route: route, chapter: target)?.isBookmarked ?? false
         startAtEnd = direction == .previous
+        suppressProgressUntilMoved = direction == .previous
         chapterGeneration += 1
         load()
     }
@@ -216,6 +301,7 @@ final class ReaderModel {
     /// Leaving the reader: cancels every call and deletes the fetched images.
     func close() {
         guard !closed else { return }
+        flushProgress()
         closed = true
         generation += 1
         loadTask?.cancel()
@@ -237,7 +323,9 @@ final class ReaderModel {
         focusTask = nil
         decoder.reset()
         visiblePages = nil
+        onScreenPages = nil
         focusedIndex = nil
+        displayedPages.removeAll()
         pageCount = 0
         states = []
         position = .page(0)
@@ -281,9 +369,18 @@ final class ReaderModel {
         self.preloader = preloader
         pageCount = refs.count
         states = Array(repeating: .waiting, count: refs.count)
-        let first = startAtEnd ? refs.count - 1 : 0
+        displayedPages.removeAll()
+        let saved = Self.savedProgress(store: store, route: route, chapter: chapter)
+        isBookmarked = saved?.isBookmarked ?? false
+        let first = ChapterProgress.resumePage(for: saved, pageCount: refs.count, startAtEnd: startAtEnd)
         position = .page(first)
         phase = .reading
+        lastRecorded = nil
+        // Landing at the end of an older chapter via backward navigation must not mark it read
+        // or wipe its saved progress until the user actually navigates within it.
+        if !suppressProgressUntilMoved {
+            recordProgress(page: first)
+        }
         let gen = generation
         updatesTask = Task { [weak self] in
             for await update in preloader.updates {
@@ -334,6 +431,34 @@ final class ReaderModel {
         }
         decoder.wanted = Set(files)
         files.forEach(decoder.prefetch)
+    }
+
+    private static func savedProgress(store: LibraryStore?, route: ReaderRoute, chapter: ChapterRow) -> ChapterProgress? {
+        guard let store, let series = route.series else { return nil }
+        return store.chapterProgress(sourceID: series.source.id.rawValue,
+                                     seriesURL: series.manga.url,
+                                     chapterURL: chapter.chapter.url)
+    }
+
+    private func recordProgress(page: Int, forceComplete: Bool = false) {
+        guard let store, let series = route.series, pageCount > 0 else { return }
+        let clamped = min(max(page, 0), pageCount - 1)
+        let chapterURL = chapter.chapter.url
+        let canComplete = forceComplete || clamped < pageCount - 1 || (displayedPages.contains(clamped) && isPageVisible(clamped))
+        if let lastRecorded, lastRecorded.chapterURL == chapterURL,
+           lastRecorded.page == clamped, lastRecorded.count == pageCount,
+           lastRecorded.canComplete == canComplete {
+            return
+        }
+        if store.recordReadingProgress(route: series,
+                                       seriesTitle: route.seriesTitle,
+                                       cover: route.cover ?? series.manga.thumbnailUrl,
+                                       chapter: chapter,
+                                       pageIndex: clamped,
+                                       pageCount: pageCount,
+                                       canComplete: canComplete) {
+            lastRecorded = (chapterURL, clamped, pageCount, canComplete)
+        }
     }
 
     // MARK: The images folder
