@@ -29,7 +29,7 @@ Load only what your task needs:
 
 ## Non-Negotiable Rules
 
-1. **Public-repo hygiene:** Tracked files must contain **no** personal references (names, emails, home paths, device IDs, Apple team IDs) and **no** references linking the project to any real third-party extension repository (repository names, URLs, signing keys, specific extensions, or manga sites). Use generic wording and synthetic test fixtures.
+1. **Public-repo hygiene:** Tracked files must contain **no** personal references (names, emails, home paths, device IDs, Apple team IDs) and **no** references linking the project to any real third-party extension repository (repository names, URLs, signing keys, specific extensions, or manga sites). Never name a specific extension, source or manga site anywhere public: code, comments, tests, fixtures, docs, branch names or commit messages. Use invented names and reserved example domains (`example.org`, `.example`, `.invalid`, `.test`).
 2. **Git & commits:**
    - Commit under the configured global git identity; never override `user.name` or `user.email`.
    - Build each milestone or sub-milestone on its own branch (or worktree) cut from `main`. Merge it into `main` only after its review passes and its tests are green.

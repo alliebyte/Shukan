@@ -27,9 +27,9 @@ Read [AGENTS.md](AGENTS.md) first for the repository map and core engineering ru
 Tracked files in this repository must never contain:
 
 - Personal references (real names, personal emails, local `/Users/...` home paths, device UDIDs, or Apple Developer Team IDs in docs/comments).
-- Anything linking Shūkan to a real third-party extension repository: repository names, URLs, signing keys/fingerprints, or specific extensions and manga sites.
+- Anything linking Shūkan to a real third-party extension repository: repository names, URLs, signing keys/fingerprints, or specific extensions and manga sites. This covers code, comments, tests, fixtures, docs, branch names and commit messages, since every commit stays public.
 
-Use generic wording ("a repository", "a test extension") and synthetic fixtures in `docs/bridge-fixtures/` and unit tests. Keep local scratch notes, sweep outputs, and real test data in gitignored paths (`build/` or local private notes).
+Use generic wording ("a repository", "a test extension"), invented names, reserved example domains (`example.org`, `.example`, `.invalid`, `.test`) and synthetic fixtures in `docs/bridge-fixtures/` and unit tests. Keep local scratch notes, sweep outputs, and real test data in gitignored paths (`build/` or local private notes).
 
 ## Getting Set Up
 
