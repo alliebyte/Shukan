@@ -130,13 +130,17 @@ struct SmartUpdateLogicTests {
         #expect(abs(result.nextUpdate.timeIntervalSince(expectedNext)) < 1)
     }
 
-    @Test("FetchInterval preserves established cadence with short retry on transient empty chapter list")
+    @Test("FetchInterval preserves established cadence with short retry on transient empty chapter list and keeps unbaselined empty series due")
     func fetchIntervalPreservesCadenceOnEmpty() {
         let now = Self.makeDate(year: 2026, month: 6, day: 20)
-        let result = FetchInterval.calculate(chapters: [], previousIntervalDays: 2, now: now)
-        #expect(result.intervalDays == 2)
+        let established = FetchInterval.calculate(chapters: [], previousIntervalDays: 2, now: now)
+        #expect(established.intervalDays == 2)
         let expectedRetry = now.addingTimeInterval(1 * Self.day)
-        #expect(abs(result.nextUpdate.timeIntervalSince(expectedRetry)) < 1)
+        #expect(abs(established.nextUpdate.timeIntervalSince(expectedRetry)) < 1)
+
+        let unbaselined = FetchInterval.calculate(chapters: [], previousIntervalDays: 0, now: now)
+        #expect(unbaselined.intervalDays == 0)
+        #expect(abs(unbaselined.nextUpdate.timeIntervalSince(now)) < 1)
     }
 
     // MARK: - SmartUpdatePlanner
@@ -240,16 +244,45 @@ struct SmartUpdateLogicTests {
         #expect(baseline.knownChapterURLs == ["/c/2", "/c/1"])
 
         // Subsequent fetch with two new chapters (plus a duplicate URL from a quirky extension).
-        let diff = ChapterDiff.diff(previousURLs: baseline.knownChapterURLs, fetched: [ch4, ch3, ch3, ch2, ch1])
+        let diff = ChapterDiff.diff(
+            previousURLs: baseline.knownChapterURLs,
+            seenURLs: baseline.seenChapterURLs,
+            fetched: [ch4, ch3, ch3, ch2, ch1]
+        )
         #expect(!diff.isBaseline)
         #expect(diff.newChapters == [ch4, ch3])
         #expect(diff.knownChapterURLs == ["/c/4", "/c/3", "/c/3", "/c/2", "/c/1"])
+        #expect(diff.seenChapterURLs == ["/c/2", "/c/1", "/c/4", "/c/3"])
 
-        // Transient empty fetch preserves previously known URLs.
-        let transientEmpty = ChapterDiff.diff(previousURLs: baseline.knownChapterURLs, fetched: [])
+        // If a chapter temporarily disappears and later returns, latest list updates for unread counts
+        // while cumulative history prevents rediscovering the returning chapter as new.
+        let dropped = ChapterDiff.diff(
+            previousURLs: diff.knownChapterURLs,
+            seenURLs: diff.seenChapterURLs,
+            fetched: [ch3, ch2, ch1]
+        )
+        #expect(dropped.newChapters.isEmpty)
+        #expect(dropped.knownChapterURLs == ["/c/3", "/c/2", "/c/1"])
+        #expect(dropped.seenChapterURLs == ["/c/2", "/c/1", "/c/4", "/c/3"])
+
+        let returned = ChapterDiff.diff(
+            previousURLs: dropped.knownChapterURLs,
+            seenURLs: dropped.seenChapterURLs,
+            fetched: [ch4, ch3, ch2, ch1]
+        )
+        #expect(returned.newChapters.isEmpty)
+        #expect(returned.knownChapterURLs == ["/c/4", "/c/3", "/c/2", "/c/1"])
+
+        // Transient empty fetch preserves previously known and seen URLs.
+        let transientEmpty = ChapterDiff.diff(
+            previousURLs: baseline.knownChapterURLs,
+            seenURLs: baseline.seenChapterURLs,
+            fetched: []
+        )
         #expect(!transientEmpty.isBaseline)
         #expect(transientEmpty.newChapters.isEmpty)
         #expect(transientEmpty.knownChapterURLs == ["/c/2", "/c/1"])
+        #expect(transientEmpty.seenChapterURLs == ["/c/2", "/c/1"])
     }
 
     // MARK: - SourcePoliteExecutor
@@ -275,19 +308,24 @@ struct SmartUpdateLogicTests {
         }
     }
 
-    @Test("SourcePoliteExecutor enforces at most 1 request per source and bounded total concurrency")
+    @Test("SourcePoliteExecutor merges duplicate sourceID batches and enforces at most 1 request per source")
     func sourcePoliteConcurrencyLimits() async {
         struct WorkItem: Sendable {
             let sourceID: String
             let id: String
         }
 
-        let batches: [SourcePoliteExecutor.SourceBatch<WorkItem>] = (1...5).map { s in
+        var batches: [SourcePoliteExecutor.SourceBatch<WorkItem>] = (1...5).map { s in
             SourcePoliteExecutor.SourceBatch(
                 sourceID: "source-\(s)",
                 items: (1...3).map { i in WorkItem(sourceID: "source-\(s)", id: "s\(s)-i\(i)") }
             )
         }
+        // Add a second batch for source-1 to confirm duplicate sourceID batches are merged.
+        batches.append(SourcePoliteExecutor.SourceBatch(
+            sourceID: "source-1",
+            items: [WorkItem(sourceID: "source-1", id: "s1-i4")]
+        ))
 
         let probe = ConcurrencyProbe()
         let results = await SourcePoliteExecutor.run(batches: batches, maxConcurrentSources: 2) { item in
@@ -297,28 +335,52 @@ struct SmartUpdateLogicTests {
             return item.id
         }
 
-        #expect(results.count == 15)
+        #expect(results.count == 16)
         #expect(await probe.maxPerSource == 1)
         #expect(await probe.maxTotal <= 2)
     }
 
-    @Test("SourcePoliteExecutor stops promptly on task cancellation")
+    @Test("SourcePoliteExecutor stops promptly on task cancellation during active work")
     func sourcePoliteCancellation() async {
         let batches = [
-            SourcePoliteExecutor.SourceBatch(sourceID: "s1", items: Array(1...20))
+            SourcePoliteExecutor.SourceBatch(sourceID: "s1", items: [1, 2, 3])
         ]
 
+        actor Gate {
+            var startedItems: [Int] = []
+            private var firstStartedWaiter: CheckedContinuation<Void, Never>?
+            private var firstStarted = false
+
+            func markStarted(_ item: Int) {
+                startedItems.append(item)
+                if item == 1 {
+                    firstStarted = true
+                    firstStartedWaiter?.resume()
+                    firstStartedWaiter = nil
+                }
+            }
+
+            func waitForFirstStart() async {
+                if firstStarted { return }
+                await withCheckedContinuation { continuation in
+                    firstStartedWaiter = continuation
+                }
+            }
+        }
+
+        let gate = Gate()
         let task = Task {
             await SourcePoliteExecutor.run(batches: batches, maxConcurrentSources: 1) { item in
-                try? await Task.sleep(for: .milliseconds(30))
+                await gate.markStarted(item)
+                try? await Task.sleep(for: .seconds(5))
                 return item
             }
         }
 
-        try? await Task.sleep(for: .milliseconds(50))
+        await gate.waitForFirstStart()
         task.cancel()
-        let results = await task.value
-        #expect(results.count < 20)
+        _ = await task.value
+        #expect(await gate.startedItems == [1])
     }
 
     // MARK: - Day Grouping & Notification Summary
@@ -356,14 +418,26 @@ struct SmartUpdateLogicTests {
         ))
 
         let multiSameSeries = [
-            UpdateNotificationItem(seriesTitle: "Sunrise", chapterName: "Ch 12"),
-            UpdateNotificationItem(seriesTitle: "Sunrise", chapterName: "Ch 11"),
+            UpdateNotificationItem(seriesKey: "s1", seriesTitle: "Sunrise", chapterName: "Ch 12"),
+            UpdateNotificationItem(seriesKey: "s1", seriesTitle: "Sunrise", chapterName: "Ch 11"),
         ]
         #expect(UpdateNotificationSummary.summarize(multiSameSeries, showAdult: false) == UpdateNotificationPayload(
             title: "Sunrise",
             body: "2 new chapters",
             chapterCount: 2,
             seriesCount: 1
+        ))
+
+        // Two distinct series sharing the same title across different sources stay distinct.
+        let sameTitleDistinctSeries = [
+            UpdateNotificationItem(seriesKey: "s1:/sunrise", seriesTitle: "Sunrise", chapterName: "Ch 1"),
+            UpdateNotificationItem(seriesKey: "s2:/sunrise", seriesTitle: "Sunrise", chapterName: "Ch 2"),
+        ]
+        #expect(UpdateNotificationSummary.summarize(sameTitleDistinctSeries, showAdult: false) == UpdateNotificationPayload(
+            title: "2 new chapters",
+            body: "Sunrise and Sunrise",
+            chapterCount: 2,
+            seriesCount: 2
         ))
 
         let fourSeries = [

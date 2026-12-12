@@ -5,6 +5,7 @@ import Foundation
 import ShukanBridge
 import ShukanExtensions
 import SwiftData
+import Synchronization
 import UserNotifications
 
 /// UserDefaults keys and defaults for M14 Updates & Smart Updates.
@@ -85,6 +86,36 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
     }
 }
 
+/// One-shot continuation gate that resumes a waiting caller immediately when cancelled
+/// without cancelling the underlying shared task.
+private nonisolated final class OneShotWaitGate: Sendable {
+    private struct State {
+        var continuation: CheckedContinuation<Void, Never>?
+        var resumed = false
+    }
+
+    private let state = Mutex(State())
+
+    func install(_ continuation: CheckedContinuation<Void, Never>) -> Bool {
+        state.withLock { s in
+            if s.resumed { return false }
+            s.continuation = continuation
+            return true
+        }
+    }
+
+    func resume() {
+        let continuation = state.withLock { s -> CheckedContinuation<Void, Never>? in
+            guard !s.resumed else { return nil }
+            s.resumed = true
+            let c = s.continuation
+            s.continuation = nil
+            return c
+        }
+        continuation?.resume()
+    }
+}
+
 /// Coordinates global, on-open, and background library update passes with Mihon-style Smart Updates,
 /// source-polite concurrency, `BGAppRefreshTask` scheduling, and grouped local notifications.
 @MainActor @Observable final class LibraryUpdateManager {
@@ -117,6 +148,7 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
         let sourceID: SourceID
         let package: String
         let title: String
+        let expectedRevision: Int
     }
 
     private let library: LibraryStore
@@ -145,7 +177,9 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
 
     @ObservationIgnored private var activeTask: Task<Void, Never>?
     @ObservationIgnored private var succeededCount = 0
-    @ObservationIgnored private var currentRunDiscovered: [UpdateNotificationItem] = []
+    @ObservationIgnored private var currentRunDiscovered: [LibraryStore.DiscoveredChapter] = []
+    @ObservationIgnored private var runWantsBackgroundNotification = false
+    @ObservationIgnored private var runWantsAppOpenNotification = false
 
     init(library: LibraryStore, defaults: UserDefaults = .standard) {
         self.library = library
@@ -156,6 +190,20 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
     var progressFraction: Double {
         guard totalCount > 0 else { return 0 }
         return min(max(Double(completedCount) / Double(totalCount), 0), 1)
+    }
+
+    /// Feeds discoveries recorded outside a global update (e.g., individual `SeriesView` refresh)
+    /// into the Updates tab badge without posting a notification banner.
+    func recordExternalDiscoveries(_ discoveries: [LibraryStore.DiscoveredChapter]) {
+        guard !discoveries.isEmpty, !isViewingUpdatesTab else { return }
+        let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
+        let adultPackages = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
+        let visibleCount = discoveries.count { discovery in
+            showAdult || (!discovery.item.isAdult && !adultPackages.contains(discovery.packageName))
+        }
+        if visibleCount > 0 {
+            unseenUpdatesCount += visibleCount
+        }
     }
 
     /// Runs an automatic update check on app open if enabled and the throttle window has elapsed.
@@ -180,20 +228,39 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
     }
 
     /// Entry point invoked by SwiftUI's `.backgroundTask(.appRefresh(...))`.
-    /// Reschedules the next refresh immediately, coalesces onto an active run, and binds
-    /// expiration cancellation strictly to a task started by this background invocation.
+    /// Reschedules the next refresh immediately, coalesces onto an active run, cancels only a task
+    /// started by this background invocation on expiration, and releases promptly if joined.
     func runBackgroundRefresh() async {
         scheduleBackgroundRefresh()
         let settings = UpdateSettingsKeys.current(from: defaults)
         guard settings.backgroundRefreshEnabled else { return }
 
         let (task, owned) = startOrJoinRun(trigger: .background)
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            if owned {
+        if owned {
+            await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
                 task.cancel()
             }
+            return
+        }
+
+        // Joined an existing foreground run: release promptly on background expiration
+        // without cancelling the foreground task.
+        let gate = OneShotWaitGate()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if !gate.install(continuation) {
+                    continuation.resume()
+                    return
+                }
+                Task {
+                    await task.value
+                    gate.resume()
+                }
+            }
+        } onCancel: {
+            gate.resume()
         }
     }
 
@@ -273,12 +340,29 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
         }
     }
 
-    private func postGroupedNotification(for items: [UpdateNotificationItem]) async {
-        let settings = UpdateSettingsKeys.current(from: defaults)
-        guard settings.notificationsEnabled else { return }
+    /// Removes already-delivered Shūkan update notifications from Notification Center
+    /// (e.g., when hiding adult content or clearing updates).
+    func clearDeliveredUpdateNotifications() {
+        let threadID = Self.notificationThreadIdentifier
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let delivered = await center.deliveredNotifications()
+            let ids = delivered
+                .filter { $0.request.content.threadIdentifier == threadID }
+                .map(\.request.identifier)
+            if !ids.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        }
+    }
 
-        let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
-        guard let payload = UpdateNotificationSummary.summarize(items, showAdult: showAdult) else { return }
+    /// Revalidates notification permissions, disclosure settings, and live SwiftData membership
+    /// immediately before submitting so removed or newly hidden series are never disclosed.
+    private func postGroupedNotification(
+        for discoveries: [LibraryStore.DiscoveredChapter],
+        allowWhileViewingUpdates: Bool
+    ) async {
+        guard !discoveries.isEmpty else { return }
 
         let center = UNUserNotificationCenter.current()
         let auth = await center.notificationSettings()
@@ -286,6 +370,49 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
         guard auth.authorizationStatus == .authorized
                 || auth.authorizationStatus == .provisional
                 || auth.authorizationStatus == .ephemeral else { return }
+
+        // Re-check live preferences and membership after awaiting notification settings.
+        let settings = UpdateSettingsKeys.current(from: defaults)
+        guard settings.notificationsEnabled else { return }
+        if !allowWhileViewingUpdates && isViewingUpdatesTab { return }
+
+        let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
+        let adultPackages = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
+        let context = library.database.mainContext
+        let savedEntries = (try? context.fetch(FetchDescriptor<LibraryEntry>())) ?? []
+        let savedByID = Dictionary(uniqueKeysWithValues: savedEntries.map { ($0.uuid, $0) })
+        let savedUpdates = (try? context.fetch(FetchDescriptor<UpdateEntry>())) ?? []
+
+        struct UpdateKey: Hashable {
+            let sourceID: String
+            let seriesURL: String
+            let package: String
+            let chapterURL: String
+        }
+        let existingUpdateKeys = Set(savedUpdates.map {
+            UpdateKey(sourceID: $0.sourceID, seriesURL: $0.seriesURL, package: $0.package, chapterURL: $0.chapterURL)
+        })
+
+        let revalidated: [UpdateNotificationItem] = discoveries.compactMap { discovery in
+            guard let entry = savedByID[discovery.entryID] else { return nil }
+            let key = UpdateKey(
+                sourceID: entry.sourceID,
+                seriesURL: entry.seriesURL,
+                package: entry.package,
+                chapterURL: discovery.item.chapterURL
+            )
+            guard existingUpdateKeys.contains(key) else { return nil }
+            let liveAdult = entry.adult || discovery.item.isAdult || adultPackages.contains(entry.package)
+            return UpdateNotificationItem(
+                seriesKey: entry.uuid.uuidString,
+                seriesTitle: entry.title,
+                chapterURL: discovery.item.chapterURL,
+                chapterName: discovery.item.chapterName,
+                isAdult: liveAdult
+            )
+        }
+
+        guard let payload = UpdateNotificationSummary.summarize(revalidated, showAdult: showAdult) else { return }
 
         let content = UNMutableNotificationContent()
         content.title = payload.title
@@ -304,8 +431,14 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
     // MARK: - Core Update Execution
 
     /// Synchronously reserves the single active update slot before any suspension point,
-    /// coalescing overlapping callers onto the existing task.
+    /// coalescing overlapping callers onto the existing task and merging notification intent.
     private func startOrJoinRun(trigger: Trigger) -> (task: Task<Void, Never>, owned: Bool) {
+        switch trigger {
+        case .background: runWantsBackgroundNotification = true
+        case .appOpen: runWantsAppOpenNotification = true
+        case .manual: break
+        }
+
         if let existing = activeTask {
             return (existing, false)
         }
@@ -322,17 +455,19 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
 
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.executeUpdate(trigger: trigger)
+            await self.executeUpdate()
         }
         activeTask = task
         return (task, true)
     }
 
-    private func executeUpdate(trigger: Trigger) async {
+    private func executeUpdate() async {
         defer {
             isUpdating = false
             currentSeriesTitle = nil
             activeTask = nil
+            runWantsBackgroundNotification = false
+            runWantsAppOpenNotification = false
         }
 
         await library.extensions.loadSaved()
@@ -341,7 +476,10 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
             return
         }
 
+        // Prune expired updates even if every series is skipped on this pass.
         let now = Date()
+        library.pruneOldUpdates(olderThanDays: 90, now: now)
+
         let settings = UpdateSettingsKeys.current(from: defaults)
         let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
         let pairs = library.updateCandidates()
@@ -368,7 +506,8 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
                     route: route,
                     sourceID: route.source.id,
                     package: route.package,
-                    title: entry.title
+                    title: entry.title,
+                    expectedRevision: library.entryRevision(for: entry.uuid)
                 )
             }
             if !items.isEmpty {
@@ -442,7 +581,6 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
 
         let wasCancelled = Task.isCancelled
         let completedChecks = succeededCount + failedCount
-        library.pruneOldUpdates(olderThanDays: 90, now: Date())
 
         if !wasCancelled || completedChecks > 0 {
             let checkedAt = Date()
@@ -461,15 +599,11 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
         let discoveredItems = currentRunDiscovered
         currentRunDiscovered = []
 
-        if !discoveredItems.isEmpty {
-            let shouldPostNotification = switch trigger {
-            case .background: true
-            case .appOpen: !isViewingUpdatesTab
-            case .manual: false
-            }
-            if shouldPostNotification {
-                await postGroupedNotification(for: discoveredItems)
-            }
+        if !discoveredItems.isEmpty && (runWantsBackgroundNotification || runWantsAppOpenNotification) {
+            await postGroupedNotification(
+                for: discoveredItems,
+                allowWhileViewingUpdates: runWantsBackgroundNotification
+            )
         }
 
         scheduleBackgroundRefresh()
@@ -480,23 +614,31 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
         case .loaded(let details):
             currentSeriesTitle = item.title
             completedCount += 1
-            succeededCount += 1
             let entryID = item.entryID
             let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
-            if let entry = (try? library.database.mainContext.fetch(fetch))?.first {
-                let added = library.applySeriesUpdate(
-                    entry: entry,
-                    route: item.route,
-                    details: details,
-                    now: Date()
-                )
+            guard let entry = (try? library.database.mainContext.fetch(fetch))?.first else {
+                // Entry was removed from the library while this check was in flight.
+                return
+            }
+            switch library.applySeriesUpdate(
+                entry: entry,
+                route: item.route,
+                details: details,
+                expectedRevision: item.expectedRevision,
+                now: Date()
+            ) {
+            case .saved(let added):
+                succeededCount += 1
                 if !added.isEmpty {
                     currentRunDiscovered.append(contentsOf: added)
                     newChaptersCount += added.count
-                    if !isViewingUpdatesTab {
-                        unseenUpdatesCount += added.count
-                    }
+                    recordExternalDiscoveries(added)
                 }
+            case .stale:
+                // A newer fetch (e.g., from SeriesView) already committed while this check ran.
+                break
+            case .failed:
+                failedCount += 1
             }
         case .failed(let cancelled):
             if !cancelled {

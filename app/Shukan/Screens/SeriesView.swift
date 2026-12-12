@@ -107,6 +107,7 @@ final class SeriesModel {
 
 struct SeriesView: View {
     @Environment(LibraryStore.self) private var library
+    @Environment(LibraryUpdateManager.self) private var updater: LibraryUpdateManager?
     @Query private var saved: [LibraryEntry]
     @Query private var chapterStates: [ChapterState]
     @State private var showingInfo: Bool
@@ -121,6 +122,7 @@ struct SeriesView: View {
     @State private var cover: UIImage?
     @State private var reading: ReaderRoute?
     @State private var website: WebsiteRoute?
+    @State private var pendingCommitTarget: (entryID: UUID?, revision: Int)?
     private let provider: @Sendable () async throws -> any SourceServing
     private let readerBackend: (@Sendable () async throws -> ReaderBackend)?
 
@@ -133,7 +135,12 @@ struct SeriesView: View {
         _showingInfo = State(initialValue: !fromLibrary)
         let source = route.source.id.rawValue
         let url = route.manga.url
-        _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
+        let pkg = route.package
+        if pkg.isEmpty {
+            _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
+        } else {
+            _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url && $0.package == pkg })
+        }
         _chapterStates = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
         _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, snapshot: snapshot, provider: provider))
     }
@@ -193,11 +200,42 @@ struct SeriesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .contentMargins(.top, 4, for: .scrollContent)
         .listSectionSpacing(12)
-        .refreshable { await model.refresh() }
-        .task { model.start() }
-        .onChange(of: model.phase) {
-            if model.phase == .loaded, let entry = saved.first {
-                library.applySeriesUpdate(entry: entry, route: route, details: details)
+        .refreshable {
+            captureCommitTarget()
+            await model.refresh()
+        }
+        .task {
+            if model.phase == .idle {
+                captureCommitTarget()
+                model.start()
+            }
+        }
+        .onChange(of: model.phase) { _, newPhase in
+            switch newPhase {
+            case .loaded:
+                let target = pendingCommitTarget
+                pendingCommitTarget = nil
+                let entry: LibraryEntry?
+                if let targetID = target?.entryID {
+                    entry = saved.first { $0.uuid == targetID }
+                } else {
+                    entry = saved.first.flatMap { library.entryRevision(for: $0.uuid) == 0 ? $0 : nil }
+                }
+                if let entry {
+                    let outcome = library.applySeriesUpdate(
+                        entry: entry,
+                        route: route,
+                        details: details,
+                        expectedRevision: target?.revision
+                    )
+                    if case .saved(let added) = outcome, !added.isEmpty {
+                        updater?.recordExternalDiscoveries(added)
+                    }
+                }
+            case .idle, .failed:
+                pendingCommitTarget = nil
+            case .loading:
+                break
             }
         }
         .onDisappear { model.cancelAll() }
@@ -247,7 +285,12 @@ struct SeriesView: View {
         }
         .sheet(item: $website) { route in
             // A login or a check passed there can change what the series shows: load it again.
-            SiteBrowserView(url: route.url) { Task { await model.refresh() } }
+            SiteBrowserView(url: route.url) {
+                Task {
+                    captureCommitTarget()
+                    await model.refresh()
+                }
+            }
         }
         .task(id: details.thumbnailUrl) {
             let preferredURL = details.thumbnailUrl
@@ -331,7 +374,10 @@ struct SeriesView: View {
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Try Again") { model.retry() }
+                    Button("Try Again") {
+                        captureCommitTarget()
+                        model.retry()
+                    }
                         .buttonStyle(.borderedProminent)
                     Button("Open Website") { openWebsite() }
                         .buttonStyle(.bordered)
@@ -439,6 +485,14 @@ struct SeriesView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0))
             }
         }
+    }
+
+    private func captureCommitTarget() {
+        let currentEntry = saved.first
+        pendingCommitTarget = (
+            entryID: currentEntry?.uuid,
+            revision: currentEntry.map { library.entryRevision(for: $0.uuid) } ?? 0
+        )
     }
 
     private func openChapter(_ row: ChapterRow) {

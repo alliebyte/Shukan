@@ -16,31 +16,47 @@ import SwiftUI
     var title = ""
     var cover: String?
     var status = ""
-    var updateStrategy = UpdateStrategy.alwaysUpdate.rawValue
+    /// Stored `UpdateStrategy.rawValue`, or `""` for legacy entries saved before M14 (falls back to `route`).
+    var updateStrategy = ""
     /// Computed Smart Updates release cadence in days (`0` = not yet computed).
     var fetchIntervalDays = 0
     /// Earliest date Smart Updates should check this series again (`nil` = due immediately).
     var nextUpdate: Date?
     /// JSON-encoded chapter URLs from the latest `SeriesView` or update fetch, or `nil` before chapters load.
     var chapterURLsData: Data?
+    /// JSON-encoded cumulative history of all chapter URLs ever seen for this series (for discovery diffing).
+    var seenChapterURLsData: Data?
     // Keep the exact input (including opaque memo) apart from the display snapshot.
     var routeData = Data()
     var metadata = Data()
 
-    init(route: SeriesRoute, details: SeriesDetails, chapterURLs: [String]? = nil) throws {
+    init(
+        route: SeriesRoute,
+        details: SeriesDetails,
+        chapterURLs: [String]? = nil,
+        seenChapterURLs: [String]? = nil
+    ) throws {
         sourceID = route.source.id.rawValue
         seriesURL = route.manga.url
         sourceName = route.source.name
         package = route.package
         adult = route.adult
         routeData = try JSONEncoder().encode(route)
-        try update(details, chapterURLs: chapterURLs)
+        try update(details, chapterURLs: chapterURLs, seenChapterURLs: seenChapterURLs ?? chapterURLs)
     }
 
-    func update(_ details: SeriesDetails, chapterURLs: [String]? = nil) throws {
+    func update(
+        _ details: SeriesDetails,
+        chapterURLs: [String]? = nil,
+        seenChapterURLs: [String]? = nil
+    ) throws {
         if let chapterURLs {
             let encoded = try JSONEncoder().encode(chapterURLs)
             if encoded != chapterURLsData { chapterURLsData = encoded }
+        }
+        if let seenChapterURLs {
+            let encoded = try JSONEncoder().encode(seenChapterURLs)
+            if encoded != seenChapterURLsData { seenChapterURLsData = encoded }
         }
         let snapshot = Manga(url: seriesURL, title: details.title, thumbnailUrl: details.thumbnailUrl,
                              artist: details.artist, author: details.author, description: details.description,
@@ -61,13 +77,23 @@ import SwiftUI
 
     func applyFetchSchedule(_ schedule: FetchIntervalResult) {
         fetchIntervalDays = schedule.intervalDays
-        nextUpdate = schedule.nextUpdate
+        nextUpdate = schedule.intervalDays > 0 ? schedule.nextUpdate : nil
     }
 
     var route: SeriesRoute? { try? JSONDecoder().decode(SeriesRoute.self, from: routeData) }
     var snapshot: Manga? { try? JSONDecoder().decode(Manga.self, from: metadata) }
     var knownChapterURLs: [String]? {
         chapterURLsData.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
+    }
+    var seenChapterURLs: [String]? {
+        seenChapterURLsData.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
+    }
+    /// Uses explicitly stored strategy when present; falls back to the original route for legacy entries.
+    var effectiveUpdateStrategy: UpdateStrategy {
+        if let stored = UpdateStrategy(rawValue: updateStrategy) {
+            return stored
+        }
+        return route?.manga.updateStrategy ?? .alwaysUpdate
     }
 }
 
@@ -210,13 +236,14 @@ import SwiftUI
         seriesTitle: String,
         cover: String?,
         chapter: Chapter,
+        isAdult: Bool? = nil,
         discoveredAt: Date = Date(),
         batchPosition: Int = 0
     ) throws {
         self.sourceID = route.source.id.rawValue
         self.seriesURL = route.manga.url
         self.package = route.package
-        self.adult = route.adult
+        self.adult = isAdult ?? route.adult
         self.sourceName = route.source.name
         self.seriesTitle = seriesTitle
         self.cover = cover
@@ -259,6 +286,12 @@ import SwiftUI
     }
     var filter = LibraryFilterState()
     var saveFailed = false
+    /// Per-entry monotonic revision counter preventing stale in-flight fetches from overwriting newer commits.
+    @ObservationIgnored private var entryRevisions: [UUID: Int] = [:]
+
+    func entryRevision(for id: UUID) -> Int {
+        entryRevisions[id] ?? 0
+    }
 
     init(folder: URL = .applicationSupportDirectory) throws {
         database = try AppStores.open(
@@ -309,17 +342,21 @@ import SwiftUI
     }
 
     func remove(_ entry: LibraryEntry) {
-        write { context in
-            let id = entry.uuid
+        let id = entry.uuid
+        let saved = write { context in
             let sourceID = entry.sourceID
             let seriesURL = entry.seriesURL
+            let pkg = entry.package
             let matches = FetchDescriptor<CategoryMembership>(predicate: #Predicate { $0.entryID == id })
             for link in try context.fetch(matches) { context.delete(link) }
             let updateMatches = FetchDescriptor<UpdateEntry>(
-                predicate: #Predicate { $0.sourceID == sourceID && $0.seriesURL == seriesURL }
+                predicate: #Predicate { $0.sourceID == sourceID && $0.seriesURL == seriesURL && $0.package == pkg }
             )
             for update in try context.fetch(updateMatches) { context.delete(update) }
             context.delete(entry)
+        }
+        if saved {
+            entryRevisions.removeValue(forKey: id)
         }
     }
 
@@ -487,18 +524,44 @@ import SwiftUI
 
     // MARK: - M14: Updates & Smart Update Persistence
 
-    /// Applies fetched series details and chapters to a saved `LibraryEntry`: diffs against
-    /// previously known chapter URLs (so baseline fetches do not flood Updates), persists any
-    /// newly discovered chapters as `UpdateEntry` rows, and updates the Smart Update schedule.
+    struct DiscoveredChapter: Equatable, Sendable {
+        let entryID: UUID
+        let packageName: String
+        let item: UpdateNotificationItem
+    }
+
+    enum SeriesUpdateCommit: Equatable, Sendable {
+        case saved([DiscoveredChapter])
+        case stale
+        case failed
+    }
+
+    /// Applies fetched series details and chapters to a saved `LibraryEntry`: checks package identity
+    /// and per-entry revision to reject superseded results, diffs against cumulative seen history
+    /// (keeping `chapterURLsData` as the latest list for unread counts), persists newly discovered
+    /// chapters as `UpdateEntry` rows with discovery-time adult classification, and updates the
+    /// Smart Update schedule.
     @discardableResult
     func applySeriesUpdate(
         entry: LibraryEntry,
         route: SeriesRoute,
         details: SeriesDetails,
+        expectedRevision: Int? = nil,
         now: Date = Date()
-    ) -> [UpdateNotificationItem] {
+    ) -> SeriesUpdateCommit {
+        if !entry.package.isEmpty && !route.package.isEmpty && entry.package != route.package {
+            return .stale
+        }
+        if let expectedRevision, entryRevision(for: entry.uuid) != expectedRevision {
+            return .stale
+        }
+
         let fetchedChapters = details.chapters.map(\.chapter)
-        let diff = ChapterDiff.diff(previousURLs: entry.knownChapterURLs, fetched: fetchedChapters)
+        let diff = ChapterDiff.diff(
+            previousURLs: entry.knownChapterURLs,
+            seenURLs: entry.seenChapterURLs,
+            fetched: fetchedChapters
+        )
         let schedule = FetchInterval.calculate(
             chapters: fetchedChapters,
             previousIntervalDays: entry.fetchIntervalDays,
@@ -506,17 +569,25 @@ import SwiftUI
         )
         let adultPackages = Set(extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
         let isAdult = entry.adult || adultPackages.contains(entry.package)
+        let entryID = entry.uuid
+        let entryPackage = entry.package
 
-        var recorded: [UpdateNotificationItem] = []
+        var recorded: [DiscoveredChapter] = []
         let saved = write { context in
-            try entry.update(details, chapterURLs: diff.knownChapterURLs)
+            try entry.update(
+                details,
+                chapterURLs: diff.knownChapterURLs,
+                seenChapterURLs: diff.seenChapterURLs
+            )
             entry.applyFetchSchedule(schedule)
 
             guard !diff.newChapters.isEmpty else { return }
             let sourceID = entry.sourceID
             let seriesURL = entry.seriesURL
             let existingFetch = FetchDescriptor<UpdateEntry>(
-                predicate: #Predicate { $0.sourceID == sourceID && $0.seriesURL == seriesURL }
+                predicate: #Predicate {
+                    $0.sourceID == sourceID && $0.seriesURL == seriesURL && $0.package == entryPackage
+                }
             )
             let existingURLs = Set((try context.fetch(existingFetch)).map(\.chapterURL))
 
@@ -527,18 +598,27 @@ import SwiftUI
                     seriesTitle: entry.title,
                     cover: entry.cover,
                     chapter: chapter,
+                    isAdult: isAdult,
                     discoveredAt: now,
                     batchPosition: index
                 )
                 context.insert(updateEntry)
-                recorded.append(UpdateNotificationItem(
-                    seriesTitle: entry.title,
-                    chapterName: updateEntry.displayChapterName,
-                    isAdult: isAdult
+                recorded.append(DiscoveredChapter(
+                    entryID: entryID,
+                    packageName: entryPackage,
+                    item: UpdateNotificationItem(
+                        seriesKey: entryID.uuidString,
+                        seriesTitle: entry.title,
+                        chapterURL: chapter.url,
+                        chapterName: updateEntry.displayChapterName,
+                        isAdult: isAdult
+                    )
                 ))
             }
         }
-        return saved ? recorded : []
+        guard saved else { return .failed }
+        entryRevisions[entryID, default: 0] += 1
+        return .saved(recorded)
     }
 
     func removeUpdateEntry(_ entry: UpdateEntry) {
@@ -588,6 +668,7 @@ import SwiftUI
             }
 
             let nonEmptyKnownURLs = entry.knownChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
+            let nonEmptySeenURLs = entry.seenChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
             let knownSet = nonEmptyKnownURLs.map(Set.init)
             let relevantStates: [ChapterState]
             if let knownSet {
@@ -612,9 +693,9 @@ import SwiftUI
                 seriesURL: entry.seriesURL,
                 title: entry.title,
                 status: MangaStatus(rawValue: entry.status) ?? .unknown,
-                updateStrategy: UpdateStrategy(rawValue: entry.updateStrategy) ?? .alwaysUpdate,
+                updateStrategy: entry.effectiveUpdateStrategy,
                 isAdult: entry.adult || adultPackages.contains(entry.package),
-                hasKnownChapters: nonEmptyKnownURLs != nil,
+                hasKnownChapters: nonEmptyKnownURLs != nil || nonEmptySeenURLs != nil,
                 hasUnreadChapters: hasUnread,
                 isStarted: isStarted,
                 fetchIntervalDays: entry.fetchIntervalDays,
