@@ -21,6 +21,7 @@ import UIKit
 
 struct ReaderPager: UIViewControllerRepresentable {
     let model: ReaderModel
+    let chaptersRevision: Int
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -42,6 +43,7 @@ struct ReaderPager: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
+        context.coordinator.syncChaptersRevision(chaptersRevision)
         // A jump made outside the pager (the slider) moves it without animation.
         context.coordinator.show(model.position, animated: false)
     }
@@ -59,10 +61,21 @@ struct ReaderPager: UIViewControllerRepresentable {
         /// Every page view alive (shown or kept by the pager next to the shown one).
         private let pages = NSHashTable<ReaderPageViewController>.weakObjects()
         private var dismantled = false
+        private var observedChaptersRevision: Int
 
         init(model: ReaderModel) {
             self.model = model
             self.mode = model.mode
+            self.observedChaptersRevision = model.chaptersRevision
+        }
+
+        func syncChaptersRevision(_ revision: Int) {
+            guard revision != observedChaptersRevision else { return }
+            observedChaptersRevision = revision
+            guard !dismantled, !isTurning, !swipeInProgress, let pager,
+                  let current = pager.viewControllers?.first else { return }
+            // Drop cached nil neighbours so UIPageViewController re-queries dataSource with the loaded list.
+            pager.setViewControllers([current], direction: .forward, animated: false)
         }
 
         func dismantle() {

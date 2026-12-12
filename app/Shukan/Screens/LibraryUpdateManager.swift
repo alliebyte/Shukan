@@ -164,13 +164,13 @@ private nonisolated final class OneShotWaitGate: Sendable {
     private(set) var lastCheckedAt: Date?
     private(set) var lastRunSummary: RunSummary?
     private(set) var notificationStatus: UNAuthorizationStatus = .notDetermined
-    private(set) var unseenUpdatesCount = 0
+    private(set) var unseenDiscoveries: [LibraryStore.DiscoveredChapter] = []
 
     /// Set by `UpdatesView` while visible so foreground auto-refresh avoids redundant banners.
     var isViewingUpdatesTab = false {
         didSet {
             if isViewingUpdatesTab {
-                unseenUpdatesCount = 0
+                unseenDiscoveries.removeAll()
             }
         }
     }
@@ -192,17 +192,38 @@ private nonisolated final class OneShotWaitGate: Sendable {
         return min(max(Double(completedCount) / Double(totalCount), 0), 1)
     }
 
-    /// Feeds discoveries recorded outside a global update (e.g., individual `SeriesView` refresh)
-    /// into the Updates tab badge without posting a notification banner.
-    func recordExternalDiscoveries(_ discoveries: [LibraryStore.DiscoveredChapter]) {
-        guard !discoveries.isEmpty, !isViewingUpdatesTab else { return }
-        let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
+    /// Derives the Updates tab badge count from retained unseen discoveries under the current
+    /// `showAdult` preference and installed extension ratings.
+    func visibleUnseenCount(showAdult: Bool) -> Int {
+        guard !unseenDiscoveries.isEmpty else { return 0 }
         let adultPackages = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        let visibleCount = discoveries.count { discovery in
+        return unseenDiscoveries.count { discovery in
             showAdult || (!discovery.item.isAdult && !adultPackages.contains(discovery.packageName))
         }
-        if visibleCount > 0 {
-            unseenUpdatesCount += visibleCount
+    }
+
+    func clearUnseenDiscoveries() {
+        unseenDiscoveries.removeAll()
+    }
+
+    func removeUnseenDiscoveries(forEntryID entryID: UUID) {
+        unseenDiscoveries.removeAll { $0.entryID == entryID }
+    }
+
+    /// Feeds discoveries recorded by global or individual series refreshes into unseen badge
+    /// bookkeeping without posting a notification banner.
+    func recordExternalDiscoveries(_ discoveries: [LibraryStore.DiscoveredChapter]) {
+        guard !discoveries.isEmpty, !isViewingUpdatesTab else { return }
+        struct DiscoveryID: Hashable {
+            let entryID: UUID
+            let chapterURL: String
+        }
+        var existing = Set(unseenDiscoveries.map { DiscoveryID(entryID: $0.entryID, chapterURL: $0.item.chapterURL) })
+        for discovery in discoveries {
+            let id = DiscoveryID(entryID: discovery.entryID, chapterURL: discovery.item.chapterURL)
+            if existing.insert(id).inserted {
+                unseenDiscoveries.append(discovery)
+            }
         }
     }
 
@@ -229,24 +250,14 @@ private nonisolated final class OneShotWaitGate: Sendable {
 
     /// Entry point invoked by SwiftUI's `.backgroundTask(.appRefresh(...))`.
     /// Reschedules the next refresh immediately, coalesces onto an active run, cancels only a task
-    /// started by this background invocation on expiration, and releases promptly if joined.
+    /// started by this background invocation on expiration, and always releases promptly on expiry
+    /// while keeping the run slot reserved until the worker exits.
     func runBackgroundRefresh() async {
         scheduleBackgroundRefresh()
         let settings = UpdateSettingsKeys.current(from: defaults)
         guard settings.backgroundRefreshEnabled else { return }
 
         let (task, owned) = startOrJoinRun(trigger: .background)
-        if owned {
-            await withTaskCancellationHandler {
-                await task.value
-            } onCancel: {
-                task.cancel()
-            }
-            return
-        }
-
-        // Joined an existing foreground run: release promptly on background expiration
-        // without cancelling the foreground task.
         let gate = OneShotWaitGate()
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -260,6 +271,9 @@ private nonisolated final class OneShotWaitGate: Sendable {
                 }
             }
         } onCancel: {
+            if owned {
+                task.cancel()
+            }
             gate.resume()
         }
     }

@@ -82,9 +82,9 @@ struct ReaderView: View {
         case .reading:
             Group {
                 if model.mode.isPaged {
-                    ReaderPager(model: model)
+                    ReaderPager(model: model, chaptersRevision: model.chaptersRevision)
                 } else {
-                    ReaderWebtoon(model: model)
+                    ReaderWebtoon(model: model, chaptersRevision: model.chaptersRevision)
                 }
             }
             // A new pager or strip for each mode and chapter.
