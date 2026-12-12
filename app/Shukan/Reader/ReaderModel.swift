@@ -88,6 +88,8 @@ final class ReaderModel {
     private let backend: @Sendable () async throws -> ReaderBackend
     @ObservationIgnored private let store: LibraryStore?
     @ObservationIgnored private var lastRecorded: (chapterURL: String, page: Int, count: Int, canComplete: Bool)?
+    /// True when the latest progress save failed and must be retried on the next flush or move.
+    @ObservationIgnored private var saveFailed = false
     /// True after navigating backward to an older chapter until the user actually turns a page,
     /// independent of `startAtEnd` (which mode switches clear for layout).
     @ObservationIgnored private var suppressProgressUntilMoved = false
@@ -128,19 +130,32 @@ final class ReaderModel {
         }
     }
 
-    func flushProgress() {
-        guard !closed, phase == .reading, pageCount > 0, !suppressProgressUntilMoved,
-              case .page(let index) = position else { return }
-        // If final-page completion was already committed (e.g. a short final webtoon page
-        // became visible while the midpoint remained on an earlier page), do not overwrite
-        // that completion with an earlier resume position during a no-movement flush.
-        if let lastRecorded,
-           lastRecorded.chapterURL == chapter.chapter.url,
-           lastRecorded.page == pageCount - 1,
-           lastRecorded.canComplete {
-            return
+    @discardableResult
+    func flushProgress() -> Bool {
+        guard !closed, phase == .reading, pageCount > 0, !suppressProgressUntilMoved else { return true }
+        switch position {
+        case .page(let index):
+            // If final-page completion was already committed (e.g. a short final webtoon page
+            // became visible while the midpoint remained on an earlier page), do not overwrite
+            // that completion with an earlier resume position during a no-movement flush—unless
+            // a subsequent move failed to save and needs retrying.
+            if !saveFailed,
+               let lastRecorded,
+               lastRecorded.chapterURL == chapter.chapter.url,
+               lastRecorded.page == pageCount - 1,
+               lastRecorded.canComplete {
+                return true
+            }
+            return recordProgress(page: index)
+        case .transition(.next):
+            // Retry completion if the write failed when arriving at the next-chapter transition.
+            if saveFailed {
+                return recordProgress(page: pageCount - 1, forceComplete: true)
+            }
+            return true
+        case .transition(.previous), .chapter:
+            return true
         }
-        recordProgress(page: index)
     }
 
     /// Called by the pager or webtoon view once a page's image has been decoded and displayed.
@@ -288,7 +303,7 @@ final class ReaderModel {
                                     chapterURLs: [chapter.chapter.url]) else { return }
             }
         } else {
-            flushProgress()
+            guard flushProgress() else { return }
         }
         leaveChapter()
         chapter = target
@@ -342,6 +357,7 @@ final class ReaderModel {
         onScreenPages = nil
         focusedIndex = nil
         displayedPages.removeAll()
+        saveFailed = false
         pageCount = 0
         states = []
         position = .page(0)
@@ -392,6 +408,7 @@ final class ReaderModel {
         position = .page(first)
         phase = .reading
         lastRecorded = nil
+        saveFailed = false
         // Landing at the end of an older chapter via backward navigation must not mark it read
         // or wipe its saved progress until the user actually navigates within it.
         if !suppressProgressUntilMoved {
@@ -475,8 +492,10 @@ final class ReaderModel {
                                        pageCount: pageCount,
                                        canComplete: canComplete) {
             lastRecorded = (chapterURL, clamped, pageCount, canComplete)
+            saveFailed = false
             return true
         }
+        saveFailed = true
         return false
     }
 
