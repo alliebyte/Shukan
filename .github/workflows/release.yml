@@ -4,8 +4,10 @@ name: Release
 # (AltStore, SideStore, Feather and similar tools re-sign it on the device), and source.json, the
 # repository file those tools read to offer updates.
 #
-# Re-run for an existing tag with workflow_dispatch: the release keeps its notes, and the IPA and
-# source.json are replaced.
+# Every release is built as a draft and published last, so a half-finished run is never visible.
+# A published release is never changed unless it has no assets at all (a backfill, taken back to
+# draft first). Release notes are drafted with OpenCode when the OPENCODE_CLIENT_ID secret is set;
+# otherwise, or on any failure, GitHub's generated notes are kept.
 
 on:
   push:
@@ -22,6 +24,12 @@ on:
 permissions:
   contents: read
 
+# One release run at a time, so two runs never read the same feed and overwrite each other.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   release:
     name: Build the sideload IPA and publish the release
@@ -29,6 +37,7 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: write
+      id-token: write
     defaults:
       run:
         shell: bash
@@ -43,10 +52,15 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set version and file names
         run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Tag must start with v and use a numeric version such as v0.1.4."
+            exit 1
+          fi
           version="${TAG#v}"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
             echo "::error::Use a numeric version tag such as v0.1.4."
@@ -55,16 +69,30 @@ jobs:
           printf 'VERSION=%s\nIPA_NAME=Shukan-%s.ipa\nARCHIVE_PATH=%s/Shukan.xcarchive\n' \
             "$version" "$version" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Fetch the previous source file before publishing
+      - name: Fetch the previous source file
         run: |
-          # Taken from the latest release, before this run creates a new one.
+          # Taken from the highest published version that has a source.json, so an interrupted or
+          # older release cannot reset the history. No such release starts a new feed; any API
+          # failure stops the run.
           mkdir -p "$RUNNER_TEMP/source"
-          if gh release download --pattern source.json --dir "$RUNNER_TEMP/source" --clobber 2>/dev/null; then
-            echo "Starting from the existing source.json."
-          else
-            echo "No earlier source.json found; starting a new one."
-            rm -f "$RUNNER_TEMP/source/source.json"
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and any(.assets[]; .name == "source.json")) | .tag_name' \
+            2> "$RUNNER_TEMP/releases.err")" || {
+            cat "$RUNNER_TEMP/releases.err" >&2
+            exit 1
+          }
+          prior="$(printf '%s\n' "$tags" | sed -n 's/^v//p' | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 || true)"
+          if [ -z "$prior" ]; then
+            echo "No published release has a source.json; starting a new one."
+            exit 0
           fi
+          prior="v$prior"
+          gh release download "$prior" --pattern source.json --dir "$RUNNER_TEMP/source" --clobber
+          if [ ! -s "$RUNNER_TEMP/source/source.json" ]; then
+            echo "::error::$prior's source.json downloaded empty; stopping so the feed is not reset."
+            exit 1
+          fi
+          echo "Starting from $prior's source.json."
 
       - name: Install runtime build tools
         run: |
@@ -87,7 +115,10 @@ jobs:
             "MARKETING_VERSION=$VERSION" "CURRENT_PROJECT_VERSION=$GITHUB_RUN_ATTEMPT"
           app="$ARCHIVE_PATH/Products/Applications/Shukan.app"
           tools/check-exported-symbols.sh "$app/Shukan"
-          tools/check-bundled-extensions.sh "$app"
+          # Older tags predate the bundled extensions and have no such check.
+          if [ -x tools/check-bundled-extensions.sh ]; then
+            tools/check-bundled-extensions.sh "$app"
+          fi
 
       - name: Package the IPA
         run: |
@@ -97,21 +128,123 @@ jobs:
           mkdir -p "$work/Payload"
           cp -R "$app" "$work/Payload/"
           ditto -c -k --sequesterRsrc --keepParent "$work/Payload" "$RUNNER_TEMP/$IPA_NAME"
-          printf 'IPA_PATH=%s/%s\nIPA_SIZE=%s\n' "$RUNNER_TEMP" "$IPA_NAME" \
-            "$(stat -f%z "$RUNNER_TEMP/$IPA_NAME")" >> "$GITHUB_ENV"
+          printf 'IPA_PATH=%s/%s\nIPA_SIZE=%s\nBUNDLE_VERSION=%s\n' "$RUNNER_TEMP" "$IPA_NAME" \
+            "$(stat -f%z "$RUNNER_TEMP/$IPA_NAME")" \
+            "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" >> "$GITHUB_ENV"
 
-      - name: Create the release with generated notes
+      - name: Create or reuse the draft release
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "Release $TAG already exists; keeping its notes."
+          # Only drafts are changed in place. A published release is never changed once it has any
+          # asset. A published release with no assets (a backfill) is taken back to draft first.
+          if gh release view "$TAG" --json isDraft --jq .isDraft > "$RUNNER_TEMP/draft.txt" 2>/dev/null; then
+            if [ "$(cat "$RUNNER_TEMP/draft.txt")" = false ]; then
+              assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')" || exit 1
+              if [ -n "$assets" ]; then
+                echo "::error::$TAG is already published with assets. Publish a new version tag instead."
+                exit 1
+              fi
+              gh release edit "$TAG" --draft=true
+              echo "Taking $TAG back to draft while it has no assets."
+            fi
+            echo "Release $TAG exists; keeping its notes."
           else
-            gh release create "$TAG" --verify-tag --title "Shūkan $VERSION" --generate-notes
+            gh release create "$TAG" --draft --verify-tag --title "Shūkan $VERSION" --generate-notes
           fi
           gh release upload "$TAG" "$IPA_PATH" --clobber
           gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/notes.md"
 
+      - name: Sign in to OpenCode
+        continue-on-error: true
+        env:
+          AUDIENCE: https://opencode.ai/console
+          CLIENT_ID: ${{ secrets.OPENCODE_CLIENT_ID }}
+        run: |
+          # Exchanges this run's GitHub OIDC token for a short-lived OpenCode key (about an hour).
+          [ -n "$CLIENT_ID" ] || { echo "No OPENCODE_CLIENT_ID secret; skipping."; exit 0; }
+          oidc=$(curl -sSf --max-time 60 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          token=$(curl -sSf --max-time 60 https://opencode.ai/console/auth/oauth/token \
+            -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+            -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+            -d client_id="$CLIENT_ID" \
+            -d subject_token="$oidc" | jq -r .access_token)
+          if [ -z "$token" ] || [ "$token" = null ]; then
+            echo "::warning::OpenCode sign-in returned no token; keeping generated notes."
+            exit 0
+          fi
+          echo "::add-mask::$token"
+          echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
+
+      - name: Draft release notes with OpenCode
+        continue-on-error: true
+        run: |
+          # Best effort: any failure keeps the generated notes that are already on the release.
+          if [ -z "${OPENCODE_API_KEY:-}" ]; then
+            echo "No OpenCode key; keeping generated notes."
+            exit 0
+          fi
+          if grep -qF '<!-- opencode-summary -->' "$RUNNER_TEMP/notes.md"; then
+            echo "A summary from an earlier run is already on the release; keeping it."
+            exit 0
+          fi
+          prev="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          commits="$(git log -n 200 --format='%s' "${prev:+$prev..}$TAG")"
+          if [ -z "$commits" ]; then
+            echo "No commit subjects found; keeping generated notes."
+            exit 0
+          fi
+          prompt="$(jq -n --arg v "$VERSION" --arg commits "$commits" '
+            ($commits | split("\n") | map(select(length > 0)) | .[:60] | join("\n")) as $subjects |
+            {
+              model: "deepseek-v4.1-flash",
+              max_tokens: 500,
+              temperature: 0.2,
+              messages: [
+                {
+                  role: "system",
+                  content: "Write concise, factual GitHub Markdown release notes for Shūkan (iOS manga reader) using only the commit subjects provided. Invent nothing. Never use emojis. Use this exact layout:\n\n## Shūkan <version>\n\n<One-sentence highlight.>\n\n### New\n- ...\n\n### Improvements\n- ...\n\n### Fixes\n- ...\n\nAt most 5 bullets per section. Omit empty sections. Output only the Markdown starting with the heading."
+                },
+                {
+                  role: "user",
+                  content: ("Version " + $v + "\n\n" + $subjects)
+                }
+              ]
+            }')"
+          reply="$(curl -sSf --max-time 120 https://opencode.ai/zen/v1/chat/completions \
+            -H "Authorization: Bearer $OPENCODE_API_KEY" -H 'Content-Type: application/json' \
+            -d "$prompt" | jq -r '.choices[0].message.content // empty')" || {
+            echo "::warning::OpenCode request failed; keeping generated notes."
+            exit 0
+          }
+          if [ -z "$reply" ]; then
+            echo "::warning::OpenCode returned no notes; keeping generated notes."
+            exit 0
+          fi
+          existing="$(cat "$RUNNER_TEMP/notes.md")"
+          if [ -n "$existing" ]; then
+            printf '<!-- opencode-summary -->\n%s\n\n%s\n' "$reply" "$existing" > "$RUNNER_TEMP/notes-new.md"
+          else
+            printf '<!-- opencode-summary -->\n%s\n' "$reply" > "$RUNNER_TEMP/notes-new.md"
+          fi
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes-new.md"
+          cp "$RUNNER_TEMP/notes-new.md" "$RUNNER_TEMP/notes.md"
+
       - name: Update source.json and upload it
         run: |
+          # The feed follows the newest version only. An older version ships its IPA, drops any
+          # feed left on its draft by a failed run, and is published without becoming the latest.
+          top="$(jq -r '.apps[0].versions[0].version // "0"' "$RUNNER_TEMP/source/source.json" 2>/dev/null || echo 0)"
+          newest="$(printf '%s\n%s\n' "$VERSION" "${top:-0}" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+          if [ "$newest" != "$VERSION" ]; then
+            echo "IS_NEWEST=false" >> "$GITHUB_ENV"
+            assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')" || exit 1
+            if grep -Fxq 'source.json' <<< "$assets"; then
+              gh release delete-asset "$TAG" source.json --yes
+            fi
+            echo "$TAG is older than the feed's newest version ($top); the feed is not changed."
+            exit 0
+          fi
+          echo "IS_NEWEST=true" >> "$GITHUB_ENV"
           work="$RUNNER_TEMP/source"
           base="$work/source.json"
           if [ ! -s "$base" ]; then
@@ -137,19 +270,26 @@ jobs:
           }
           JSON
           fi
+          notes="$(sed '1{/^<!-- opencode-summary -->$/d;}' "$RUNNER_TEMP/notes.md")"
           entry="$(jq -n \
             --arg version "$VERSION" \
+            --arg build "$BUNDLE_VERSION" \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$IPA_NAME" \
-            --arg notes "$(cat "$RUNNER_TEMP/notes.md")" \
+            --arg notes "$notes" \
             --argjson size "$IPA_SIZE" \
-            '{version: $version, buildVersion: $version, date: $date, localizedDescription: $notes,
+            '{version: $version, buildVersion: $build, date: $date, localizedDescription: $notes,
               downloadURL: $url, size: $size, minOSVersion: "26.0"}')"
           jq --argjson entry "$entry" '
             .apps[0].versions = ([$entry] + ((.apps[0].versions // []) | map(select(.version != $entry.version)))
-              | sort_by(.date) | reverse)
+              | sort_by(.version | split(".") | map(tonumber)) | reverse)
             | .apps[0] += (.apps[0].versions[0]
               | {version, versionDate: .date, downloadURL, localizedDescription, size, minOSVersion})
           ' "$base" > "$work/source-new.json"
           mv "$work/source-new.json" "$work/source.json"
           gh release upload "$TAG" "$work/source.json" --clobber
+
+      - name: Publish the release
+        run: |
+          # Only the newest version becomes the latest release, which the canonical source URL reads.
+          gh release edit "$TAG" --draft=false --latest="$IS_NEWEST"
