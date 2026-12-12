@@ -72,7 +72,7 @@ struct HistoryView: View {
                 Button("Clear", role: .destructive) {
                     confirmingClear = true
                 }
-                .disabled(daySections.isEmpty)
+                .disabled(entries.isEmpty)
             }
         }
         .confirmationDialog("Clear reading history?", isPresented: $confirmingClear) {

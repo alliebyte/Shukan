@@ -129,8 +129,9 @@ final class ReaderModel {
     }
 
     func flushProgress() {
-        guard !closed, phase == .reading, pageCount > 0, !suppressProgressUntilMoved else { return }
-        recordProgress(page: currentIndex)
+        guard !closed, phase == .reading, pageCount > 0, !suppressProgressUntilMoved,
+              case .page(let index) = position else { return }
+        recordProgress(page: index)
     }
 
     /// Called by the pager or webtoon view once a page's image has been decoded and displayed.
@@ -253,12 +254,13 @@ final class ReaderModel {
             if !suppressProgressUntilMoved {
                 recordProgress(page: current)
             }
-        } else if !suppressProgressUntilMoved,
-                  onScreenPages != previousOnScreen,
-                  current == pageCount - 1,
-                  isPageVisible(current),
-                  displayedPages.contains(current) {
-            recordProgress(page: current)
+        }
+        let finalPage = pageCount - 1
+        if !suppressProgressUntilMoved,
+           (positionChanged || onScreenPages != previousOnScreen),
+           isPageVisible(finalPage),
+           displayedPages.contains(finalPage) {
+            recordProgress(page: finalPage)
         }
         // Every page on screen is fetched, not only those near the middle one.
         if rangeChanged || focusedIndex != current { focus(current) }
@@ -269,8 +271,14 @@ final class ReaderModel {
     /// last. The open chapter's fetches are cancelled and its images deleted.
     func open(_ direction: ChapterDirection) {
         guard !closed, let target = neighbour(direction) else { return }
-        if direction == .next, phase == .reading, pageCount > 0 {
-            recordProgress(page: pageCount - 1, forceComplete: true)
+        if direction == .next {
+            if phase == .reading, pageCount > 0 {
+                recordProgress(page: pageCount - 1, forceComplete: true)
+            } else if phase == .empty, let store, let series = route.series {
+                store.setRead(true, sourceID: series.source.id.rawValue,
+                              seriesURL: series.manga.url,
+                              chapterURLs: [chapter.chapter.url])
+            }
         } else {
             flushProgress()
         }
