@@ -60,7 +60,7 @@ SWEEP_WORKERS=32 SWEEP_STEPS=first-image SWEEP_BUDGET=600 tools/sweep.sh all
 SWEEP_WORKERS=32 SWEEP_RESUME=build/sweep-results/<run>.tsv tools/sweep.sh all
 ```
 
-- Parallel-only flags (require `SWEEP_WORKERS`): `SWEEP_BUDGET=S`, `SWEEP_MAX_SOURCES=K`, `SWEEP_PROGRESS=S`, `SWEEP_JAVA_OPTS`. `SWEEP_SKIP=<file.tsv>` also works. For decoded-page (`pageRead`) counts, put `--read-pages` after the delay and before jar paths in the sweep args file and launch with `--sweep <file>`.
+- Parallel-only flags (require `SWEEP_WORKERS`): `SWEEP_BUDGET=S`, `SWEEP_MAX_SOURCES=K`, `SWEEP_PROGRESS=S`, `SWEEP_JAVA_OPTS`. `SWEEP_SKIP=<file.tsv>` also works. For decoded-page (`pageRead`) counts, add `--read-pages` after the delay and before jar paths in the run's `*-arguments.txt` file and relaunch with `--sweep <file> --classpath "$classpath"` (from `cd host && ./gradlew -q --offline printContractTestPaths | sed -n 's/^CLASSPATH=//p'`).
 - Offline sweep tests: `(cd host && ./sweep-tests.sh openj9)` (or pass HotSpot 21 path).
 
 ## 4. Physical Device & Archive Checks
@@ -87,8 +87,8 @@ tools/check-exported-symbols.sh build/archive/Shukan.xcarchive/Products/Applicat
 Run before every commit (must print nothing):
 
 ```bash
-git grep -nE '/Users/[A-Za-z0-9][A-Za-z0-9._-]*' -- ':!*.pbxproj'
-git grep -n '^Co-Authored-By:' -- '*.md'
+git grep -nE '/Users/[^.[:space:]\[]' -- ':!*.pbxproj'
+git grep -nE '^[[:space:]]*Co-Authored-By:' -- '*.md'
 ```
 
 Also run any local gitignored forbidden-pattern hygiene check if present in your checkout.
