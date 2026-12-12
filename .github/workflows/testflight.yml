@@ -16,7 +16,7 @@ jobs:
     name: Archive and upload Shūkan
     if: github.event.created
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 120
     environment: testflight
     defaults:
       run:
@@ -94,12 +94,16 @@ jobs:
             "MARKETING_VERSION=$MARKETING_VERSION" "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
           tools/check-exported-symbols.sh "$ARCHIVE_PATH/Products/Applications/Shukan.app/Shukan"
 
-      - name: Upload to App Store Connect
+      - name: Upload and assign TestFlight groups
         env:
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_TESTFLIGHT_GROUP_IDS: ${{ vars.ASC_TESTFLIGHT_GROUP_IDS }}
           ASC_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
+          : "${ASC_APP_ID:?Missing App Store Connect app ID}"
+          : "${ASC_TESTFLIGHT_GROUP_IDS:?Missing TestFlight group IDs}"
           : "${ASC_KEY:?Missing App Store Connect API private key}"
           : "${ASC_KEY_ID:?Missing App Store Connect API key ID}"
           : "${ASC_ISSUER_ID:?Missing App Store Connect API issuer ID}"
@@ -120,3 +124,4 @@ jobs:
             -exportPath "$RUNNER_TEMP/TestFlightUpload" -exportOptionsPlist "$options" \
             -allowProvisioningUpdates -authenticationKeyPath "$key" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          node .github/scripts/assign-testflight-groups.mjs "$key"
