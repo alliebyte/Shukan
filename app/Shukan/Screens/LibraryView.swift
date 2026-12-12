@@ -22,11 +22,29 @@ extension ExtensionsModel {
         return service
     }
 
-    /// Binds reader page/image requests to the same package, adult-visibility, and source checks.
+    /// Binds reader page and deferred image requests to the same package, adult-visibility, and source checks.
     func libraryReaderBackend(package: String, source: SourceID) async throws -> ReaderBackend {
-        let service = try await libraryService(package: package, source: source)
-        return ReaderBackend(pages: { try await service.pages($0, chapter: $1) },
-                             images: JavaPageImageProvider(service: service))
+        _ = try await libraryService(package: package, source: source)
+        let authorize: @Sendable () async throws -> ExtensionService = { [weak self] in
+            guard let self else { throw LibrarySourceUnavailable() }
+            return try await self.libraryService(package: package, source: source)
+        }
+        return ReaderBackend(
+            pages: { sourceID, chapter in
+                let authorized = try await authorize()
+                return try await authorized.pages(sourceID, chapter: chapter)
+            },
+            images: AuthorizedPageImageProvider(authorize: authorize)
+        )
+    }
+}
+
+private struct AuthorizedPageImageProvider: PageImageProvider {
+    let authorize: @Sendable () async throws -> ExtensionService
+
+    func image(for page: PageRef, saveTo destination: URL) async throws -> PageImage {
+        let service = try await authorize()
+        return try await JavaPageImageProvider(service: service).image(for: page, saveTo: destination)
     }
 }
 

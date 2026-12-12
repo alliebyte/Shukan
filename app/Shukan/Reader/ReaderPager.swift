@@ -248,8 +248,13 @@ struct ReaderPager: UIViewControllerRepresentable {
                 return
             }
             guard completed, let item = shownItem else { return }
-            // Swiping onto the next or previous chapter opens it.
+            // Swiping onto the next or previous chapter opens it. If the model refuses the
+            // transition (e.g., saving outgoing progress failed), snap back to the model's item.
+            let previousGeneration = model.chapterGeneration
             model.arrive(at: item)
+            if model.chapterGeneration == previousGeneration, shownItem != model.position {
+                show(model.position, animated: true)
+            }
         }
     }
 }
