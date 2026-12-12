@@ -415,6 +415,7 @@ struct SeriesView: View {
         } header: {
             if model.hasLoaded, let primaryAction {
                 chapterControlsBar(primaryAction: primaryAction)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 10, trailing: 0))
             }
         }
     }
@@ -425,77 +426,105 @@ struct SeriesView: View {
     }
 
     private func chapterControlsBar(primaryAction: ChapterBatch.PrimaryAction) -> some View {
-        HStack(spacing: 8) {
-            Group {
-                switch primaryAction {
-                case .start(let row):
-                    Button {
-                        openChapter(row)
-                    } label: {
-                        Label("Start Reading", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                case .continueReading(let row):
-                    Button {
-                        openChapter(row)
-                    } label: {
-                        Label("Continue Reading", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                case .finished:
-                    Button {} label: {
-                        Label("Finished", systemImage: "checkmark")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(true)
-                }
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .frame(maxWidth: .infinity)
-
+        GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                Button {
-                    sortOldestFirst.toggle()
-                } label: {
-                    Image(systemName: sortOldestFirst ? "arrow.up" : "arrow.down")
-                        .frame(maxWidth: .infinity)
+                Group {
+                    switch primaryAction {
+                    case .start(let row):
+                        Button {
+                            openChapter(row)
+                        } label: {
+                            Label("Start Reading", systemImage: "play.fill")
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.glassProminent)
+                    case .continueReading(let row):
+                        Button {
+                            openChapter(row)
+                        } label: {
+                            Label("Continue Reading", systemImage: "play.fill")
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.glassProminent)
+                    case .finished:
+                        Button {} label: {
+                            Label("Finished", systemImage: "checkmark")
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(true)
+                    }
                 }
-                .buttonStyle(.bordered)
-                .accessibilityLabel(Text(sortOldestFirst ? "Sort newest first" : "Sort oldest first"))
-                .accessibilityValue(Text(sortOldestFirst ? "Oldest first" : "Newest first"))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .buttonBorderShape(.capsule)
+                .frame(maxWidth: .infinity)
 
-                Button {
-                    hideRead.toggle()
-                } label: {
-                    Image(systemName: hideRead ? "eye.slash.fill" : "eye")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .tint(hideRead ? .accentColor : nil)
-                .accessibilityLabel(Text(hideRead ? "Show read chapters" : "Hide read chapters"))
-                .accessibilityValue(Text(hideRead ? "Read chapters hidden" : "Read chapters shown"))
+                HStack(spacing: 8) {
+                    Button {
+                        sortOldestFirst.toggle()
+                    } label: {
+                        Image(systemName: sortOldestFirst ? "arrow.up" : "arrow.down")
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityLabel(Text(sortOldestFirst ? "Sort newest first" : "Sort oldest first"))
+                    .accessibilityValue(Text(sortOldestFirst ? "Oldest first" : "Newest first"))
 
-                Button {
-                    bookmarkedOnly.toggle()
-                } label: {
-                    Image(systemName: bookmarkedOnly ? "bookmark.fill" : "bookmark")
-                        .frame(maxWidth: .infinity)
+                    if hideRead {
+                        Button {
+                            hideRead = false
+                        } label: {
+                            Image(systemName: "eye.slash.fill")
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityLabel(Text("Show read chapters"))
+                        .accessibilityValue(Text("Read chapters hidden"))
+                    } else {
+                        Button {
+                            hideRead = true
+                        } label: {
+                            Image(systemName: "eye")
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityLabel(Text("Hide read chapters"))
+                        .accessibilityValue(Text("Read chapters shown"))
+                    }
+
+                    if bookmarkedOnly {
+                        Button {
+                            bookmarkedOnly = false
+                        } label: {
+                            Image(systemName: "bookmark.fill")
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityLabel(Text("Show all chapters"))
+                        .accessibilityValue(Text("Bookmarked only"))
+                    } else {
+                        Button {
+                            bookmarkedOnly = true
+                        } label: {
+                            Image(systemName: "bookmark")
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityLabel(Text("Show bookmarked chapters"))
+                        .accessibilityValue(Text("All chapters"))
+                    }
                 }
-                .buttonStyle(.bordered)
-                .tint(bookmarkedOnly ? .accentColor : nil)
-                .accessibilityLabel(Text(bookmarkedOnly ? "Show all chapters" : "Show bookmarked chapters"))
-                .accessibilityValue(Text(bookmarkedOnly ? "Bookmarked only" : "All chapters"))
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
         }
         .font(.subheadline.weight(.medium))
-        .controlSize(.regular)
         .textCase(nil)
-        .padding(.bottom, 6)
     }
 
     static func statusText(_ status: MangaStatus) -> String {
