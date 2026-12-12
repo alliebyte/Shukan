@@ -19,6 +19,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#how-it-works">How it works</a> ·
+  <a href="#install">Install</a> ·
   <a href="#building">Building</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="#licence">Licence</a>
@@ -115,6 +116,50 @@ flowchart LR
 | [`docs/`](docs/) | The bridge contract and its fixtures, machine setup and the verification guide |
 | `tools/` | The extension compatibility sweep, the release symbol check and the icon generator |
 
+## Install
+
+Shūkan needs iOS or iPadOS 26 or later. There are two ways to get it.
+
+### TestFlight (recommended)
+
+1. Open the [TestFlight join link](https://testflight.apple.com/join/ZX5qbWY5) on your iPhone or iPad
+   and install TestFlight if you don't have it.
+2. Tap **Install**. Updates arrive through TestFlight.
+
+### Sideload with AltStore, SideStore or Feather
+
+Sideloading signs the app with your own Apple ID, so no developer account is needed. Free Apple IDs
+expire the signature after 7 days; the tool renews it automatically while your device can reach
+your computer or the tool's refresh service.
+
+**Add the Shūkan source.** Each button adds the source in one tap. Each tool then offers Shūkan for
+install and shows updates whenever a new release is published.
+
+| Tool | Add the source |
+|---|---|
+| **AltStore** | [![Add to AltStore](https://img.shields.io/badge/Add%20to-AltStore-2b6cb0?style=for-the-badge&logo=apple&logoColor=white)](altstore://source?url=https%3A%2F%2Fgithub.com%2Falliebyte%2FShukan%2Freleases%2Flatest%2Fdownload%2Fsource.json) |
+| **SideStore** | [![Add to SideStore](https://img.shields.io/badge/Add%20to-SideStore-5b3fd1?style=for-the-badge&logo=apple&logoColor=white)](sidestore://source?url=https%3A%2F%2Fgithub.com%2Falliebyte%2FShukan%2Freleases%2Flatest%2Fdownload%2Fsource.json) |
+| **Feather** | [![Add to Feather](https://img.shields.io/badge/Add%20to-Feather-0f766e?style=for-the-badge&logo=apple&logoColor=white)](feather://source/https://github.com/alliebyte/Shukan/releases/latest/download/source.json) |
+
+Tapping a button opens the tool. If it doesn't, copy this source URL and paste it into the tool's
+**Sources** (or **Repositories**) screen:
+
+```
+https://github.com/alliebyte/Shukan/releases/latest/download/source.json
+```
+
+**Install Shūkan from the source.** Open the Shūkan entry in the tool's Sources tab and tap
+**Get** (AltStore, SideStore) or **Install** (Feather).
+
+**Install a release by hand.** Each [release](https://github.com/alliebyte/Shukan/releases) has an
+unsigned `Shukan-<version>.ipa`. Download it to your computer or phone, then import it into your
+tool (AltStore and SideStore: **My Apps**, then **+**; Feather: **+** on the Files tab). Any other
+IPA installer works too, such as Sideloadly.
+
+> [!NOTE]
+> A sideloaded copy may not have iCloud sync, which needs the paid developer programme. TestFlight
+> builds are the full version.
+
 ## Building
 
 You need an Apple-silicon Mac with **Xcode 27.1 or later**, Homebrew and a few build tools. The full
@@ -135,6 +180,21 @@ cd app && xcodebuild -project Shukan.xcodeproj -scheme Shukan -configuration Deb
 
 Simulator builds run the real Java VM, so extensions work there too. Every check, including the
 Kotlin contract tests, is described in [docs/verify.md](docs/verify.md).
+
+### Build an IPA for your own device
+
+The release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) builds an
+unsigned IPA. You can do the same locally, then sign and install it with AltStore, SideStore,
+Feather or Xcode:
+
+```bash
+IOS_SDKS=iphoneos runtime/build-all.sh   # device runtime only
+xcodebuild archive -project app/Shukan.xcodeproj -scheme Shukan -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath build/Shukan.xcarchive \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
+mkdir -p build/ipa/Payload && cp -R build/Shukan.xcarchive/Products/Applications/Shukan.app build/ipa/Payload/
+ditto -c -k --sequesterRsrc --keepParent build/ipa/Payload build/Shukan.ipa
+```
 
 ## Contributing
 
