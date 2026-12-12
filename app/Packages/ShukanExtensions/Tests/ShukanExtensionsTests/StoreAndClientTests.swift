@@ -23,12 +23,12 @@ import Testing
         try await store.saveRepos([repo])
         #expect(try await store.repos() == [repo])
 
-        let file = try String(contentsOf: root.appending(path: "Extensions/repos.json"), encoding: .utf8)
-        #expect(file.contains("\"format\" : 1"))
-        #expect(file.contains("2025-10-09T08:53:20Z"))
+        let reopened = ExtensionStore(folder: store.folder, cacheFolder: store.cacheFolder)
+        #expect(try await reopened.repos() == [repo])
+        #expect(!FileManager.default.fileExists(atPath: store.folder.appending(path: "repos.json").path))
     }
 
-    /// The format M11 will migrate from. If this test has to change, the migration must handle both.
+    /// The M6 import format. If this test has to change, the migration must handle both.
     @Test func readsTheM6Format() async throws {
         let (store, root) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -39,10 +39,17 @@ import Testing
           "signingKey" : "0123456789abcdeffedcba98765432100123456789abcdeffedcba9876543210",
           "url" : "https://example.org/index.json", "website" : "https://example.org" } ] }
         """.utf8).write(to: folder.appending(path: "repos.json"))
+        let second = folder.appending(path: "installed.json")
+        try Data("bad".utf8).write(to: second)
+        await #expect(throws: DecodingError.self) { try await store.repos() }
+        try Data(#"{"format":1,"extensions":[]}"#.utf8).write(to: second)
         let repos = try await store.repos()
         #expect(repos.count == 1)
         #expect(repos.first?.name == "Example Repo")
         #expect(repos.first?.url.absoluteString == "https://example.org/index.json")
+        try await store.saveRepos([])
+        let reopened = ExtensionStore(folder: folder, cacheFolder: store.cacheFolder)
+        #expect(try await reopened.repos().isEmpty)
     }
 
     @Test func indexCopies() async throws {

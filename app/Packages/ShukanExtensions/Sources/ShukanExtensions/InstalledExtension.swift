@@ -5,7 +5,7 @@ import Foundation
 /// An extension the user installed: what the index said about it when it was installed, where it
 /// came from, the key it is signed with, and its jar on the device.
 ///
-/// M11 splits this into the synced `InstalledExtensionRecord` (package, version, repository) and the
+/// Persistence splits this into the synced `InstalledExtensionRecord` (package, version, repository) and the
 /// local `ExtensionFile` (the jar's file and checksum).
 public struct InstalledExtension: Hashable, Sendable, Codable, Identifiable {
     public var id: String { packageName }
@@ -56,7 +56,7 @@ extension ExtensionStore {
     /// The format version of `installed.json`.
     static let installedFormat = 1
 
-    private struct InstalledFile: Codable {
+    private struct InstalledFile: Decodable {
         var format: Int
         var extensions: [InstalledExtension]
     }
@@ -73,8 +73,13 @@ extension ExtensionStore {
 
     /// The installed extensions, in the order they were installed. Empty if none were saved yet.
     public func installed() throws -> [InstalledExtension] {
-        guard FileManager.default.fileExists(atPath: installedFile.path) else { return [] }
-        return try Self.decoder.decode(InstalledFile.self, from: Data(contentsOf: installedFile)).extensions
+        try records(in: context()).map(\.1)
+    }
+
+    func legacyInstalled() throws -> [InstalledExtension] {
+        guard let file = try legacy(InstalledFile.self, at: installedFile) else { return [] }
+        guard file.format == Self.installedFormat else { throw CocoaError(.fileReadUnsupportedScheme) }
+        return file.extensions
     }
 
     /// Reads the installed list, lets `change` edit it and saves it, with nothing else touching the
@@ -83,9 +88,7 @@ extension ExtensionStore {
     public func updateInstalled<T: Sendable>(_ change: @Sendable (inout [InstalledExtension]) throws -> T) throws -> T {
         var list = try installed()
         let result = try change(&list)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try Self.encoder.encode(InstalledFile(format: Self.installedFormat, extensions: list))
-        try data.write(to: installedFile, options: .atomic)
+        try replaceInstalled(list, in: context())
         return result
     }
 }

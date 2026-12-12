@@ -22,9 +22,13 @@ struct SourceView: View {
     @State private var showingFilters = false
     @State private var showingSettings = false
     @State private var showingWebsite = false
+    private var package = ""
+    private var adult = false
     private let coverProvider: @Sendable () async throws -> any SourceServing
 
     init(row: SourceRow) {
+        package = row.packageName
+        adult = row.adult
         let provider: @Sendable () async throws -> any SourceServing = {
             try await HostRuntime.shared.start().task.value.service
         }
@@ -176,7 +180,7 @@ struct SourceView: View {
         let columns = [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 12, alignment: .top)]
         return LazyVGrid(columns: columns, spacing: 16) {
             ForEach(model.mangas, id: \.url) { manga in
-                NavigationLink(value: SeriesRoute(source: model.source, manga: manga)) {
+                NavigationLink(value: SeriesRoute(source: model.source, manga: manga, package: package, adult: adult)) {
                     MangaCell(manga: manga, source: model.source.id, provider: coverProvider)
                 }
                 .buttonStyle(.plain)
@@ -293,6 +297,12 @@ struct MangaCell: View {
     let source: SourceID
     let provider: @Sendable () async throws -> any SourceServing
     @State private var cover: UIImage?
+
+    init(manga: Manga, source: SourceID, provider: @escaping @Sendable () async throws -> any SourceServing) {
+        self.manga = manga
+        self.source = source
+        self.provider = provider
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

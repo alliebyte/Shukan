@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import SwiftData
 import Observation
 import ShukanExtensions
 
@@ -87,7 +88,7 @@ final class ExtensionsModel {
 
     /// Repos in Application Support/Extensions, index copies in Caches/Extensions. Debug builds may
     /// add `http://127.0.0.1` repos, for testing against a local copy of an index.
-    static func live() -> ExtensionsModel {
+    static func live(database: ModelContainer? = nil) -> ExtensionsModel {
         let support = URL.applicationSupportDirectory.appending(path: "Extensions")
         let caches = URL.cachesDirectory.appending(path: "Extensions")
         #if DEBUG
@@ -95,7 +96,7 @@ final class ExtensionsModel {
         #else
         let localHTTP = false
         #endif
-        let store = ExtensionStore(folder: support, cacheFolder: caches)
+        let store = ExtensionStore(folder: support, cacheFolder: caches, database: database)
         let installer = ExtensionInstaller(store: store, host: AppExtensionHost(),
                                            downloader: JarDownloader(allowsLocalHTTP: localHTTP))
         return ExtensionsModel(store: store, client: RepoClient(allowsLocalHTTP: localHTTP), installer: installer)

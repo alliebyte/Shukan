@@ -51,11 +51,24 @@ steps, for the first installed extension or the jar given with `--extension`) an
 to the console. `--install`, `--update`, `--remove` and `--mark-outdated` do what the Extensions
 screen's buttons do for one package and print the outcome. Debug builds also accept
 `http://127.0.0.1` repositories, so a local copy of an index (with its jar addresses pointing at the
-same local server) can be served with `python3 -m http.server` and added to `repos.json`. The compatibility sweep
+same local server) can be served with `python3 -m http.server` and added through Extensions. The compatibility sweep
 runs in the Simulator with `SWEEP_IN=simulator ../tools/sweep.sh sample 10` (see that script): it
 builds and installs the app and launches it with `--sweep`, which walks the extensions on the
 iOS build of the VM and exits. The Simulator does not replace the device checks in the project
 plan.
+
+## Storage
+
+The Library and extension manager share a SwiftData container in Application Support. Both
+configurations have CloudKit disabled. Shared.store holds saved series, categories, memberships,
+repositories and installed versions. Local.store holds jar filenames, sizes, hashes and conversion
+flags. The files in Extensions/jars stay in place. On first launch the extension manager imports
+the previous JSON lists, retaining the originals as recovery copies. A receipt in Shared.store
+prevents later launches from replaying them, even after all records have been removed.
+
+Series identity is the source ID and original series URL. A saved series keeps its original bridge
+input (including memo) and display metadata. Opening it fetches chapters again. Grouping by status
+uses publication status. Category membership is many-to-many and removing a category keeps its series.
 
 ## Code layout
 

@@ -20,6 +20,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section {
+                    NavigationLink("Library") { LibrarySettingsView() }
                     NavigationLink("Search") {
                         SearchSettingsView()
                     }

@@ -54,6 +54,9 @@ nonisolated enum SourceMessages {
             try? FileHandle.standardError.write(contentsOf: Data("[host] \(text)\n".utf8))
         }
         #endif
+        if error is LibrarySourceUnavailable {
+            return String(localized: "This source is unavailable. Check its extension in Browse and try again.")
+        }
         return switch error {
         case ExtensionServiceError.cancelled:
             String(localized: "Cancelled.")
@@ -115,6 +118,7 @@ struct SourceRow: Hashable, Identifiable {
     let source: SourceInfo
     let extensionName: String
     let packageName: String
+    let adult: Bool
     var id: SourceID { source.id }
 }
 
@@ -233,7 +237,8 @@ final class BrowseModel {
             guard case .loaded(let loaded) = states[record.packageName] else { continue }
             for source in loaded.sources where seen.insert(source.id).inserted {
                 byLanguage[source.lang, default: []].append(
-                    SourceRow(source: source, extensionName: record.name, packageName: record.packageName))
+                    SourceRow(source: source, extensionName: record.name, packageName: record.packageName,
+                              adult: record.contentWarning.isAdult))
             }
         }
         return byLanguage

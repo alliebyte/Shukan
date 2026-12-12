@@ -8,6 +8,7 @@
 //
 
 import SwiftUI
+import SwiftData
 
 struct RootView: View {
     @State private var showingSettings = false
@@ -38,5 +39,9 @@ struct RootView: View {
 }
 
 #Preview {
+    let library = try! LibraryStore(folder: URL.temporaryDirectory.appending(path: UUID().uuidString))
     RootView()
+        .environment(library)
+        .environment(library.extensions)
+        .modelContainer(library.database)
 }

@@ -41,6 +41,9 @@
     "Add Repository" : {
 
     },
+    "Add to Library" : {
+
+    },
     "Address" : {
 
     },
@@ -77,10 +80,22 @@
     "Cancelled." : {
 
     },
+    "Categories" : {
+
+    },
+    "Category" : {
+
+    },
     "Chapter %@" : {
 
     },
     "Chapters" : {
+
+    },
+    "Check the available storage on this device and try again." : {
+
+    },
+    "Choose a unique name." : {
 
     },
     "Clear" : {
@@ -116,6 +131,9 @@
     "Couldn't load this series" : {
 
     },
+    "Couldn’t open storage" : {
+
+    },
     "Couldn't open this chapter" : {
 
     },
@@ -131,10 +149,22 @@
     "Couldn't remove the repository" : {
 
     },
+    "Couldn’t save library changes" : {
+
+    },
     "Couldn't update %@" : {
 
     },
     "Default" : {
+
+    },
+    "Delete" : {
+
+    },
+    "Delete “%@”? Its series will stay in your library." : {
+
+    },
+    "Delete category?" : {
 
     },
     "Description" : {
@@ -153,6 +183,9 @@
 
     },
     "Downloads" : {
+
+    },
+    "Edit Category" : {
 
     },
     "Enter the SHA-256 certificate fingerprint from the repository publisher." : {
@@ -192,6 +225,12 @@
 
     },
     "Genres" : {
+
+    },
+    "Group by" : {
+
+    },
+    "Grouping at launch" : {
 
     },
     "Hide Controls" : {
@@ -309,6 +348,9 @@
     "Loading…" : {
 
     },
+    "Manage Categories" : {
+
+    },
     "Mark as Outdated (Debug)" : {
 
     },
@@ -319,6 +361,9 @@
 
     },
     "Needs attention" : {
+
+    },
+    "New Category" : {
 
     },
     "New chapters of series in your library appear here." : {
@@ -340,6 +385,9 @@
 
     },
     "No filters match “%@”" : {
+
+    },
+    "No grouping" : {
 
     },
     "No languages yet" : {
@@ -406,6 +454,9 @@
 
     },
     "Nothing was found at this address (error 404). Check the address." : {
+
+    },
+    "OK" : {
 
     },
     "On hiatus" : {
@@ -475,10 +526,19 @@
     "Reload" : {
 
     },
+    "Remember last choice" : {
+
+    },
     "Remove" : {
 
     },
     "Remove %@" : {
+
+    },
+    "Remove from Library" : {
+
+    },
+    "Remove from Library?" : {
 
     },
     "Remove Repository and %lld Extensions" : {
@@ -510,6 +570,12 @@
 
     },
     "Remove this repository?" : {
+
+    },
+    "Rename" : {
+
+    },
+    "Rename Category" : {
 
     },
     "Repositories" : {
@@ -549,6 +615,9 @@
 
     },
     "Search your library" : {
+
+    },
+    "Select all categories that apply. New categories are selected automatically." : {
 
     },
     "Series you add from Browse appear here." : {
@@ -596,6 +665,9 @@
     "Something went wrong. Try again." : {
 
     },
+    "Source" : {
+
+    },
     "Source Settings" : {
 
     },
@@ -606,6 +678,9 @@
 
     },
     "Start of" : {
+
+    },
+    "Status" : {
 
     },
     "Status: %@" : {
@@ -728,6 +803,9 @@
     "This source is no longer loaded. Go back to Browse and open it again." : {
 
     },
+    "This source is unavailable. Check its extension in Browse and try again." : {
+
+    },
     "This source listed no chapters for this series. Pull down to try again." : {
 
     },
@@ -759,6 +837,9 @@
 
     },
     "Type a title and press Search to look in every installed source." : {
+
+    },
+    "Uncategorized" : {
 
     },
     "Unknown" : {

@@ -10,17 +10,20 @@
 //  rather than filled. Covers use the grid's bounded, memory-only path (`CoverCache`).
 //  Tapping a chapter opens the reader (`ReaderView`, M9) over the whole app, with the whole
 //  chapter list so the reader can move on to the next or previous chapter (M10).
-//  Nothing is saved: library, downloads and read marks come in later milestones.
+//  Only saved series keep a metadata snapshot. Chapters are fetched on every open.
 //
 
 import ShukanBridge
 import SwiftUI
+import SwiftData
 import UIKit
 
 /// A series to open from a source's grid: the source and the full row value.
-struct SeriesRoute: Hashable {
+nonisolated struct SeriesRoute: Hashable, Codable {
     let source: SourceInfo
     let manga: Manga
+    var package = ""
+    var adult = false
 }
 
 /// One series' details and chapters, loaded with a single `source.mangaUpdate` call.
@@ -47,11 +50,11 @@ final class SeriesModel {
     private var generation = 0
     private var task: Task<Void, Never>?
 
-    init(source: SourceInfo, manga: Manga, provider: @escaping @Sendable () async throws -> any SourceServing) {
+    init(source: SourceInfo, manga: Manga, snapshot: Manga? = nil, provider: @escaping @Sendable () async throws -> any SourceServing) {
         self.source = source
         self.initial = manga
         self.provider = provider
-        details = SeriesDetails(initial: manga)
+        details = SeriesDetails(initial: snapshot ?? manga)
     }
 
     /// Loads once; a model coming back after `cancelAll` mid-load starts again.
@@ -103,6 +106,11 @@ final class SeriesModel {
 }
 
 struct SeriesView: View {
+    @Environment(LibraryStore.self) private var library
+    @Query private var saved: [LibraryEntry]
+    @State private var assigning = false
+    @State private var removing = false
+    private let route: SeriesRoute
     @State private var model: SeriesModel
     @State private var cover: UIImage?
     @State private var reading: ReaderRoute?
@@ -110,11 +118,15 @@ struct SeriesView: View {
     private let provider: @Sendable () async throws -> any SourceServing
     private let readerBackend: @Sendable () async throws -> ReaderBackend
 
-    init(route: SeriesRoute, provider: @escaping @Sendable () async throws -> any SourceServing,
+    init(route: SeriesRoute, snapshot: Manga? = nil, provider: @escaping @Sendable () async throws -> any SourceServing,
          readerBackend: @escaping @Sendable () async throws -> ReaderBackend = ReaderBackend.live) {
         self.provider = provider
         self.readerBackend = readerBackend
-        _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, provider: provider))
+        self.route = route
+        let source = route.source.id.rawValue
+        let url = route.manga.url
+        _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
+        _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, snapshot: snapshot, provider: provider))
     }
 
     private var details: SeriesDetails { model.details }
@@ -134,6 +146,22 @@ struct SeriesView: View {
         List {
             Section {
                 header
+                if let entry = saved.first {
+                    Button("Categories", systemImage: "folder") { assigning = true }
+                        .sheet(isPresented: $assigning) { CategoryEditor(entry: entry) }
+                    Button("Remove from Library", systemImage: "bookmark.slash", role: .destructive) {
+                        removing = true
+                    }
+                    .confirmationDialog("Remove from Library?", isPresented: $removing) {
+                        Button("Remove from Library", role: .destructive) { library.remove(entry) }
+                    }
+                } else {
+                    Button("Add to Library", systemImage: "bookmark") {
+                        library.write { context in
+                            context.insert(try LibraryEntry(route: route, details: details))
+                        }
+                    }
+                }
             }
             if !details.genres.isEmpty {
                 Section("Genres") {
@@ -154,6 +182,11 @@ struct SeriesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.refresh() }
         .task { model.start() }
+        .onChange(of: model.phase) {
+            if model.phase == .loaded, let entry = saved.first {
+                library.write { _ in try entry.update(details) }
+            }
+        }
         .onDisappear { model.cancelAll() }
         .fullScreenCover(item: $reading) { route in
             ReaderView(route: route, backend: readerBackend)
@@ -358,10 +391,13 @@ private struct ChapterRowView: View {
     let source = SourceInfo(id: "1", name: "Example Source", lang: "en", supportsLatest: true,
                             baseUrl: nil, isConfigurable: false)
     let service = PreviewService()
+    let library = try! LibraryStore(folder: URL.temporaryDirectory.appending(path: UUID().uuidString))
     return NavigationStack {
         SeriesView(route: SeriesRoute(source: source, manga: Manga(url: "/s", title: "Example Series")),
                    provider: { service })
     }
+    .environment(library)
+    .modelContainer(library.database)
 }
 
 /// The page the in-app browser sheet shows.

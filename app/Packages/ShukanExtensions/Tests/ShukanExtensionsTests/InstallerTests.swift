@@ -84,6 +84,13 @@ let otherKey = String(repeating: "cd", count: 32)
     /// Each test gets its own stub host name, since the stub's answers are shared.
     let base = "https://jars-\(UUID().uuidString.prefix(8).lowercased()).example"
     var store: ExtensionStore { ExtensionStore(folder: root.appending(path: "Extensions"), cacheFolder: root.appending(path: "Caches")) }
+    func failingInstaller(_ host: FakeHost = FakeHost()) -> ExtensionInstaller {
+        let failing = ExtensionStore(folder: store.folder, cacheFolder: store.cacheFolder) { _ in
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        return ExtensionInstaller(store: failing, host: host, downloader: Self.downloader)
+    }
+
     var repo: Repo {
         Repo(url: URL(string: "\(base)/repo/index.pb")!, indexURL: URL(string: "\(base)/repo/index.pb")!, name: "Example Repo",
              badgeLabel: nil, signingKey: trustedKey, website: nil, addedAt: Date(timeIntervalSince1970: 0))
@@ -168,9 +175,8 @@ let otherKey = String(repeating: "cd", count: 32)
         #expect(try await store.installed() == [record])
         #expect(host.inspected.withLock { $0.count } == 1)
 
-        let file = try String(contentsOf: root.appending(path: "Extensions/installed.json"), encoding: .utf8)
-        #expect(file.contains("\"format\" : 1"))
-        #expect(!file.contains(root.path))                         // only the file name, never a full path
+        #expect(record.jarFile == URL(filePath: record.jarFile).lastPathComponent)
+        #expect(!FileManager.default.fileExists(atPath: store.folder.appending(path: "installed.json").path))
     }
 
     @Test func refusesJarsThatFailTheCheck() async throws {
@@ -303,12 +309,9 @@ let otherKey = String(repeating: "cd", count: 32)
         #expect(await cancelled.value == .cancelled)
 
         // The store cannot be written: the new jar is deleted and the old one stays in use.
-        // `installed.json` is written next to the jars folder, which itself stays writable.
-        let folder = root.appending(path: "Extensions").path
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        let failing = failingInstaller(host)
         var failure: InstallError?
-        do { _ = try await installer.install(new, from: repo) } catch let error as InstallError { failure = error } catch {}
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+        do { _ = try await failing.install(new, from: repo) } catch { failure = error }
         if case .storage = failure {} else { Issue.record("expected a storage error, got \(String(describing: failure))") }
 
         #expect(try await store.installed() == [first])
@@ -492,9 +495,7 @@ let otherKey = String(repeating: "cd", count: 32)
         let a = item("eu.kanade.tachiyomi.extension.en.a")
         serveGood(a)
         _ = try await installer().install(a, from: repo)
-        try FileManager.default.removeItem(at: root.appending(path: "Extensions/installed.json"))
-        try FileManager.default.createDirectory(at: root.appending(path: "Extensions/installed.json"), withIntermediateDirectories: true)
-        let installer = installer()
+        let installer = failingInstaller()
         await installer.closeRepository(repo.url)
         await #expect(throws: InstallError.self) { try await installer.removeExtensions(of: repo.url) }
     }
@@ -510,7 +511,7 @@ let otherKey = String(repeating: "cd", count: 32)
         #expect(jarFiles() == [record.jarFile])
     }
 
-    /// The format M11 will migrate from. If this test has to change, the migration must handle both.
+    /// The M6 import format. If this test has to change, the migration must handle both.
     @Test func readsTheM6InstalledFormat() async throws {
         defer { cleanup() }
         let folder = root.appending(path: "Extensions")
@@ -523,8 +524,15 @@ let otherKey = String(repeating: "cd", count: 32)
           "signingKey" : "\(trustedKey)", "size" : 1234, "updatedAt" : "2026-12-11T10:00:00Z",
           "versionCode" : 7, "versionName" : "1.4.7" } ] }
         """.utf8).write(to: folder.appending(path: "installed.json"))
+        // Interrupt between the local file save and publishing the imported records.
+        let interrupted = ExtensionStore(folder: folder, cacheFolder: store.cacheFolder) { _ in
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        await #expect(throws: CocoaError.self) { try await interrupted.installed() }
         let list = try await store.installed()
-        #expect(list.count == 1)
+        try #require(list.count == 1)
+        let original = try await store.legacyInstalled()
+        #expect(list == original)
         #expect(list.first?.contentWarning == .mixed)
         #expect(list.first?.versionCode == 7)
         #expect(list.first?.updatedAt != nil)

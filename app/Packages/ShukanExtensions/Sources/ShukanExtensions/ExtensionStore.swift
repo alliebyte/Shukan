@@ -2,6 +2,7 @@
 
 import CryptoKit
 import Foundation
+import SwiftData
 
 /// A repository the user added.
 public struct Repo: Hashable, Sendable, Codable, Identifiable {
@@ -39,23 +40,30 @@ public struct Repo: Hashable, Sendable, Codable, Identifiable {
 /// Saves the user's repositories on the device, and keeps the last good copy of each index so the
 /// catalogue can be shown before (or without) a network fetch.
 ///
-/// Until the real stores arrive (M11) this is JSON: `repos.json` and `installed.json` in `folder`
-/// (Application Support), the installed jars in `folder/jars`, index copies in `cacheFolder`
-/// (Caches, which the system may clear). M11 copies the two JSON files into SwiftData once and
-/// deletes them; only this type knows the file formats.
+/// The original JSON documents are read only on upgrade and kept as recovery copies.
 public actor ExtensionStore {
-    public let folder: URL
-    public let cacheFolder: URL
+    public nonisolated let folder: URL
+    public nonisolated let cacheFolder: URL
+    var container: ModelContainer?
+    let openContainer: @Sendable () throws -> ModelContainer
+    let commit: @Sendable (ModelContext) throws -> Void
 
-    public init(folder: URL, cacheFolder: URL) {
+    public init(folder: URL, cacheFolder: URL, database: ModelContainer? = nil) {
+        self.init(folder: folder, cacheFolder: cacheFolder, database: database) { try $0.save() }
+    }
+
+    init(folder: URL, cacheFolder: URL, database: ModelContainer? = nil,
+         commit: @escaping @Sendable (ModelContext) throws -> Void) {
         self.folder = folder
         self.cacheFolder = cacheFolder
+        openContainer = { try database ?? AppStores.open(in: folder) }
+        self.commit = commit
     }
 
     /// The format version of `repos.json`.
     static let reposFormat = 1
 
-    private struct ReposFile: Codable {
+    private struct ReposFile: Decodable {
         var format: Int
         var repos: [Repo]
     }
@@ -64,15 +72,28 @@ public actor ExtensionStore {
 
     /// The saved repositories, oldest first. Empty if none were saved yet.
     public func repos() throws -> [Repo] {
-        guard FileManager.default.fileExists(atPath: reposFile.path) else { return [] }
-        let file = try Self.decoder.decode(ReposFile.self, from: Data(contentsOf: reposFile))
-        return file.repos
+        let rows = try context().fetch(FetchDescriptor<RepositoryRecord>(sortBy: [SortDescriptor(\.position)]))
+        return try rows.map { try JSONDecoder().decode(Repo.self, from: $0.snapshot) }
     }
 
     public func saveRepos(_ repos: [Repo]) throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let data = try Self.encoder.encode(ReposFile(format: Self.reposFormat, repos: repos))
-        try data.write(to: reposFile, options: .atomic)
+        let context = try context()
+        try replaceRepos(repos, in: context)
+        try context.save()
+    }
+
+    func legacyRepos() throws -> [Repo] {
+        guard let file = try legacy(ReposFile.self, at: reposFile) else { return [] }
+        guard file.format == Self.reposFormat else { throw CocoaError(.fileReadUnsupportedScheme) }
+        return file.repos
+    }
+
+    func legacy<T: Decodable>(_ type: T.Type, at url: URL) throws -> T? {
+        do {
+            return try Self.decoder.decode(type, from: Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
     }
 
     // MARK: Index copies
