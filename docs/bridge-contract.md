@@ -1,10 +1,15 @@
 # Bridge contract: Swift app ↔ Kotlin extension host
 
-**Status: APPROVED on 2026-10-09 (milestone M3a), contract version 1.** The choices that
-carry a real trade-off are numbered **D1-D9** and collected in
-[§10](#10-decisions). Changes from here on go through a revision (§11).
+<!-- On-demand reference (670+ lines). Read only the section(s) your task touches using the index below. -->
 
-**Contract version: 1.** Written 2026-10-09.
+**Status: APPROVED on 2026-10-09 (milestone M3a), contract version 1.** Choices carrying trade-offs are numbered **D1–D9** ([§10](#10-decisions)).
+
+**Section Index (read only what you need):**
+- `§1` Scope & boundaries (L14) · `§2` Transport, concurrency & cancelling (L46) · `§3` JSON conventions (L124)
+- `§4` Shared types: ExtensionInfo, SourceInfo, Manga, Chapter, Page, Filter, Preference (L136)
+- `§5` Methods: Host, Cookies, Extensions, Sources, Images (L261) · `§6` Errors (L416)
+- `§7` Swift side: Transport, `ExtensionService`, PageImageProvider, WebViews §7.4 (L461)
+- `§8` Testing & fixtures (L576) · `§9` Compatibility sweep (L636) · `§10` Decisions (L649) · `§11` Change history (L663)
 
 ## 1. What this is
 
