@@ -1,0 +1,9 @@
+{
+  "id": "f-49",
+  "method": "source.setPreference",
+  "args": {
+    "sourceId": "1300249808788008133",
+    "key": "server_url",
+    "value": "ftp://bad.example"
+  }
+}

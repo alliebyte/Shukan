@@ -1,0 +1,5 @@
+// Code-signing settings for device builds.
+// Put your own Apple Developer Team ID in app/Signing.local.xcconfig (gitignored):
+//     DEVELOPMENT_TEAM = ABCDE12345
+// Simulator builds work without it.
+#include? "Signing.local.xcconfig"

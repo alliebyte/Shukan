@@ -1,0 +1,53 @@
+iOS: no libproc, so no open-file count, process list or process path
+
+omr/port/unix/omrsysinfo.c includes <libproc.h> on macOS, a header the iOS SDK
+does not have, and uses proc_pidinfo, proc_listpids and proc_pidpath. On iOS the
+open-file count reports "not supported", the process list reports "not supported"
+and the process name lookup returns NULL, which the callers already handle.
+macOS builds are unchanged.
+
+diff --git a/port/unix/omrsysinfo.c b/port/unix/omrsysinfo.c
+index 61bcb24..6b7668d 100644
+--- a/port/unix/omrsysinfo.c
++++ b/port/unix/omrsysinfo.c
+@@ -36,7 +36,13 @@
+ #endif
+ #elif defined(OSX)
+ #define _XOPEN_SOURCE
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++/* iOS has no libproc.h: open files, other processes and process paths cannot be queried. */
++#define OMR_OSX_NO_LIBPROC
++#else /* TARGET_OS_IPHONE */
+ #include <libproc.h>
++#endif /* TARGET_OS_IPHONE */
+ #include <mach/mach.h>
+ #include <mach/processor_info.h>
+ #include <mach/mach_host.h>
+@@ -5864,6 +5870,8 @@ omrsysinfo_get_open_file_count(struct OMRPortLibrary *portLibrary, uint64_t *cou
+ 			}
+ 			closedir(dir); /* Done reading the /proc file-system. */
+ 		}
++#elif defined(OSX) && defined(OMR_OSX_NO_LIBPROC)
++		ret = OMRPORT_ERROR_SYSINFO_GET_OPEN_FILES_NOT_SUPPORTED;
+ #elif defined(OSX)
+ 		pid_t pid = getpid();
+ 		/* First call with null to get the size of the buffer required */
+@@ -7872,7 +7880,7 @@ alloc_failed:
+ 	portLibrary->mem_free_memory(portLibrary, command);
+ 	closedir(dir);
+ 	return callbackResult;
+-#elif defined(OSX) /* defined(J9ZOS390) || defined(LINUX) */
++#elif defined(OSX) && !defined(OMR_OSX_NO_LIBPROC) /* defined(J9ZOS390) || defined(LINUX) */
+ 	uintptr_t callbackResult = 0;
+ 	pid_t *pidBuffer = NULL;
+ 	int actualBytes = 0;
+@@ -7969,7 +7977,7 @@ omrsysinfo_get_process_name(struct OMRPortLibrary *portLibrary, uintptr_t pid)
+ 			return exename;
+ 		}
+ 	}
+-#elif defined(OSX) /* defined(LINUX) && !defined(OMRZTPF) */
++#elif defined(OSX) && !defined(OMR_OSX_NO_LIBPROC) /* defined(LINUX) && !defined(OMRZTPF) */
+ 	char exebuf[PROC_PIDPATHINFO_MAXSIZE];
+ 	int pidpathrc = proc_pidpath((int)pid, exebuf, sizeof(exebuf));
+ 	if (pidpathrc > 0) {

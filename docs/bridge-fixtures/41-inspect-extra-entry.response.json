@@ -1,0 +1,7 @@
+{
+    "id": "f-41",
+    "error": {
+        "code": "extensionInvalid",
+        "message": "extra-entry.jar has entries its signature does not cover: shukan/contracttest/Added.class"
+    }
+}

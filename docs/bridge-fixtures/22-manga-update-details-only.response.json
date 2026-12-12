@@ -1,0 +1,17 @@
+{
+    "id": "f-22",
+    "ok": {
+        "manga": {
+            "url": "/series/gamma",
+            "title": "Gamma",
+            "thumbnailUrl": "${BASE}/covers/gamma.png",
+            "description": "Only a description.",
+            "genres": [],
+            "status": "ongoing",
+            "updateStrategy": "alwaysUpdate",
+            "initialized": true,
+            "memo": {}
+        },
+        "chapters": []
+    }
+}

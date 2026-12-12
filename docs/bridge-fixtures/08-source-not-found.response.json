@@ -1,0 +1,8 @@
+{
+    "id": "f-08",
+    "error": {
+        "code": "sourceNotFound",
+        "message": "No source with id 123 is loaded. Call extension.load first.",
+        "sourceId": "123"
+    }
+}

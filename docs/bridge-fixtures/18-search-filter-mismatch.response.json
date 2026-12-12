@@ -1,0 +1,8 @@
+{
+    "id": "f-18",
+    "error": {
+        "code": "invalidArguments",
+        "message": "Argument \"filters[1]\" is a text \"Order\" but the source's filter here is a select \"Order\".",
+        "argument": "filters[1]"
+    }
+}

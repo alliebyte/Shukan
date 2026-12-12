@@ -1,0 +1,313 @@
+//
+//  ExtensionsView.swift
+//  Shukan
+//
+//  Extensions, opened from Browse: updates and installed extensions first, then everything the
+//  user's repositories offer that is not installed, one section per switched-on language, with a
+//  name filter. Extensions with adult content are left out unless turned on in Settings ›
+//  Extensions, installed ones included (they stay installed). Install and Update buttons sit on the
+//  rows; installed rows are removed with a swipe or their context menu.
+//
+
+import ShukanExtensions
+import SwiftUI
+
+struct ExtensionsView: View {
+    @Environment(ExtensionsModel.self) private var model
+    @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
+    @AppStorage(ExtensionSettings.languagesKey) private var storedLanguages = ""
+    @State private var filterText = ""
+    @State private var addingRepo = false
+    @State private var removing: InstalledExtension?
+
+    private var filter: CatalogFilter {
+        CatalogFilter(languages: ExtensionSettings.languages(from: storedLanguages), showAdult: showAdult, text: filterText)
+    }
+
+    var body: some View {
+        let filter = filter
+        let installedItems = model.installedItems.filter { InstallStatus.allows($0.installed, filter: filter) }
+        let updates = installedItems.filter(\.offersUpdate)
+        let current = installedItems.filter { !$0.offersUpdate }
+        let installedPackages = Set(model.installed.map(\.packageName))
+        let sections = Catalog.sections(model.catalogInputs, filter: filter).compactMap { section -> CatalogSection? in
+            var section = section
+            section.entries.removeAll { installedPackages.contains($0.item.packageName) }
+            return section.entries.isEmpty ? nil : section
+        }
+        List {
+            ForEach(model.repos.filter { model.problems[$0.url] != nil }) { repo in
+                if let problem = model.problems[repo.url] {
+                    Section {
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(repo.name).font(.headline)
+                                Text(ExtensionMessages.text(problem)).font(.subheadline)
+                            }
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                }
+            }
+            if !updates.isEmpty {
+                Section("Updates") {
+                    ForEach(updates) { installedRow($0) }
+                }
+            }
+            if !current.isEmpty {
+                Section("Installed") {
+                    ForEach(current) { installedRow($0) }
+                }
+            }
+            ForEach(sections) { section in
+                Section(sectionTitle(section.language)) {
+                    ForEach(section.entries) { entry in
+                        ExtensionRow(name: entry.item.name, version: entry.item.versionName, iconURL: entry.item.iconURL,
+                                     isAdult: entry.item.contentWarning.isAdult, repoBadge: repoBadge(entry.repo)) {
+                            if model.working.contains(entry.item.packageName) {
+                                ProgressView()
+                            } else {
+                                Button("Install") { Task { await model.install(entry) } }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .accessibilityLabel(Text("Install \(entry.item.name)"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .overlay {
+            emptyState(isEmpty: sections.isEmpty && installedItems.isEmpty)
+        }
+        .navigationTitle("Extensions")
+        .searchable(text: $filterText, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: Text("Filter by name"))
+        .refreshable {
+            await model.refresh()
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink {
+                    LanguagesView()
+                } label: {
+                    Label("Languages", systemImage: "character.bubble")
+                }
+                NavigationLink {
+                    RepositoriesView()
+                } label: {
+                    Label("Repositories", systemImage: "shippingbox")
+                }
+            }
+        }
+        .sheet(isPresented: $addingRepo) {
+            AddRepositoryView()
+        }
+        .confirmationDialog("Remove this extension?", isPresented: .init(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing
+        ) { record in
+            Button("Remove \(record.name)", role: .destructive) {
+                Task { await model.remove(record) }
+            }
+        } message: { _ in
+            Text("Its sources will no longer be available. You can install it again from its repository.")
+        }
+        .alert(model.failure.map(ExtensionMessages.title) ?? "", isPresented: .init(
+            get: { model.failure != nil }, set: { if !$0 { model.failure = nil } }), presenting: model.failure
+        ) { _ in
+        } message: { failure in
+            Text(ExtensionMessages.text(failure.error))
+        }
+        .task {
+            await model.start()
+        }
+    }
+
+    private func installedRow(_ item: InstalledItem) -> some View {
+        let record = item.installed
+        return ExtensionRow(name: record.name, version: record.versionName, iconURL: record.iconURL,
+                            isAdult: record.contentWarning.isAdult, repoBadge: repoBadge(record.repo),
+                            note: InstalledNote.text(item.status)) {
+            if model.working.contains(record.packageName) {
+                ProgressView()
+            } else if case .updateAvailable = item.status {
+                Button("Update") { Task { await model.update(item) } }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityLabel(Text("Update \(record.name)"))
+            } else if case .missingFile(.some) = item.status {
+                Button("Reinstall") { Task { await model.update(item) } }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityLabel(Text("Reinstall \(record.name)"))
+            }
+        }
+        .swipeActions {
+            Button("Remove", role: .destructive) { removing = record }
+                .disabled(model.working.contains(record.packageName))
+        }
+        .contextMenu {
+            Button("Remove", systemImage: "trash", role: .destructive) { removing = record }
+                .disabled(model.working.contains(record.packageName))
+            #if DEBUG
+            Button("Mark as Outdated (Debug)", systemImage: "clock.arrow.circlepath") {
+                Task { await model.markOutdated(record) }
+            }
+            #endif
+        }
+    }
+
+    private func sectionTitle(_ language: String) -> String {
+        Languages.displayName(language) ?? String(localized: "Multiple languages")
+    }
+
+    /// With more than one repository, each row says which one it comes from.
+    private func repoBadge(_ url: URL) -> String? {
+        guard model.repos.count > 1, let repo = model.repos.first(where: { $0.url == url }) else { return nil }
+        return repo.badgeLabel ?? repo.name
+    }
+
+    @ViewBuilder
+    private func emptyState(isEmpty: Bool) -> some View {
+        if model.repos.isEmpty, let failure = model.loadFailure {
+            ContentUnavailableView("Couldn't read your repositories", systemImage: "exclamationmark.triangle",
+                                   description: Text(failure))
+        } else if !isEmpty {
+            EmptyView()
+        } else if model.repos.isEmpty && model.installed.isEmpty {
+            NoRepositoriesView { addingRepo = true }
+        } else if model.repos.isEmpty {
+            // Only hidden installed extensions are left (their repositories were removed).
+            ContentUnavailableView("No extensions to show", systemImage: "puzzlepiece.extension",
+                                   description: Text("Your installed extensions have adult content, which is hidden. Add a repository to see more extensions."))
+        } else if model.catalogInputs.isEmpty && model.isRefreshing {
+            ProgressView("Loading extensions…")
+        } else if model.catalogInputs.isEmpty {
+            ContentUnavailableView("Couldn't load extensions", systemImage: "wifi.exclamationmark",
+                                   description: Text("Pull down to try again."))
+        } else if !filterText.trimmingCharacters(in: .whitespaces).isEmpty {
+            ContentUnavailableView.search(text: filterText)
+        } else {
+            ContentUnavailableView("No extensions to show", systemImage: "character.bubble",
+                                   description: Text("None of your repositories has extensions in the languages you've chosen. Choose more in Languages."))
+        }
+    }
+}
+
+extension InstalledItem {
+    /// Listed under Updates: a newer version, or a missing jar that can be put back.
+    var offersUpdate: Bool {
+        switch status {
+        case .updateAvailable, .missingFile(.some): true
+        case .upToDate, .missingFile(.none), .repoRemoved, .notListed: false
+        }
+    }
+}
+
+/// The line under an installed extension's version that says where it stands.
+enum InstalledNote {
+    static func text(_ status: InstalledStatus) -> String? {
+        switch status {
+        case .upToDate:
+            nil
+        case .updateAvailable(let newer):
+            String(localized: "Version \(newer.versionName) available")
+        case .missingFile(.some):
+            String(localized: "Its file is missing. Reinstall it to use it.")
+        case .missingFile(.none):
+            String(localized: "Its file is missing, and its repository doesn't offer it. Remove it.")
+        case .repoRemoved:
+            String(localized: "No updates: repository removed")
+        case .notListed:
+            String(localized: "No updates: not in its repository's list")
+        }
+    }
+}
+
+/// The first-run state: Shūkan comes with no repositories.
+struct NoRepositoriesView: View {
+    let add: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("No repositories", systemImage: "puzzlepiece.extension")
+        } description: {
+            Text("Shūkan doesn't come with any extensions. Add a repository's address to see the extensions it offers.")
+        } actions: {
+            Button("Add Repository", action: add)
+                .buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+struct ExtensionRow<Accessory: View>: View {
+    let name: String
+    let version: String
+    let iconURL: URL?
+    let isAdult: Bool
+    let repoBadge: String?
+    var note: String? = nil
+    @ViewBuilder let accessory: () -> Accessory
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 12) {
+                ExtensionIcon(url: iconURL)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    HStack(spacing: 6) {
+                        Text(version)
+                        if isAdult {
+                            Text("18+")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 4)
+                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(.red, lineWidth: 1))
+                        }
+                        if let repoBadge {
+                            Text(repoBadge)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    if let note {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            accessory()
+        }
+    }
+}
+
+/// The icon from the repository's index, or a puzzle piece while it loads or if it can't be had.
+struct ExtensionIcon: View {
+    let url: URL?
+
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFit()
+            } else {
+                Image(systemName: "puzzlepiece.extension")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.fill.tertiary)
+            }
+        }
+        .frame(width: 40, height: 40)
+        .clipShape(.rect(cornerRadius: 9))
+        .accessibilityHidden(true)
+    }
+}
+
+#Preview {
+    NavigationStack { ExtensionsView() }
+        .environment(ExtensionsModel.live())
+}

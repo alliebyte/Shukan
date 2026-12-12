@@ -1,0 +1,53 @@
+{
+    "id": "f-19",
+    "ok": {
+        "manga": {
+            "url": "/series/alpha",
+            "title": "Alpha",
+            "thumbnailUrl": "${BASE}/covers/alpha.png",
+            "artist": "A. Artist",
+            "author": "A. Author",
+            "description": "The first series.",
+            "genres": [
+                "Action",
+                "Drama"
+            ],
+            "status": "ongoing",
+            "updateStrategy": "alwaysUpdate",
+            "initialized": true,
+            "memo": {}
+        },
+        "chapters": [
+            {
+                "url": "/chapter/alpha-1",
+                "name": "Chapter 1",
+                "chapterNumber": 1.0,
+                "scanlator": "Group A",
+                "dateUpload": 1700000000000,
+                "memo": {
+                    "token": "c-alpha-1"
+                }
+            },
+            {
+                "url": "/chapter/alpha-2",
+                "name": "Chapter 2",
+                "chapterNumber": 2.5,
+                "scanlator": "prepared",
+                "dateUpload": 1700086400000,
+                "memo": {
+                    "token": "c-alpha-2"
+                }
+            },
+            {
+                "url": "/chapter/alpha-3",
+                "name": "Special",
+                "chapterNumber": -1.0,
+                "scanlator": "Group B",
+                "dateUpload": 0,
+                "memo": {
+                    "token": "c-alpha-3"
+                }
+            }
+        ]
+    }
+}

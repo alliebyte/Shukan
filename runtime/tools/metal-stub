@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Stand-in for Apple's `metal` and `metallib`, which Xcode 27 does not install by
+# default. The JDK build only uses them to compile java.desktop's Metal shaders, which
+# this runtime never loads, so the stub just creates the output file it was asked for.
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version|-v) echo "metal-stub (Shukan runtime build)"; exit 0 ;;
+    -o) out="$2"; shift ;;
+    -o*) out="${1#-o}" ;;
+  esac
+  shift
+done
+[ -n "$out" ] && : > "$out"
+exit 0

@@ -1,0 +1,8 @@
+{
+    "id": "f-13",
+    "error": {
+        "code": "invalidArguments",
+        "message": "Argument \"page\" starts at 1.",
+        "argument": "page"
+    }
+}

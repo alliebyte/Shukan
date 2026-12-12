@@ -1,0 +1,12 @@
+{
+  "id": "f-25",
+  "method": "source.pageImage",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "page": {
+      "index": 1,
+      "url": "${BASE}/imgpage/1"
+    },
+    "destination": "${DEST}/p1.png"
+  }
+}

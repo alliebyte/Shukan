@@ -1,0 +1,12 @@
+{
+  "id": "f-48",
+  "method": "source.setPreference",
+  "args": {
+    "sourceId": "1300249808788008133",
+    "key": "languages",
+    "value": [
+      "en",
+      "ja"
+    ]
+  }
+}

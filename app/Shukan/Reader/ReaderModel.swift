@@ -1,0 +1,352 @@
+//
+//  ReaderModel.swift
+//  Shukan
+//
+//  The reader's state: one chapter at a time, in one of four reading modes (M10): right to left
+//  (the default), left to right, vertical paging, or webtoon (one continuous vertical scroll).
+//  The mode can be changed while reading and is kept when moving on to another chapter, but not
+//  after the reader closes (reader defaults and a mode per series are later milestones).
+//
+//  Opening a chapter asks the extension for its pages (`source.pages`), then a `PagePreloader`
+//  fetches the shown page and the ones around it through the `PageImageProvider` (for now always
+//  the Java one, `JavaPageImageProvider`). Images live in a folder of the caches directory that
+//  is deleted when the chapter is left or the reader closes; nothing is saved (downloads, read
+//  progress and history are later milestones). Leaving the reader cancels every call at the host.
+//
+//  Past either end of a chapter the paged modes show a transition screen naming the chapter
+//  further on; going on past it (or its button) opens that chapter, at its first page going
+//  forward or its last page going back. The chapter order is the source's list read bottom-up
+//  (`ChapterNeighbours`).
+//
+
+import ShukanBridge
+import SwiftUI
+
+/// What the reader needs from the extension host, so previews and checks can run without Java.
+struct ReaderBackend: Sendable {
+    let pages: @Sendable (SourceID, Chapter) async throws -> [Page]
+    let images: any PageImageProvider
+
+    /// The running host: page lists from the extension, images through the Java provider.
+    static let live: @Sendable () async throws -> ReaderBackend = {
+        let service = try await HostRuntime.shared.start().task.value.service
+        return ReaderBackend(pages: { try await service.pages($0, chapter: $1) },
+                             images: JavaPageImageProvider(service: service))
+    }
+}
+
+/// A chapter to open in the reader, with the series' whole chapter list (in the source's order)
+/// so the reader can move on to the chapters either side.
+struct ReaderRoute: Identifiable, Hashable {
+    let source: SourceInfo
+    let seriesTitle: String
+    let row: ChapterRow
+    var chapters: [ChapterRow] = []
+
+    var id: Int { row.position }
+
+    static func title(of row: ChapterRow) -> String {
+        if let name = row.name { return name }
+        if let number = row.number { return String(localized: "Chapter \(number.formatted())") }
+        return String(localized: "Untitled chapter")
+    }
+}
+
+@MainActor @Observable
+final class ReaderModel {
+    enum Phase: Equatable {
+        case loading
+        case failed(String)
+        case empty
+        case reading
+    }
+
+    let route: ReaderRoute
+    /// The open chapter (the route's at first; another one after a chapter change).
+    private(set) var chapter: ChapterRow
+    private(set) var mode: ReadingMode = .default
+    private(set) var phase: Phase = .loading
+    private(set) var pageCount = 0
+    /// What the reader shows: a page, or (paged modes) a transition past either end.
+    private(set) var position: ReaderItem = .page(0)
+    private(set) var states: [PagePreloader.State] = []
+    /// Bumped whenever another chapter is opened; the page views of the old one are rebuilt.
+    private(set) var chapterGeneration = 0
+    var chromeVisible = false
+
+    /// Decoded images of the pages next to the shown one, so a page turn rarely waits.
+    @ObservationIgnored let decoder = PageDecoder()
+    /// Told whenever a page's state changes; the UIKit pager or strip refreshes that page. Owned by
+    /// the view showing the pages, so a view torn down after its replacement took over (a mode
+    /// switch) cannot remove the replacement's callback.
+    @ObservationIgnored let onPageStateChange = OwnedCallback<Int>()
+
+    private let backend: @Sendable () async throws -> ReaderBackend
+    @ObservationIgnored private var preloader: PagePreloader?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var updatesTask: Task<Void, Never>?
+    @ObservationIgnored private var focusTask: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var closed = false
+    /// The chapter opened at its last page (it was reached by going back from the next one)
+    /// and the reader has not moved since; the webtoon strip then shows that page's end.
+    @ObservationIgnored private(set) var startAtEnd = false
+    /// Pages the webtoon strip has on screen; they are fetched first and kept decoded (with the
+    /// ones either side).
+    @ObservationIgnored private var visiblePages: ClosedRange<Int>?
+
+    init(route: ReaderRoute, backend: @escaping @Sendable () async throws -> ReaderBackend) {
+        self.route = route
+        self.chapter = route.row
+        self.backend = backend
+    }
+
+    var chapterTitle: String { ReaderRoute.title(of: chapter) }
+
+    /// The shown page in reading order (0 is the chapter's first page); on a transition, the
+    /// page next to it.
+    var currentIndex: Int {
+        switch position {
+        case .page(let index): index
+        case .transition(.previous), .chapter(.previous): 0
+        case .transition(.next), .chapter(.next): max(pageCount - 1, 0)
+        }
+    }
+
+    /// The chapter in `direction` from the open one, if the series has one there.
+    func neighbour(_ direction: ChapterDirection) -> ChapterRow? {
+        let rows = route.chapters
+        guard let here = rows.firstIndex(where: { $0.position == chapter.position }),
+              let target = ChapterNeighbours.position(direction, from: here, count: rows.count) else { return nil }
+        return rows[target]
+    }
+
+    var hasNext: Bool { neighbour(.next) != nil }
+    var hasPrevious: Bool { neighbour(.previous) != nil }
+
+    func start() {
+        guard !closed, loadTask == nil, phase != .reading else { return }
+        load()
+    }
+
+    func retry() {
+        guard !closed else { return }
+        load()
+    }
+
+    func setMode(_ mode: ReadingMode) {
+        guard mode != self.mode else { return }
+        self.mode = mode
+        startAtEnd = false
+        visiblePages = nil
+        // The strip has no transition screens; it shows the page next to one.
+        if !mode.isPaged, position.page == nil { position = .page(currentIndex) }
+        // Back to the paged window (the strip reports what it shows once laid out).
+        if phase == .reading { focus(currentIndex) }
+        predecodeNeighbours()
+    }
+
+    /// Shows page `index` and fetches around it (the slider, or a page turn).
+    func show(_ index: Int) {
+        guard pageCount > 0 else { return }
+        arrive(at: .page(min(max(index, 0), pageCount - 1)))
+    }
+
+    /// The pager arrived at `item`. Arriving at the next or previous chapter opens it.
+    func arrive(at item: ReaderItem) {
+        guard !closed, phase == .reading, item != position else { return }
+        startAtEnd = false
+        switch item {
+        case .chapter(let direction):
+            open(direction)
+        case .transition:
+            position = item
+        case .page(let index):
+            guard index >= 0, index < pageCount else { return }
+            let moved = index != currentIndex
+            position = item
+            if moved { focus(index) }
+            predecodeNeighbours()
+        }
+    }
+
+    /// The webtoon strip scrolled: `current` is the page in the middle of the screen and
+    /// `visible` the pages on screen.
+    func scrolled(current: Int, visible: ClosedRange<Int>) {
+        guard !closed, phase == .reading, pageCount > 0 else { return }
+        let range = visible.clamped(to: 0...(pageCount - 1))
+        let rangeChanged = range != visiblePages
+        visiblePages = range
+        let current = min(max(current, 0), pageCount - 1)
+        if position != .page(current) {
+            startAtEnd = false
+            position = .page(current)
+        }
+        // Every page on screen is fetched, not only those near the middle one.
+        if rangeChanged || focusedIndex != current { focus(current) }
+        predecodeNeighbours()
+    }
+
+    /// Opens the chapter in `direction`: the next one at its first page, the previous one at its
+    /// last. The open chapter's fetches are cancelled and its images deleted.
+    func open(_ direction: ChapterDirection) {
+        guard !closed, let target = neighbour(direction) else { return }
+        leaveChapter()
+        chapter = target
+        startAtEnd = direction == .previous
+        chapterGeneration += 1
+        load()
+    }
+
+    /// Try Again on a page: fetches a failed page again, or deletes and fetches again a page whose
+    /// file arrived but could not be read as an image.
+    func retryPage(_ index: Int) {
+        guard let preloader else { return }
+        if case .ready = state(of: index) {
+            Task { await preloader.refetch(index) }
+        } else {
+            Task { await preloader.retry(index) }
+        }
+    }
+
+    func state(of index: Int) -> PagePreloader.State {
+        states.indices.contains(index) ? states[index] : .waiting
+    }
+
+    /// Leaving the reader: cancels every call and deletes the fetched images.
+    func close() {
+        guard !closed else { return }
+        closed = true
+        generation += 1
+        loadTask?.cancel()
+        updatesTask?.cancel()
+        decoder.close()
+        if let preloader { Task { await preloader.close() } }
+        preloader = nil
+    }
+
+    /// Ends the open chapter's fetches and forgets its pages, before another chapter opens.
+    private func leaveChapter() {
+        generation += 1
+        loadTask?.cancel()
+        loadTask = nil
+        updatesTask?.cancel()
+        updatesTask = nil
+        if let preloader { Task { await preloader.close() } }
+        preloader = nil
+        focusTask = nil
+        decoder.reset()
+        visiblePages = nil
+        focusedIndex = nil
+        pageCount = 0
+        states = []
+        position = .page(0)
+    }
+
+    private func load() {
+        generation += 1
+        let gen = generation
+        loadTask?.cancel()
+        phase = .loading
+        let source = route.source.id
+        let chapter = chapter.chapter
+        let backend = backend
+        loadTask = Task { [weak self] in
+            do {
+                let resolved = try await backend()
+                try Task.checkCancellation()
+                let pages = try await resolved.pages(source, chapter)
+                guard let self, gen == self.generation, !Task.isCancelled else { return }
+                self.loadTask = nil
+                self.begin(pages: pages, images: resolved.images)
+            } catch {
+                guard let self, gen == self.generation, !Task.isCancelled else { return }
+                self.loadTask = nil
+                if SourceModel.isCancelled(error) { return }
+                self.phase = .failed(SourceMessages.text(for: error))
+            }
+        }
+    }
+
+    private func begin(pages: [Page], images: any PageImageProvider) {
+        guard !pages.isEmpty else {
+            phase = .empty
+            return
+        }
+        Self.removeLeftoversOnce()
+        let refs = pages.map { PageRef(source: route.source.id, chapterURL: chapter.chapter.url, page: $0) }
+        let folder = Self.root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let preloader = PagePreloader(pages: refs, provider: images, folder: folder,
+                                      describe: { SourceMessages.text(for: $0) })
+        self.preloader = preloader
+        pageCount = refs.count
+        states = Array(repeating: .waiting, count: refs.count)
+        let first = startAtEnd ? refs.count - 1 : 0
+        position = .page(first)
+        phase = .reading
+        let gen = generation
+        updatesTask = Task { [weak self] in
+            for await update in preloader.updates {
+                guard let self, gen == self.generation else { return }
+                self.states[update.index] = update.state
+                self.onPageStateChange(update.index)
+                if self.decodeWindow.contains(update.index) { self.predecodeNeighbours() }
+            }
+        }
+        focus(first)
+        predecodeNeighbours()
+    }
+
+    @ObservationIgnored private var focusedIndex: Int?
+
+    /// Hands focus changes to the preloader one after another, so a quick run of page turns can
+    /// never arrive out of order and leave it fetching around a page no longer shown. In the
+    /// webtoon strip the pages on screen go with it.
+    private func focus(_ index: Int) {
+        guard let preloader else { return }
+        focusedIndex = index
+        let visible = mode.isPaged ? nil : visiblePages
+        let previous = focusTask
+        focusTask = Task {
+            await previous?.value
+            await preloader.focus(index, visible: visible)
+        }
+    }
+
+    /// The pages kept decoded: the shown one and the ones either side, or in the webtoon strip
+    /// the ones on screen and either side of them.
+    private var decodeWindow: ClosedRange<Int> {
+        guard pageCount > 0 else { return 0...0 }
+        if !mode.isPaged, let visiblePages {
+            return max(visiblePages.lowerBound - 1, 0)...min(visiblePages.upperBound + 1, pageCount - 1)
+        }
+        return max(currentIndex - 1, 0)...min(currentIndex + 1, pageCount - 1)
+    }
+
+    /// Limits decoding to the decode window and starts decoding it, shown page first.
+    private func predecodeNeighbours() {
+        guard pageCount > 0 else { return }
+        var files: [URL] = []
+        let window = decodeWindow
+        let order = [currentIndex] + window.filter { $0 != currentIndex }
+        for index in order where states.indices.contains(index) {
+            if case .ready(let file) = states[index] { files.append(file) }
+        }
+        decoder.wanted = Set(files)
+        files.forEach(decoder.prefetch)
+    }
+
+    // MARK: The images folder
+
+    /// Every reader's images live under this folder in the caches directory.
+    static let root = URL.cachesDirectory.appending(path: "shukan-reader", directoryHint: .isDirectory)
+    private static var removedLeftovers = false
+
+    /// The first reader of an app run deletes what an earlier run left behind (it was killed
+    /// before its reader could clean up, or a cancelled fetch finished writing afterwards).
+    private static func removeLeftoversOnce() {
+        guard !removedLeftovers else { return }
+        removedLeftovers = true
+        try? FileManager.default.removeItem(at: root)
+    }
+}

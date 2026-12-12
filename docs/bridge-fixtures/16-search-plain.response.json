@@ -1,0 +1,19 @@
+{
+    "id": "f-16",
+    "ok": {
+        "mangas": [
+            {
+                "url": "/series/echo",
+                "title": "page=1&q=naruto&order=0",
+                "genres": [],
+                "status": "unknown",
+                "updateStrategy": "alwaysUpdate",
+                "initialized": false,
+                "memo": {
+                    "token": "t-echo"
+                }
+            }
+        ],
+        "hasNextPage": false
+    }
+}

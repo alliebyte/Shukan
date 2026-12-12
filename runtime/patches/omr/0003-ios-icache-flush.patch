@@ -1,0 +1,38 @@
+iOS: flush the instruction cache with sys_icache_invalidate
+
+omrcpu_flush_icache uses __builtin___clear_cache on 64-bit ARM. The compiler turns
+that into a call to __clear_cache, which iOS's libSystem does not export, so the
+port library and every program linked with it fail to link ("Undefined symbols:
+___clear_cache"). On iOS use sys_icache_invalidate, Apple's documented call for
+this. macOS builds are unchanged.
+
+diff --git a/port/unix/omrcpu.c b/port/unix/omrcpu.c
+index e5472da..0d60020 100644
+--- a/port/unix/omrcpu.c
++++ b/port/unix/omrcpu.c
+@@ -41,8 +41,12 @@
+ #endif
+ 
+ #if defined(OSX)
++#include <TargetConditionals.h>
+ #include <sys/types.h>
+ #include <sys/sysctl.h>
++#if TARGET_OS_IPHONE
++#include <libkern/OSCacheControl.h>
++#endif /* TARGET_OS_IPHONE */
+ #endif
+ 
+ /**
+@@ -126,7 +130,11 @@ omrcpu_flush_icache(struct OMRPortLibrary *portLibrary, void *memoryPointer, uin
+ 	__asm__("isync");
+ 
+ #elif defined(AARCH64) || defined(ARM) /* defined(LINUXPPC) || defined(PPC) || defined(RS6000) */
+-#if defined(__GNUC__)
++#if defined(OSX) && TARGET_OS_IPHONE
++	/* The built-in below becomes a call to __clear_cache, which iOS's libSystem
++	 * does not export. This is Apple's documented equivalent. */
++	sys_icache_invalidate(memoryPointer, byteAmount);
++#elif defined(__GNUC__)
+ 	// GCC built-in function
+ 	__builtin___clear_cache(memoryPointer, (void *)((unsigned char *)memoryPointer + byteAmount));
+ #else /* defined(__GNUC__) */

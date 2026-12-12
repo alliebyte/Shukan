@@ -1,0 +1,19 @@
+{
+  "id": "f-19",
+  "method": "source.mangaUpdate",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "manga": {
+      "url": "/series/alpha",
+      "title": "Alpha",
+      "thumbnailUrl": "${BASE}/covers/alpha.png",
+      "genres": [],
+      "status": "unknown",
+      "updateStrategy": "alwaysUpdate",
+      "initialized": false,
+      "memo": {
+        "token": "t-alpha"
+      }
+    }
+  }
+}

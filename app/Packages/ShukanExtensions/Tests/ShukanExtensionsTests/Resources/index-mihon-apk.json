@@ -1,0 +1,3 @@
+[ { "name": "Tachiyomi: Example Comics", "pkg": "eu.kanade.tachiyomi.extension.en.examplecomics",
+    "apk": "tachiyomi-en.examplecomics-v1.4.3.apk", "lang": "en", "code": 3, "version": "1.4.3", "nsfw": 0,
+    "sources": [ { "name": "Example Comics", "lang": "en", "id": "1000000000000000001", "baseUrl": "https://comics.example.org" } ] } ]

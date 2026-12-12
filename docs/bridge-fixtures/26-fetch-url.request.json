@@ -1,0 +1,9 @@
+{
+  "id": "f-26",
+  "method": "source.fetchUrl",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "url": "${BASE}/covers/alpha.png",
+    "destination": "${DEST}/cover-alpha.png"
+  }
+}

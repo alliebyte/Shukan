@@ -1,0 +1,65 @@
+{
+    "id": "f-10",
+    "ok": {
+        "filters": [
+            {
+                "type": "header",
+                "name": "Filters apply together"
+            },
+            {
+                "type": "select",
+                "name": "Order",
+                "values": [
+                    "Latest",
+                    "A-Z",
+                    "Rating"
+                ],
+                "state": 0
+            },
+            {
+                "type": "sort",
+                "name": "Sort",
+                "values": [
+                    "Title",
+                    "Date"
+                ],
+                "state": null
+            },
+            {
+                "type": "separator",
+                "name": ""
+            },
+            {
+                "type": "text",
+                "name": "Author",
+                "state": ""
+            },
+            {
+                "type": "checkbox",
+                "name": "Completed only",
+                "state": false
+            },
+            {
+                "type": "group",
+                "name": "Genres",
+                "children": [
+                    {
+                        "type": "tristate",
+                        "name": "Action",
+                        "state": 0
+                    },
+                    {
+                        "type": "tristate",
+                        "name": "Drama",
+                        "state": 0
+                    },
+                    {
+                        "type": "tristate",
+                        "name": "Comedy",
+                        "state": 0
+                    }
+                ]
+            }
+        ]
+    }
+}

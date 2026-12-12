@@ -1,0 +1,32 @@
+{
+ "name": "Example Repo",
+ "badgeLabel": "EX",
+ "signingKey": "01:23:45:67:89:AB:CD:EF:FE:DC:BA:98:76:54:32:10:01:23:45:67:89:AB:CD:EF:FE:DC:BA:98:76:54:32:10",
+ "contact": {
+  "website": "https://example.org",
+  "discord": "https://example.org/chat"
+ },
+ "extensionList": {
+  "extensions": [
+   {
+    "name": "Only Android",
+    "packageName": "eu.kanade.tachiyomi.extension.en.onlyandroid",
+    "resources": {
+     "apkUrl": "https://example.org/releases/tachiyomi-en.onlyandroid-v1.6.0.apk"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106000",
+    "versionName": "1.6.0",
+    "contentWarning": "CONTENT_WARNING_SAFE",
+    "sources": [
+     {
+      "id": "1000000000000000010",
+      "name": "Only Android",
+      "language": "en",
+      "homeUrl": "https://android.example.org"
+     }
+    ]
+   }
+  ]
+ }
+}

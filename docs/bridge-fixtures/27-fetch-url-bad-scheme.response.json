@@ -1,0 +1,8 @@
+{
+    "id": "f-27",
+    "error": {
+        "code": "invalidArguments",
+        "message": "Argument \"url\" must be an http or https address.",
+        "argument": "url"
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "f-04",
+  "method": "extension.inspect",
+  "args": {
+    "jar": "${JAR}"
+  }
+}

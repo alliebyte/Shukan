@@ -1,0 +1,9 @@
+{
+    "id": "f-01",
+    "error": {
+        "code": "contractMismatch",
+        "message": "The app speaks contract version 99 but the host speaks 1.",
+        "app": 99,
+        "host": 1
+    }
+}

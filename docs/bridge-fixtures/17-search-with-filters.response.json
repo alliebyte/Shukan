@@ -1,0 +1,19 @@
+{
+    "id": "f-17",
+    "ok": {
+        "mangas": [
+            {
+                "url": "/series/echo",
+                "title": "page=1&q=&order=2&sort=1d&author=Kishi&completed=1&with=Action&without=Comedy",
+                "genres": [],
+                "status": "unknown",
+                "updateStrategy": "alwaysUpdate",
+                "initialized": false,
+                "memo": {
+                    "token": "t-echo"
+                }
+            }
+        ],
+        "hasNextPage": false
+    }
+}

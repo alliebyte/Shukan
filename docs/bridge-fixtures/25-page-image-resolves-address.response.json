@@ -1,0 +1,9 @@
+{
+    "id": "f-25",
+    "ok": {
+        "path": "${DEST}/p1.png",
+        "bytes": 70,
+        "contentType": "image/png",
+        "imageUrl": "${BASE}/img/1.png"
+    }
+}

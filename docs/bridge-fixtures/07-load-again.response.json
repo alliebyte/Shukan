@@ -1,0 +1,33 @@
+{
+    "id": "f-07",
+    "ok": {
+        "extension": {
+            "packageName": "shukan.contracttest",
+            "versionName": "1.0.0",
+            "versionCode": 100,
+            "extensionLib": "1.6",
+            "nsfw": true,
+            "entryClass": "shukan.contracttest.ContractTestFactory",
+            "signingKey": "fb00340ce70d85ffae755e2706e084b15f2750f32565ba3b3ee1019574c6df44"
+        },
+        "sources": [
+            {
+                "id": "9091755477894373440",
+                "name": "Contract Test",
+                "lang": "en",
+                "supportsLatest": true,
+                "baseUrl": "${BASE}",
+                "isConfigurable": false
+            },
+            {
+                "id": "1300249808788008133",
+                "name": "Contract Test JA",
+                "lang": "ja",
+                "supportsLatest": false,
+                "baseUrl": "${BASE}",
+                "isConfigurable": true
+            }
+        ],
+        "skippedSources": 1
+    }
+}

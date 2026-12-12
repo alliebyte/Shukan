@@ -1,0 +1,7 @@
+{
+    "id": "f-00",
+    "error": {
+        "code": "notInitialized",
+        "message": "host.init must be called before \"source.popular\"."
+    }
+}

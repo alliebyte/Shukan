@@ -1,0 +1,44 @@
+iOS: no JIT write protection
+
+omrthread_jit_write_protect_disable/enable call pthread_jit_write_protect_np()
+on macOS arm64. iOS marks that function unavailable, which stops five OpenJ9
+files from compiling. The functions guard memory that holds JIT-generated code,
+and an interpreter-only VM on iOS never has any, so iOS takes the existing no-op
+branch. macOS builds are unchanged.
+
+diff --git a/include_core/thread_api.h b/include_core/thread_api.h
+index 8517da3..0baa09b 100644
+--- a/include_core/thread_api.h
++++ b/include_core/thread_api.h
+@@ -40,7 +40,10 @@
+ #include "omrcomp.h"
+ 
+ #if defined(OSX) && defined(AARCH64)
++#include <TargetConditionals.h>
++#if !TARGET_OS_IPHONE
+ #include <pthread.h> /* for pthread_jit_write_protect_np() */
++#endif /* !TARGET_OS_IPHONE */
+ #endif /* defined(OSX) && defined(AARCH64) */
+ 
+ #ifdef __cplusplus
+@@ -1471,14 +1474,16 @@ struct J9ThreadLibrary;
+ /*
+  * @brief Control write access to memory containing dynamically generated code.
+  *
+- * Currently only meaningful on macOS using Aarch64 processors.
++ * Currently only meaningful on macOS using Aarch64 processors. iOS has no
++ * pthread_jit_write_protect_np(), and an interpreter-only VM there has no
++ * generated code to protect.
+  */
+-#if defined(OSX) && defined(AARCH64)
++#if defined(OSX) && defined(AARCH64) && !TARGET_OS_IPHONE
+ #define omrthread_jit_write_protect_disable() pthread_jit_write_protect_np(0)
+ #define omrthread_jit_write_protect_enable()  pthread_jit_write_protect_np(1)
+-#else /* defined(OSX) && defined(AARCH64) */
++#else /* defined(OSX) && defined(AARCH64) && !TARGET_OS_IPHONE */
+ #define omrthread_jit_write_protect_disable() /* nop */
+ #define omrthread_jit_write_protect_enable()  /* nop */
+-#endif /* defined(OSX) && defined(AARCH64) */
++#endif /* defined(OSX) && defined(AARCH64) && !TARGET_OS_IPHONE */
+ 
+ #endif /* thread_api_h */

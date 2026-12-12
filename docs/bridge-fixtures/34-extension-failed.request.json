@@ -1,0 +1,19 @@
+{
+  "id": "f-34",
+  "method": "source.mangaUpdate",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "manga": {
+      "url": "/series/malformed",
+      "title": "x",
+      "thumbnailUrl": "${BASE}/covers/malformed.png",
+      "genres": [],
+      "status": "unknown",
+      "updateStrategy": "alwaysUpdate",
+      "initialized": false,
+      "memo": {
+        "token": "t-malformed"
+      }
+    }
+  }
+}

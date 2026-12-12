@@ -1,0 +1,9 @@
+{
+    "id": "f-26",
+    "ok": {
+        "path": "${DEST}/cover-alpha.png",
+        "bytes": 70,
+        "contentType": "image/png",
+        "imageUrl": "${BASE}/covers/alpha.png"
+    }
+}

@@ -1,0 +1,55 @@
+iOS: no core dumps from inside the app
+
+omr/port/osx/omrosdump.c writes a core file by forking and reading the parent's
+memory through its Mach task port. An iOS app has neither fork() nor access to
+task ports, and the SDK's mach_vm.h is an empty "unsupported" stub, so the file
+does not compile. On iOS, omrdump_create now reports failure (1) and startup and
+shutdown do nothing. macOS builds are unchanged.
+
+diff --git a/port/osx/omrosdump.c b/port/osx/omrosdump.c
+index cf90527..8bd30e7 100644
+--- a/port/osx/omrosdump.c
++++ b/port/osx/omrosdump.c
+@@ -26,6 +26,36 @@
+  * @brief User space system dump for OSX
+  */
+ 
++#include <TargetConditionals.h>
++
++#if TARGET_OS_IPHONE
++
++/* An iOS app has no fork() and cannot use another task's Mach port, which the macOS
++ * implementation below depends on, so a process cannot write its own core file. */
++
++#include <stdint.h>
++
++#include "omrport.h"
++
++uintptr_t
++omrdump_create(struct OMRPortLibrary *portLibrary, char *filename, char *dumpType, void *userData)
++{
++	return 1;
++}
++
++int32_t
++omrdump_startup(struct OMRPortLibrary *portLibrary)
++{
++	return 0;
++}
++
++void
++omrdump_shutdown(struct OMRPortLibrary *portLibrary)
++{
++}
++
++#else /* TARGET_OS_IPHONE */
++
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <mach/mach.h>
+@@ -711,3 +741,5 @@ void
+ omrdump_shutdown(struct OMRPortLibrary *portLibrary)
+ {
+ }
++
++#endif /* TARGET_OS_IPHONE */

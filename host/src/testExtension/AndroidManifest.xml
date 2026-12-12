@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="shukan.contracttest"
+    android:versionCode="100"
+    android:versionName="1.0.0">
+    <application>
+        <meta-data android:name="tachiyomi.extension.class" android:value=".ContractTestFactory" />
+        <meta-data android:name="tachiyomi.extension.nsfw" android:value="1" />
+        <meta-data android:name="tachiyomix.extensionLib" android:value="1.6" />
+    </application>
+</manifest>

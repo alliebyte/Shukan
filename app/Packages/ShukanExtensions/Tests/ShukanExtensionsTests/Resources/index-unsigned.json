@@ -1,0 +1,195 @@
+{
+ "name": "Example Repo",
+ "badgeLabel": "EX",
+ "contact": {
+  "website": "https://example.org",
+  "discord": "https://example.org/chat"
+ },
+ "extensionList": {
+  "extensions": [
+   {
+    "name": "Example Comics",
+    "packageName": "eu.kanade.tachiyomi.extension.en.examplecomics",
+    "resources": {
+     "apkUrl": "https://example.org/en.examplecomics.apk",
+     "iconUrl": "https://example.org/icons/en.examplecomics.png",
+     "jarUrl": "https://example.org/releases/tachiyomi-en.examplecomics-v1.6.3.jar"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106003",
+    "versionName": "1.6.3",
+    "contentWarning": "CONTENT_WARNING_SAFE",
+    "sources": [
+     {
+      "id": "1000000000000000001",
+      "name": "Example Comics",
+      "language": "en",
+      "homeUrl": "https://comics.example.org"
+     }
+    ]
+   },
+   {
+    "name": "Zebra Manga",
+    "packageName": "eu.kanade.tachiyomi.extension.en.zebramanga",
+    "resources": {
+     "jarUrl": "https://example.org/releases/tachiyomi-en.zebramanga-v1.4.2.jar"
+    },
+    "extensionLib": "1.4",
+    "versionCode": 14002,
+    "versionName": "1.4.2",
+    "contentWarning": "CONTENT_WARNING_SAFE",
+    "sources": [
+     {
+      "id": "1000000000000000002",
+      "name": "Zebra Manga",
+      "language": "en",
+      "homeUrl": "https://zebra.example.org"
+     }
+    ]
+   },
+   {
+    "name": "Ēto Yomu",
+    "packageName": "eu.kanade.tachiyomi.extension.ja.etoyomu",
+    "resources": {
+     "jarUrl": "https://example.org/releases/tachiyomi-ja.etoyomu-v1.6.1.jar",
+     "iconUrl": "https://example.org/icons/ja.etoyomu.png"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106001",
+    "versionName": "1.6.1",
+    "contentWarning": "CONTENT_WARNING_SAFE",
+    "sources": [
+     {
+      "id": "1000000000000000003",
+      "name": "Ēto Yomu",
+      "language": "ja",
+      "homeUrl": "https://yomu.example.jp"
+     }
+    ]
+   },
+   {
+    "name": "Many Tongues",
+    "packageName": "eu.kanade.tachiyomi.extension.all.manytongues",
+    "resources": {
+     "jarUrl": "https://example.org/releases/tachiyomi-all.manytongues-v1.6.9.jar"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106009",
+    "versionName": "1.6.9",
+    "contentWarning": "CONTENT_WARNING_SAFE",
+    "sources": [
+     {
+      "id": "1000000000000000004",
+      "name": "Many Tongues (EN)",
+      "language": "en",
+      "homeUrl": "https://tongues.example.org"
+     },
+     {
+      "id": "1000000000000000005",
+      "name": "Many Tongues (ES)",
+      "language": "es",
+      "homeUrl": "https://tongues.example.org",
+      "mirrorUrls": [
+       "https://mirror.example.org"
+      ]
+     }
+    ]
+   },
+   {
+    "name": "Leitura",
+    "packageName": "eu.kanade.tachiyomi.extension.pt.leitura",
+    "resources": {
+     "jarUrl": "https://example.org/releases/tachiyomi-pt.leitura-v1.6.2.jar"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106002",
+    "versionName": "1.6.2",
+    "contentWarning": "CONTENT_WARNING_SAFE",
+    "sources": [
+     {
+      "id": "1000000000000000006",
+      "name": "Leitura",
+      "language": "pt-BR",
+      "homeUrl": "https://leitura.example.br"
+     }
+    ]
+   },
+   {
+    "name": "Mixed Bag",
+    "packageName": "eu.kanade.tachiyomi.extension.en.mixedbag",
+    "resources": {
+     "jarUrl": "https://example.org/releases/tachiyomi-en.mixedbag-v1.6.0.jar"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106000",
+    "versionName": "1.6.0",
+    "contentWarning": "CONTENT_WARNING_MIXED",
+    "sources": [
+     {
+      "id": "1000000000000000007",
+      "name": "Mixed Bag",
+      "language": "en",
+      "homeUrl": "https://mixed.example.org"
+     }
+    ]
+   },
+   {
+    "name": "After Dark",
+    "packageName": "eu.kanade.tachiyomi.extension.en.afterdark",
+    "resources": {
+     "jarUrl": "https://example.org/releases/tachiyomi-en.afterdark-v1.6.0.jar"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106000",
+    "versionName": "1.6.0",
+    "contentWarning": "CONTENT_WARNING_NSFW",
+    "sources": [
+     {
+      "id": "1000000000000000008",
+      "name": "After Dark",
+      "language": "en",
+      "homeUrl": "https://dark.example.org"
+     }
+    ]
+   },
+   {
+    "name": "Strange Label",
+    "packageName": "eu.kanade.tachiyomi.extension.en.strangelabel",
+    "resources": {
+     "jarUrl": "https://example.org/releases/tachiyomi-en.strangelabel-v1.6.0.jar"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106000",
+    "versionName": "1.6.0",
+    "contentWarning": "CONTENT_WARNING_SOMETHING_NEW",
+    "sources": [
+     {
+      "id": "1000000000000000009",
+      "name": "Strange Label",
+      "language": "en",
+      "homeUrl": "https://strange.example.org"
+     }
+    ]
+   },
+   {
+    "name": "Only Android",
+    "packageName": "eu.kanade.tachiyomi.extension.en.onlyandroid",
+    "resources": {
+     "apkUrl": "https://example.org/releases/tachiyomi-en.onlyandroid-v1.6.0.apk"
+    },
+    "extensionLib": "1.6",
+    "versionCode": "106000",
+    "versionName": "1.6.0",
+    "contentWarning": "CONTENT_WARNING_SAFE",
+    "sources": [
+     {
+      "id": "1000000000000000010",
+      "name": "Only Android",
+      "language": "en",
+      "homeUrl": "https://android.example.org"
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "f-36",
+  "method": "extension.unload",
+  "args": {
+    "packageName": "shukan.contracttest"
+  }
+}

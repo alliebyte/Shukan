@@ -1,0 +1,20 @@
+Let the build add platforms that ship without a JIT library
+
+closed/custom/modules/java.base/Copy.gmk skips libj9jit29 only on linux_riscv64.
+Interpreter-only builds on other platforms (macOS arm64 here, iOS later) have no
+such library, so the copy step fails. Append EXTRA_NO_JIT_PLATFORMS, given on the
+make command line, to the list.
+
+diff --git a/closed/custom/modules/java.base/Copy.gmk b/closed/custom/modules/java.base/Copy.gmk
+index 616edb7d9..e04f69a6c 100644
+--- a/closed/custom/modules/java.base/Copy.gmk
++++ b/closed/custom/modules/java.base/Copy.gmk
+@@ -77,7 +77,7 @@ $(call openj9_copy_files_and_debuginfos, \
+ 		$(addprefix $(LIB_DST_DIR), / /j9vm/ /server/)))
+ 
+ # Target platforms without JIT support.
+-NO_JIT_PLATFORMS := linux_riscv64
++NO_JIT_PLATFORMS := linux_riscv64 $(EXTRA_NO_JIT_PLATFORMS)
+ TARGET_PLATFORM := $(OPENJDK_TARGET_OS)_$(OPENJDK_TARGET_CPU)
+ 
+ $(call openj9_copy_shlibs, \

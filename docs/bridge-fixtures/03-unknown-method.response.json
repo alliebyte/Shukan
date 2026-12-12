@@ -1,0 +1,7 @@
+{
+    "id": "f-03",
+    "error": {
+        "code": "unknownMethod",
+        "message": "There is no method \"host.nothing\" in contract version 1."
+    }
+}

@@ -1,0 +1,11 @@
+{
+    "id": "f-39",
+    "ok": {
+        "packageName": "shukan.contracttest",
+        "versionName": "1.0.0",
+        "versionCode": 100,
+        "extensionLib": "1.6",
+        "nsfw": true,
+        "entryClass": "shukan.contracttest.ContractTestFactory"
+    }
+}

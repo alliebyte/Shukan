@@ -1,0 +1,8 @@
+{
+  "id": "f-02",
+  "method": "host.init",
+  "args": {
+    "dataDirectory": "${DATA}",
+    "contractVersion": 1
+  }
+}

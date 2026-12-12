@@ -1,0 +1,9 @@
+{
+    "id": "f-34",
+    "error": {
+        "code": "extensionFailed",
+        "message": "The extension failed: Unexpected JSON token at offset 6: Expected EOF after parsing, but had i instead at path: $\nJSON input: this is not json",
+        "exception": "kotlinx.serialization.json.JsonDecodingException",
+        "stack": ["*"]
+    }
+}

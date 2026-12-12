@@ -1,0 +1,34 @@
+.DS_Store
+
+# Private working notes (the project plan), never committed
+/PROJECT_PLAN.md
+
+# Too big or re-fetchable; keep out of the repo (lesson from the first attempt)
+/vendor/
+/build/
+
+# Tool caches
+DerivedData/
+xcuserdata/
+.gradle/
+.kotlin/
+__pycache__/
+
+# Swift package build output
+.build/
+.swiftpm/
+
+# Gradle output of host/
+/host/build/
+/host/.gradle/
+/host/.kotlin/
+
+# Setup notes for a fresh Mac, never committed
+/setup.md
+
+# Private local-only notes, owner preferences, model roster, status, verbatim logs
+/private/
+
+
+# Local signing team, never committed
+/app/Signing.local.xcconfig

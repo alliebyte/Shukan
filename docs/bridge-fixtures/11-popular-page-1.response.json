@@ -1,0 +1,32 @@
+{
+    "id": "f-11",
+    "ok": {
+        "mangas": [
+            {
+                "url": "/series/alpha",
+                "title": "Alpha",
+                "thumbnailUrl": "${BASE}/covers/alpha.png",
+                "genres": [],
+                "status": "unknown",
+                "updateStrategy": "alwaysUpdate",
+                "initialized": false,
+                "memo": {
+                    "token": "t-alpha"
+                }
+            },
+            {
+                "url": "/series/beta",
+                "title": "Beta",
+                "thumbnailUrl": "${BASE}/covers/beta.png",
+                "genres": [],
+                "status": "unknown",
+                "updateStrategy": "alwaysUpdate",
+                "initialized": false,
+                "memo": {
+                    "token": "t-beta"
+                }
+            }
+        ],
+        "hasNextPage": true
+    }
+}

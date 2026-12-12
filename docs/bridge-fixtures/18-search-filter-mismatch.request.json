@@ -1,0 +1,67 @@
+{
+  "id": "f-18",
+  "method": "source.search",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "page": 1,
+    "query": "",
+    "filters": [
+      {
+        "type": "header",
+        "name": "Filters apply together"
+      },
+      {
+        "type": "text",
+        "name": "Order",
+        "state": "x"
+      },
+      {
+        "type": "sort",
+        "name": "Sort",
+        "values": [
+          "Title",
+          "Date"
+        ],
+        "state": {
+          "index": 1,
+          "ascending": false
+        }
+      },
+      {
+        "type": "separator",
+        "name": ""
+      },
+      {
+        "type": "text",
+        "name": "Author",
+        "state": "Kishi"
+      },
+      {
+        "type": "checkbox",
+        "name": "Completed only",
+        "state": true
+      },
+      {
+        "type": "group",
+        "name": "Genres",
+        "children": [
+          {
+            "type": "tristate",
+            "name": "Action",
+            "state": 1
+          },
+          {
+            "type": "tristate",
+            "name": "Drama",
+            "state": 0
+          },
+          {
+            "type": "tristate",
+            "name": "Comedy",
+            "state": 2
+          }
+        ]
+      }
+    ]
+  }
+}

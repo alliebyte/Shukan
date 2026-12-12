@@ -1,0 +1,19 @@
+{
+  "id": "f-33",
+  "method": "source.mangaUpdate",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "manga": {
+      "url": "/series/dead",
+      "title": "x",
+      "thumbnailUrl": "${BASE}/covers/dead.png",
+      "genres": [],
+      "status": "unknown",
+      "updateStrategy": "alwaysUpdate",
+      "initialized": false,
+      "memo": {
+        "token": "t-dead"
+      }
+    }
+  }
+}

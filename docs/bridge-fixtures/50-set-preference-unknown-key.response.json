@@ -1,0 +1,8 @@
+{
+    "id": "f-50",
+    "error": {
+        "code": "invalidArguments",
+        "message": "Argument \"key\" is not a preference of \"Contract Test JA\".",
+        "argument": "key"
+    }
+}

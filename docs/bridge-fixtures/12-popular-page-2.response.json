@@ -1,0 +1,20 @@
+{
+    "id": "f-12",
+    "ok": {
+        "mangas": [
+            {
+                "url": "/series/gamma",
+                "title": "Gamma",
+                "thumbnailUrl": "${BASE}/covers/gamma.png",
+                "genres": [],
+                "status": "unknown",
+                "updateStrategy": "alwaysUpdate",
+                "initialized": false,
+                "memo": {
+                    "token": "t-gamma"
+                }
+            }
+        ],
+        "hasNextPage": false
+    }
+}

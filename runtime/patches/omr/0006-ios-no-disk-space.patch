@@ -1,0 +1,57 @@
+iOS: leave the free-disk-space query out of the OMR file code
+
+omrfile.c uses fstatfs and statfs, only to learn which kind of file system a file is on
+(to flag network file systems), and statvfs to report a file system's total and free
+size. These are the disk-space APIs Apple makes apps declare a reason for (see jdk
+patch 0003). On iOS every file the VM touches is local, so omrfile_fstat and omrfile_stat
+skip the file system check (updateJ9FileStat already accepts none), and
+omrfile_stat_filesystem takes the existing "not supported" branch. macOS builds are
+unchanged.
+
+diff --git a/port/unix/omrfile.c b/port/unix/omrfile.c
+index 5fcc707..fb58282 100644
+--- a/port/unix/omrfile.c
++++ b/port/unix/omrfile.c
+@@ -38,6 +38,9 @@
+ #endif /*  defined(LINUX)  && !defined(OMRZTPF) */
+ #if !defined(OMRZTPF)
+ #include <sys/statvfs.h>
++#ifdef OSX
++#include <TargetConditionals.h>
++#endif
+ #endif /* !defined(OMRZTPF) */
+ #include <dirent.h>
+ #include <fcntl.h>
+@@ -1156,7 +1159,10 @@ omrfile_fstat(struct OMRPortLibrary *portLibrary, intptr_t fd, struct J9FileStat
+ 		goto _end;
+ 	}
+ 
+-#if (defined(LINUX) && !defined(OMRZTPF)) || defined(OSX)
++#if defined(OSX) && TARGET_OS_IPHONE
++	/* iOS: do not ask fstatfs() which file system this is; every file is local. See omr patch 0006. */
++	updateJ9FileStat(portLibrary, buf, &statbuf, NULL);
++#elif (defined(LINUX) && !defined(OMRZTPF)) || defined(OSX)
+ 	if (0 != fstatfs(localfd - FD_BIAS, &statfsbuf)) {
+ 		static const char fileFStatFSErrorMsgPrefix[] = "fstatfs : ";
+ 		intptr_t myerror = errno;
+@@ -1201,7 +1207,10 @@ omrfile_stat(struct OMRPortLibrary *portLibrary, const char *path, uint32_t flag
+ 		return portLibrary->error_set_last_error(portLibrary, errno, findError(errno));
+ 	}
+ 
+-#if (defined(LINUX) && !defined(OMRZTPF)) || defined(OSX)
++#if defined(OSX) && TARGET_OS_IPHONE
++	/* iOS: do not ask statfs() which file system this is; every file is local. See omr patch 0006. */
++	updateJ9FileStat(portLibrary, buf, &statbuf, NULL);
++#elif (defined(LINUX) && !defined(OMRZTPF)) || defined(OSX)
+ 	if (statfs(path, &statfsbuf)) {
+ 		return portLibrary->error_set_last_error(portLibrary, errno, findError(errno));
+ 	}
+@@ -1221,7 +1230,7 @@ omrfile_stat(struct OMRPortLibrary *portLibrary, const char *path, uint32_t flag
+ int32_t
+ omrfile_stat_filesystem(struct OMRPortLibrary *portLibrary, const char *path, uint32_t flags, struct J9FileStatFilesystem *buf)
+ {
+-#ifndef OMRZTPF
++#if !defined(OMRZTPF) && !(defined(OSX) && TARGET_OS_IPHONE)
+ 	struct statvfs statvfsbuf;
+ 
+ 	if (statvfs(path, &statvfsbuf)) {

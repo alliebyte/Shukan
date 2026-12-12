@@ -1,0 +1,21 @@
+Skip the JIT compiler when the JIT module is switched off
+
+runtime/CMakeLists.txt adds the compiler directory on every platform except
+RISC-V, whatever J9VM_MODULE_J9JIT_VM says. An interpreter-only build
+(J9VM_MODULE_J9JIT_VM=OFF) then still compiles the whole JIT, which is wasted
+work and fails to build with the newest clang (-Wnontrivial-memcall in
+omr/compiler/cs2/hashtab.h). Also require the module flag.
+
+diff --git a/runtime/CMakeLists.txt b/runtime/CMakeLists.txt
+index 911ecb9..9834a17 100644
+--- a/runtime/CMakeLists.txt
++++ b/runtime/CMakeLists.txt
+@@ -585,7 +585,7 @@ endif()
+ if(J9VM_MODULE_THREAD)
+ 	add_subdirectory(thread)
+ endif()
+-if(J9VM_INTERP_NATIVE_SUPPORT AND NOT OMR_ARCH_RISCV)
++if(J9VM_INTERP_NATIVE_SUPPORT AND J9VM_MODULE_J9JIT_VM AND NOT OMR_ARCH_RISCV)
+ 	add_subdirectory(compiler)
+ endif()
+ if(J9VM_MODULE_UTIL)

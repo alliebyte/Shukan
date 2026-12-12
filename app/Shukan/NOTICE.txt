@@ -1,0 +1,25 @@
+Shūkan
+
+Shūkan source files are available under the Mozilla Public License 2.0.
+Individual third-party files and components retain their own licenses.
+
+Eclipse OpenJ9 and Eclipse OMR
+Copyright IBM Corp. and others 1991.
+OpenJ9 and OMR files that offer Apache License 2.0 are included under
+that option. The runtime includes iOS modifications. File-specific
+licenses and third-party notices accompany the runtime.
+https://github.com/eclipse-openj9/openj9
+https://github.com/eclipse-openj9/openj9-omr
+
+OpenJDK 17 class library and native support
+Copyright Oracle and/or its affiliates and other contributors.
+GNU General Public License version 2 only, with the Classpath Exception
+where designated in the source files. The library includes modifications
+for iOS. See also the OpenJDK Assembly Exception and additional notices
+for the parts to which they apply.
+https://github.com/ibmruntimes/openj9-openjdk-jdk17
+
+The bundled jre/legal directory contains the runtime license texts and
+module notices. Corresponding source for this build includes the patched
+runtime trees and the build scripts. The distributor must provide
+recipients access to the corresponding source under the applicable terms.

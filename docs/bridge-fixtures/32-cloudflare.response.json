@@ -1,0 +1,9 @@
+{
+    "id": "f-32",
+    "error": {
+        "code": "cloudflare",
+        "message": "The site answered with a Cloudflare check instead of the content (HTTP 403); it is blocked or protected.",
+        "status": 403,
+        "url": "${BASE}/series/cloudflare?token=t-cloudflare"
+    }
+}

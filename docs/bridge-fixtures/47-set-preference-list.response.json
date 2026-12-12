@@ -1,0 +1,91 @@
+{
+    "id": "f-47",
+    "ok": {
+        "accepted": true,
+        "preferences": [
+            {
+                "type": "text",
+                "key": "server_url",
+                "title": "Server URL",
+                "summary": "https://comics.example.org",
+                "enabled": true,
+                "visible": true,
+                "dialogTitle": "Server URL",
+                "dialogMessage": "Include http:// or https://",
+                "value": "https://comics.example.org"
+            },
+            {
+                "type": "switch",
+                "key": "high_quality",
+                "title": "High quality images",
+                "summary": "Compressed",
+                "enabled": true,
+                "visible": true,
+                "value": false
+            },
+            {
+                "type": "checkbox",
+                "key": "show_extras",
+                "title": "Show extras",
+                "enabled": true,
+                "visible": true,
+                "value": false
+            },
+            {
+                "type": "list",
+                "key": "mirror",
+                "title": "Mirror",
+                "summary": "Current: EU",
+                "enabled": true,
+                "visible": true,
+                "dialogTitle": "Select mirror",
+                "entries": [
+                    "Auto",
+                    "EU",
+                    "US"
+                ],
+                "entryValues": [
+                    "auto",
+                    "eu",
+                    "us"
+                ],
+                "value": "eu"
+            },
+            {
+                "type": "multiSelect",
+                "key": "languages",
+                "title": "Languages",
+                "enabled": true,
+                "visible": true,
+                "dialogTitle": "Languages",
+                "entries": [
+                    "English",
+                    "Japanese",
+                    "French"
+                ],
+                "entryValues": [
+                    "en",
+                    "ja",
+                    "fr"
+                ],
+                "value": [
+                    "en"
+                ]
+            },
+            {
+                "type": "info",
+                "title": "Advanced",
+                "enabled": true,
+                "visible": true
+            },
+            {
+                "type": "info",
+                "key": "about_note",
+                "title": "Note",
+                "summary": "Self-hosted settings",
+                "enabled": true,
+                "visible": true
+            }
+        ]
+    }
+}

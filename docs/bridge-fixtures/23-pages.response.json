@@ -1,0 +1,21 @@
+{
+    "id": "f-23",
+    "ok": {
+        "pages": [
+            {
+                "index": 0,
+                "url": "",
+                "imageUrl": "${BASE}/img/0.png"
+            },
+            {
+                "index": 1,
+                "url": "${BASE}/imgpage/1"
+            },
+            {
+                "index": 2,
+                "url": "",
+                "imageUrl": "${BASE}/img/2.png"
+            }
+        ]
+    }
+}

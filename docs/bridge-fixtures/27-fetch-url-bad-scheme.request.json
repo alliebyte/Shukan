@@ -1,0 +1,9 @@
+{
+  "id": "f-27",
+  "method": "source.fetchUrl",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "url": "file:///etc/hosts",
+    "destination": "${DEST}/hosts"
+  }
+}

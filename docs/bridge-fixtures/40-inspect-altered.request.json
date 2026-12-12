@@ -1,0 +1,7 @@
+{
+  "id": "f-40",
+  "method": "extension.inspect",
+  "args": {
+    "jar": "${DATA}/altered.jar"
+  }
+}

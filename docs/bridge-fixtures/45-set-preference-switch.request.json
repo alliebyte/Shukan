@@ -1,0 +1,9 @@
+{
+  "id": "f-45",
+  "method": "source.setPreference",
+  "args": {
+    "sourceId": "1300249808788008133",
+    "key": "high_quality",
+    "value": false
+  }
+}

@@ -1,0 +1,814 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "“%@” did not accept that value." : {
+
+    },
+    "%@ Settings" : {
+
+    },
+    "%lld" : {
+
+    },
+    "%lld chapters" : {
+
+    },
+    "%lld extensions" : {
+
+    },
+    "%lld of %lld (adult content hidden)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld (adult content hidden)"
+          }
+        }
+      }
+    },
+    "18+" : {
+
+    },
+    "About" : {
+
+    },
+    "Add" : {
+
+    },
+    "Add a repository to see the languages its extensions are in." : {
+
+    },
+    "Add Repository" : {
+
+    },
+    "Address" : {
+
+    },
+    "Apply" : {
+
+    },
+    "Artist: %@" : {
+
+    },
+    "Ascending" : {
+
+    },
+    "Author: %@" : {
+
+    },
+    "Back" : {
+
+    },
+    "Bottom" : {
+
+    },
+    "Bridge diagnostics" : {
+
+    },
+    "Browse" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Cancelled" : {
+
+    },
+    "Cancelled." : {
+
+    },
+    "Chapter %@" : {
+
+    },
+    "Chapters" : {
+
+    },
+    "Clear" : {
+
+    },
+    "Clear Filters" : {
+
+    },
+    "Close" : {
+
+    },
+    "Complete the check to continue" : {
+
+    },
+    "Completed" : {
+
+    },
+    "Couldn't install %@" : {
+
+    },
+    "Couldn't load extensions" : {
+
+    },
+    "Couldn't load filters" : {
+
+    },
+    "Couldn't load settings" : {
+
+    },
+    "Couldn't load this list" : {
+
+    },
+    "Couldn't load this series" : {
+
+    },
+    "Couldn't open this chapter" : {
+
+    },
+    "Couldn't reach this address. Check the address and your connection." : {
+
+    },
+    "Couldn't read your repositories" : {
+
+    },
+    "Couldn't remove %@" : {
+
+    },
+    "Couldn't remove the repository" : {
+
+    },
+    "Couldn't update %@" : {
+
+    },
+    "Default" : {
+
+    },
+    "Description" : {
+
+    },
+    "Details: %@" : {
+
+    },
+    "Developer" : {
+
+    },
+    "Dismiss" : {
+
+    },
+    "Done" : {
+
+    },
+    "Downloads" : {
+
+    },
+    "Enter the SHA-256 certificate fingerprint from the repository publisher." : {
+
+    },
+    "Exclude" : {
+
+    },
+    "Extensions" : {
+
+    },
+    "Extensions from this repository will be accepted only if they're signed with this key. Add it only if you trust the people who run it." : {
+
+    },
+    "Extensions in languages that are switched off aren't listed." : {
+
+    },
+    "Extensions marked as mixed or adult can show sexual content. You must be 18 or older to turn this on." : {
+
+    },
+    "Filter by name" : {
+
+    },
+    "Filters" : {
+
+    },
+    "Filters, changed" : {
+
+    },
+    "Find series you've added by title." : {
+
+    },
+    "Finished" : {
+
+    },
+    "Forward" : {
+
+    },
+    "Genres" : {
+
+    },
+    "Hide Controls" : {
+
+    },
+    "History" : {
+
+    },
+    "I'm 18 or Older" : {
+
+    },
+    "Ignore" : {
+
+    },
+    "Include" : {
+
+    },
+    "Install" : {
+
+    },
+    "Install %@" : {
+
+    },
+    "Install extensions from Browse first." : {
+
+    },
+    "Install extensions to get sources." : {
+
+    },
+    "Installed" : {
+
+    },
+    "Its extensions will no longer be listed. You can add it again later." : {
+
+    },
+    "Its extensions will no longer be listed. You installed %lld extensions from it: remove them too, or keep them without updates. You can add the repository again later." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Its extensions will no longer be listed. You installed %lld extension from it: remove it too, or keep it without updates. You can add the repository again later."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Its extensions will no longer be listed. You installed %lld extensions from it: remove them too, or keep them without updates. You can add the repository again later."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Its file is missing, and its repository doesn't offer it. Remove it." : {
+
+    },
+    "Its file is missing. Reinstall it from Extensions to use its sources." : {
+
+    },
+    "Its file is missing. Reinstall it to use it." : {
+
+    },
+    "Its repository is being removed." : {
+
+    },
+    "Its repository no longer lists a version of this extension to install. Pull down on Extensions to refresh the list." : {
+
+    },
+    "Its sources will no longer be available. You can install it again from its repository." : {
+
+    },
+    "Languages" : {
+
+    },
+    "Latest" : {
+
+    },
+    "Left to Right" : {
+
+    },
+    "Library" : {
+
+    },
+    "Licensed" : {
+
+    },
+    "List" : {
+
+    },
+    "Load More" : {
+
+    },
+    "Loading chapters…" : {
+
+    },
+    "Loading extensions…" : {
+
+    },
+    "Loading filters…" : {
+
+    },
+    "Loading pages…" : {
+
+    },
+    "Loading settings…" : {
+
+    },
+    "Loading sources…" : {
+
+    },
+    "Loading…" : {
+
+    },
+    "Mark as Outdated (Debug)" : {
+
+    },
+    "Multiple languages" : {
+
+    },
+    "Name" : {
+
+    },
+    "Needs attention" : {
+
+    },
+    "New chapters of series in your library appear here." : {
+
+    },
+    "Next" : {
+
+    },
+    "No answer from the site. Check your connection, or the site may be down." : {
+
+    },
+    "No chapters" : {
+
+    },
+    "No extensions to show" : {
+
+    },
+    "No filters" : {
+
+    },
+    "No filters match “%@”" : {
+
+    },
+    "No languages yet" : {
+
+    },
+    "No matching filters" : {
+
+    },
+    "No new chapters" : {
+
+    },
+    "No pages" : {
+
+    },
+    "No repositories" : {
+
+    },
+    "No results" : {
+
+    },
+    "No results for “%@”" : {
+
+    },
+    "No series yet" : {
+
+    },
+    "No settings" : {
+
+    },
+    "No sources installed" : {
+
+    },
+    "No sources to show" : {
+
+    },
+    "No sources yet" : {
+
+    },
+    "No updates yet" : {
+
+    },
+    "No updates: not in its repository's list" : {
+
+    },
+    "No updates: repository removed" : {
+
+    },
+    "None" : {
+
+    },
+    "None of your repositories has extensions in the languages you've chosen. Choose more in Languages." : {
+
+    },
+    "Not set" : {
+
+    },
+    "Not supported" : {
+
+    },
+    "Nothing matches. Try a different search." : {
+
+    },
+    "Nothing matches. Try different filters." : {
+
+    },
+    "Nothing was found at this address (error 404). Check the address." : {
+
+    },
+    "On hiatus" : {
+
+    },
+    "Ongoing" : {
+
+    },
+    "Only secure addresses (starting with https://) can be added." : {
+
+    },
+    "Open Extensions for %@" : {
+
+    },
+    "Open Website" : {
+
+    },
+    "Open-source licenses" : {
+
+    },
+    "Opens the reader" : {
+
+    },
+    "Page" : {
+
+    },
+    "Page %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Page %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Paste the repository's address. Shūkan only adds repositories whose extensions are signed." : {
+
+    },
+    "Popular" : {
+
+    },
+    "Previous" : {
+
+    },
+    "Publishing finished" : {
+
+    },
+    "Pull down to try again." : {
+
+    },
+    "Read Next Chapter" : {
+
+    },
+    "Read Previous Chapter" : {
+
+    },
+    "Reading Mode" : {
+
+    },
+    "Reinstall" : {
+
+    },
+    "Reinstall %@" : {
+
+    },
+    "Reload" : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove %@" : {
+
+    },
+    "Remove Repository and %lld Extensions" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove Repository and %lld Extension"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Remove Repository and %lld Extensions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Remove Repository, Keep Extensions" : {
+
+    },
+    "Remove this extension?" : {
+
+    },
+    "Remove this repository?" : {
+
+    },
+    "Repositories" : {
+
+    },
+    "Repository" : {
+
+    },
+    "Repository address" : {
+
+    },
+    "Reset" : {
+
+    },
+    "Right to Left" : {
+
+    },
+    "Save" : {
+
+    },
+    "Search" : {
+
+    },
+    "Search bar" : {
+
+    },
+    "Search filters" : {
+
+    },
+    "Search in" : {
+
+    },
+    "Search sources" : {
+
+    },
+    "Search this source" : {
+
+    },
+    "Search your library" : {
+
+    },
+    "Series you add from Browse appear here." : {
+
+    },
+    "Settings" : {
+
+    },
+    "Settings arrive with the features they control." : {
+
+    },
+    "Show adult extensions" : {
+
+    },
+    "Show adult extensions?" : {
+
+    },
+    "Show Controls" : {
+
+    },
+    "Shūkan couldn't check this extension, so it wasn't installed. Try again." : {
+
+    },
+    "Shūkan couldn't save the extension on this device. Make sure there's free space, then try again." : {
+
+    },
+    "Shūkan couldn't start its extension runtime, so it can't check this extension's signature and didn't install it. Restart the app and try again." : {
+
+    },
+    "Shūkan couldn't start its extension runtime. Restart the app and try again." : {
+
+    },
+    "Shūkan doesn't come with any extensions. Add a repository's address to see the extensions it offers." : {
+
+    },
+    "Signing key" : {
+
+    },
+    "Signing key fingerprint" : {
+
+    },
+    "Something went wrong. Try again; if it keeps happening, reinstall the extension from Extensions." : {
+
+    },
+    "Something went wrong. Try again." : {
+
+    },
+    "Source Settings" : {
+
+    },
+    "Source: %@" : {
+
+    },
+    "Sources" : {
+
+    },
+    "Start of" : {
+
+    },
+    "Status: %@" : {
+
+    },
+    "Tap to cycle between Ignore, Include and Exclude" : {
+
+    },
+    "That doesn't look like a web address." : {
+
+    },
+    "The downloaded file is damaged or doesn't match its signature, so it wasn't installed. Try again; if it keeps happening, the repository's copy is broken." : {
+
+    },
+    "The downloaded file isn't the extension or version the repository lists, so it wasn't installed. Pull down on Extensions to refresh the list, then try again." : {
+
+    },
+    "The extension runtime does not match the app. Update the app." : {
+
+    },
+    "The extension's file wasn't found on the server (error 404). Pull down on Extensions to refresh the list, then try again." : {
+
+    },
+    "The file at this address is too large to be an extension list." : {
+
+    },
+    "The file is far too large to be an extension, so it wasn't installed." : {
+
+    },
+    "The repository it comes from has been removed. Add the repository again to install or update this extension." : {
+
+    },
+    "The repository lists this extension at an address that isn't secure (https), so Shūkan won't download it. Ask the people who run the repository." : {
+
+    },
+    "The repository lists this extension under a name Shūkan can't use. Ask the people who run the repository." : {
+
+    },
+    "The repository was kept." : {
+
+    },
+    "The server answered with error %lld. Try again later." : {
+
+    },
+    "The site answered with an error (error %lld). Try again later." : {
+
+    },
+    "The site did not have that page (error 404). The site may have changed; check for an extension update." : {
+
+    },
+    "The site refused the request or is down (error %lld). Try again later, or check for an extension update." : {
+
+    },
+    "The site wants you to log in (error 401). Tap Open Website, log in there, then try again." : {
+
+    },
+    "The site's protection check wasn't passed. Tap Open Website, complete the check there, then try again." : {
+
+    },
+    "The source took too long to respond. Try again." : {
+
+    },
+    "There's no next chapter." : {
+
+    },
+    "There's no previous chapter." : {
+
+    },
+    "This address doesn't point to an extension repository. Use the repository's address, which usually ends in index.pb, index.json or repo.json." : {
+
+    },
+    "This extension could not read the site. Check for an extension update in Extensions, then try again." : {
+
+    },
+    "This extension file is damaged. Reinstall it from Extensions." : {
+
+    },
+    "This extension is already being installed or removed. Wait for that to finish." : {
+
+    },
+    "This extension is installed from another repository and is updated only from that one. To switch, remove it, then install it from here." : {
+
+    },
+    "This extension isn't installed any more." : {
+
+    },
+    "This extension isn't signed with the repository's key, so it wasn't installed: it may have been tampered with. Ask the people who run the repository." : {
+
+    },
+    "This extension isn't signed, so Shūkan can't tell who made it and didn't install it." : {
+
+    },
+    "This page's image could not be read." : {
+
+    },
+    "This repository doesn't offer any extensions." : {
+
+    },
+    "This repository doesn't say which key its extensions are signed with, so Shūkan can't check them and won't add it." : {
+
+    },
+    "This repository is already added." : {
+
+    },
+    "This repository needs a valid SHA-256 signing key fingerprint." : {
+
+    },
+    "This repository's details and its extension list name different signing keys, so Shūkan won't trust it. Ask the people who run it." : {
+
+    },
+    "This repository's signing key has changed since you added it, so its list is no longer updated and nothing from it will be installed. If you trust the change, remove the repository and add it again." : {
+
+    },
+    "This source does not offer that." : {
+
+    },
+    "This source has no settings." : {
+
+    },
+    "This source is no longer loaded. Go back to Browse and open it again." : {
+
+    },
+    "This source listed no chapters for this series. Pull down to try again." : {
+
+    },
+    "This source listed no pages for this chapter." : {
+
+    },
+    "This source listed nothing. Pull down to try again." : {
+
+    },
+    "This source offers no filters." : {
+
+    },
+    "This update is signed with a different key from the installed version, so it wasn't installed. If you trust the new key, remove the extension and install it again." : {
+
+    },
+    "This version is already installed." : {
+
+    },
+    "Title" : {
+
+    },
+    "Top" : {
+
+    },
+    "Try %@ again" : {
+
+    },
+    "Try Again" : {
+
+    },
+    "Type a title and press Search to look in every installed source." : {
+
+    },
+    "Unknown" : {
+
+    },
+    "Untitled chapter" : {
+
+    },
+    "Update" : {
+
+    },
+    "Update %@" : {
+
+    },
+    "Updates" : {
+
+    },
+    "Version" : {
+
+    },
+    "Version %@ available" : {
+
+    },
+    "Vertical" : {
+
+    },
+    "Website" : {
+
+    },
+    "Webtoon" : {
+
+    },
+    "When this is off, only extensions that their repository marks as safe are listed. Extensions marked as mixed or adult can show sexual content." : {
+
+    },
+    "You're offline. Connect to the internet and try again." : {
+
+    },
+    "Your extensions offered no sources Browse can show. Open Extensions to check them." : {
+
+    },
+    "Your installed extensions have adult content, which is hidden. Add a repository to see more extensions." : {
+
+    },
+    "Your installed extensions have adult content, which is hidden. You can show it in Settings › Extensions." : {
+
+    },
+    "Your library is empty" : {
+
+    }
+  },
+  "version" : "1.0"
+}

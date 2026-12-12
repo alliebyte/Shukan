@@ -1,0 +1,8 @@
+{
+  "index_v2": "https://stub.example/repo/index.pb",
+  "meta": {
+    "name": "Example Repo",
+    "website": "https://example.org",
+    "signingKeyFingerprint": "ffff456789abcdeffedcba98765432100123456789abcdeffedcba9876543210"
+  }
+}

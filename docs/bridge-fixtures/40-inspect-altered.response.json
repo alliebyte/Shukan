@@ -1,0 +1,7 @@
+{
+    "id": "f-40",
+    "error": {
+        "code": "extensionInvalid",
+        "message": "altered.jar does not match its signature: SHA-256 digest error for shukan/contracttest/ContractJapaneseSource.class"
+    }
+}

@@ -1,0 +1,8 @@
+{
+    "id": "f-51",
+    "error": {
+        "code": "invalidArguments",
+        "message": "Argument \"value\" must be true or false.",
+        "argument": "value"
+    }
+}

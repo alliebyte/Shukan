@@ -1,0 +1,7 @@
+{
+  "id": "f-06",
+  "method": "extension.load",
+  "args": {
+    "jar": "${JAR}"
+  }
+}

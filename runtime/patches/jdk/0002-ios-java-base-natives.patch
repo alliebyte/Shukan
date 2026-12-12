@@ -1,0 +1,83 @@
+iOS: build the java.base natives with the iPhone SDK
+
+Three small differences between the macOS and iOS SDKs stop libjava and libnet from
+compiling. macOS builds are unchanged.
+
+- java_props_macosx.c: the Objective-C runtime header is <objc/runtime.h> on iOS, and
+  the system proxy settings (SCDynamicStoreCopyProxies, kSCPropNetProxies*) do not
+  exist there, so setProxyProperties sets no proxy properties, exactly as when the
+  system has no proxy configured.
+- DefaultProxySelector.c: on iOS, CoreServices does not pull in CFNetwork's proxy
+  functions, so include <CFNetwork/CFNetwork.h> explicitly.
+- NetworkInterface.c: the iOS SDK has no <net/if_arp.h>. Nothing it declares is used
+  on BSD systems, which take the getifaddrs / AF_LINK path.
+
+diff --git a/src/java.base/macosx/native/libjava/java_props_macosx.c b/src/java.base/macosx/native/libjava/java_props_macosx.c
+index 1935c202f..f9df4682b 100644
+--- a/src/java.base/macosx/native/libjava/java_props_macosx.c
++++ b/src/java.base/macosx/native/libjava/java_props_macosx.c
+@@ -26,7 +26,12 @@
+ #include <sys/socket.h>
+ #include <netinet/in.h>
+ #include <arpa/inet.h>
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++#include <objc/runtime.h>
++#else
+ #include <objc/objc-runtime.h>
++#endif
+ 
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <SystemConfiguration/SystemConfiguration.h>
+@@ -421,6 +426,11 @@ void setUserHome(java_props_t *sprops) {
+ void setProxyProperties(java_props_t *sProps) {
+     if (sProps == NULL) return;
+ 
++#if TARGET_OS_IPHONE
++    /* SCDynamicStoreCopyProxies and the kSCPropNetProxies* keys do not exist on iOS.
++     * Set no proxy properties, as when the system has no proxy configured. */
++    return;
++#else /* TARGET_OS_IPHONE */
+     char buf[16];    /* Used for %d of an int - 16 is plenty */
+     CFStringRef
+     cf_httpHost = NULL,
+@@ -491,4 +501,5 @@ void setProxyProperties(java_props_t *sProps) {
+ #undef CHECK_PROXY
+ 
+     CFRelease(dict);
++#endif /* TARGET_OS_IPHONE */
+ }
+diff --git a/src/java.base/macosx/native/libnet/DefaultProxySelector.c b/src/java.base/macosx/native/libnet/DefaultProxySelector.c
+index aa91f3012..2ffdf337e 100644
+--- a/src/java.base/macosx/native/libnet/DefaultProxySelector.c
++++ b/src/java.base/macosx/native/libnet/DefaultProxySelector.c
+@@ -27,6 +27,11 @@
+ #include <string.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <CoreServices/CoreServices.h>
++#include <TargetConditionals.h>
++#if TARGET_OS_IPHONE
++/* On iOS, CoreServices does not pull in the CFNetwork proxy functions. */
++#include <CFNetwork/CFNetwork.h>
++#endif
+ 
+ #include "jni.h"
+ #include "jni_util.h"
+diff --git a/src/java.base/unix/native/libnet/NetworkInterface.c b/src/java.base/unix/native/libnet/NetworkInterface.c
+index 6dbef972e..609338b19 100644
+--- a/src/java.base/unix/native/libnet/NetworkInterface.c
++++ b/src/java.base/unix/native/libnet/NetworkInterface.c
+@@ -25,7 +25,13 @@
+ #include <arpa/inet.h>
+ #include <errno.h>
+ #include <net/if.h>
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
++#if !(defined(__APPLE__) && TARGET_OS_IPHONE)
++/* The iOS SDK has no net/if_arp.h; nothing used from it on BSD systems. */
+ #include <net/if_arp.h>
++#endif
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>

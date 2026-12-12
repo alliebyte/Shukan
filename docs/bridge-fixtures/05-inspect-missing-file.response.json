@@ -1,0 +1,7 @@
+{
+    "id": "f-05",
+    "error": {
+        "code": "extensionInvalid",
+        "message": "There is no extension file at ${DATA}/nope.jar."
+    }
+}

@@ -1,0 +1,70 @@
+iOS: jvm.c finds the VM libraries and the runtime image inside the app
+
+jvm.c (libjvm) loads the VM, thread, port and signal libraries by building a path to a
+.dylib and calling dlopen, then looks their entry points up by plain name. On iOS those
+libraries are linked into the app executable (see omr patch 0005), so:
+
+- preloadLibrary returns a handle to the executable and the lookups find the same
+  functions there.
+- getj9bin, which supplies the folder every other VM directory is worked out from,
+  returns <app>/jre/lib/default, and jvmInSubdir is forced on (there is no
+  libj9vm29.dylib to stat). The VM then lays out its lib folder, message catalog and
+  options.default exactly as in a standard image, with the image in the "jre" folder
+  next to the executable. Without this it looked one level above the app.
+
+macOS builds are unchanged.
+
+diff --git a/runtime/j9vm/jvm.c b/runtime/j9vm/jvm.c
+index d9a3399..6374c9b 100644
+--- a/runtime/j9vm/jvm.c
++++ b/runtime/j9vm/jvm.c
+@@ -38,6 +38,9 @@
+ #endif /* defined(J9ZTPF) */
+ 
+ #include "j9vm_internal.h"
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif /* defined(__APPLE__) */
+ #include "j9pool.h"
+ #include "util_api.h"
+ #include "j9lib.h"
+@@ -1027,6 +1030,13 @@ getj9bin()
+ 	result = jvmBufferCat(NULL, libraryInfo.dli_fname);
+ 	/* remove libjvm.so */
+ 	truncatePath(jvmBufferData(result));
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	/* The VM is linked into the app executable, so the path above is the app's folder.
++	 * The runtime image is the "jre" folder next to the executable; "lib/default" is
++	 * where the VM libraries sit in a standard image, and every other directory the VM
++	 * uses (lib, the message catalog, options.default) is worked out from it. */
++	result = jvmBufferCat(result, "/jre/lib/default");
++#endif /* defined(__APPLE__) && TARGET_OS_IPHONE */
+ #elif defined(J9ZOS390) || defined(J9ZTPF)
+ #define VMDLL_NAME J9_VM_DLL_NAME
+ 
+@@ -1243,6 +1253,12 @@ preloadLibraries(void)
+ 		jvmInSubdir = FALSE;
+ 	}
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	/* There is no libj9vm29.dylib to find: the VM is in the executable. Lay the
++	 * directories out as in a standard image, where the VM libraries are in lib/default. */
++	jvmInSubdir = TRUE;
++#endif /* defined(__APPLE__) && TARGET_OS_IPHONE */
++
+ 	DBG_MSG(("jvmInSubdir: %d\n", jvmInSubdir));
+ 
+ 	free(jrebinBuffer);
+@@ -2705,6 +2721,12 @@ preloadLibrary(char *dllName, BOOLEAN inJVMDir)
+ 	size_t bufferLength = 0;
+ #endif
+ 
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++	/* On iOS the VM, thread, port and signal libraries are linked into the app
++	 * executable, so the "library" to look the entry points up in is the executable. */
++	return dlopen(NULL, RTLD_NOW);
++#endif /* defined(__APPLE__) && TARGET_OS_IPHONE */
++
+ 	if (inJVMDir) {
+ 		buffer = jvmBufferCat(buffer, jvmBufferData(j9binBuffer));
+ 	} else {

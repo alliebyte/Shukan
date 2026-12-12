@@ -1,0 +1,19 @@
+{
+  "id": "f-20",
+  "method": "source.mangaUpdate",
+  "args": {
+    "sourceId": "9091755477894373440",
+    "manga": {
+      "url": "/series/beta",
+      "title": "Beta",
+      "thumbnailUrl": "${BASE}/covers/beta.png",
+      "genres": [],
+      "status": "unknown",
+      "updateStrategy": "alwaysUpdate",
+      "initialized": false,
+      "memo": {
+        "token": "t-beta"
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+    "id": "f-20",
+    "ok": {
+        "manga": {
+            "url": "/series/beta",
+            "title": "Beta",
+            "thumbnailUrl": "${BASE}/covers/beta.png",
+            "author": "B. Author",
+            "genres": [],
+            "status": "ongoing",
+            "updateStrategy": "alwaysUpdate",
+            "initialized": true,
+            "memo": {}
+        },
+        "chapters": [
+            {
+                "url": "/chapter/beta-1",
+                "name": "One shot",
+                "chapterNumber": 1.0,
+                "scanlator": "prepared",
+                "dateUpload": 0,
+                "memo": {
+                    "token": "c-beta-1"
+                }
+            }
+        ]
+    }
+}

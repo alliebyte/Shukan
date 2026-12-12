@@ -1,0 +1,177 @@
+iOS: leave the free-disk-space queries out of the JDK natives
+
+Apple treats statfs, statvfs, fstatfs and fstatvfs as "required reason" APIs: an app
+that contains them must declare an approved reason in its privacy manifest, and the
+reason for checking disk space (E174.1) requires the app to behave differently based on
+free space in a way users can see. Shūkan does not, so instead of declaring a reason it
+does not have, the calls are removed from the runtime on iOS. They are also a
+fingerprinting surface that extension code does not need.
+
+- libjava, UnixFileSystem_md.c: File.getTotalSpace / getFreeSpace / getUsableSpace
+  return 0, the documented answer when the file system cannot be queried.
+- libnio, BsdNativeDispatcher.c: listing file stores and finding a mount point throw
+  UnixException(ENOTSUP) (java.nio.file reports "not supported").
+- libnio, UnixNativeDispatcher.c: reading a file store's space attributes throws
+  UnixException(ENOTSUP).
+- libnio, FileDispatcherImpl.c: FileChannel.force falls back to fsync() when
+  F_FULLFSYNC fails instead of asking fstatfs() whether the file system is local, and
+  direct I/O (which needed fstatvfs() for the block size) is reported as unsupported.
+
+macOS builds are unchanged.
+
+diff --git a/src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c b/src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c
+index 056d08eec..ab92dd14e 100644
+--- a/src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c
++++ b/src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c
+@@ -23,6 +23,7 @@
+  * questions.
+  */
+ 
++#include <TargetConditionals.h>
+ #include "jni.h"
+ #include "jni_util.h"
+ #include "jvm.h"
+@@ -86,6 +87,11 @@ Java_sun_nio_fs_BsdNativeDispatcher_initIDs(JNIEnv* env, jclass this)
+ JNIEXPORT jlong JNICALL
+ Java_sun_nio_fs_BsdNativeDispatcher_getfsstat(JNIEnv* env, jclass this)
+ {
++#if TARGET_OS_IPHONE
++    /* File systems cannot be listed on iOS (see patch jdk/0003). */
++    throwUnixException(env, ENOTSUP);
++    return 0;
++#else
+     int nentries;
+     size_t bufsize;
+     struct fsstat_iter *iter = malloc(sizeof(*iter));
+@@ -134,6 +140,7 @@ Java_sun_nio_fs_BsdNativeDispatcher_getfsstat(JNIEnv* env, jclass this)
+     }
+ 
+     return (jlong)iter;
++#endif /* TARGET_OS_IPHONE */
+ }
+ 
+ JNIEXPORT jint JNICALL
+@@ -208,6 +215,11 @@ JNIEXPORT jbyteArray JNICALL
+ Java_sun_nio_fs_BsdNativeDispatcher_getmntonname0(JNIEnv *env, jclass this,
+     jlong pathAddress)
+ {
++#if TARGET_OS_IPHONE
++    /* Mount points cannot be looked up on iOS (see patch jdk/0003). */
++    throwUnixException(env, ENOTSUP);
++    return NULL;
++#else
+     struct statfs buf;
+     const char* path = (const char*)jlong_to_ptr(pathAddress);
+ 
+@@ -223,4 +235,5 @@ Java_sun_nio_fs_BsdNativeDispatcher_getmntonname0(JNIEnv *env, jclass this,
+     }
+ 
+     return mntonname;
++#endif /* TARGET_OS_IPHONE */
+ }
+diff --git a/src/java.base/unix/native/libjava/UnixFileSystem_md.c b/src/java.base/unix/native/libjava/UnixFileSystem_md.c
+index 9cb5b61d4..a8e020483 100644
+--- a/src/java.base/unix/native/libjava/UnixFileSystem_md.c
++++ b/src/java.base/unix/native/libjava/UnixFileSystem_md.c
+@@ -39,6 +39,9 @@
+ #include <sys/mount.h>
+ #else
+ #include <sys/statvfs.h>
++#ifdef MACOSX
++#include <TargetConditionals.h>
++#endif
+ #endif
+ #include <string.h>
+ #include <stdlib.h>
+@@ -473,6 +476,11 @@ Java_java_io_UnixFileSystem_getSpace(JNIEnv *env, jobject this,
+ {
+     jlong rv = 0L;
+ 
++#if defined(MACOSX) && TARGET_OS_IPHONE
++    /* Free-space queries are left out on iOS (see patch jdk/0003): 0 is the documented
++     * answer of File.getTotalSpace and friends when the file system cannot be queried. */
++    return rv;
++#else
+     WITH_FIELD_PLATFORM_STRING(env, file, ids.path, path) {
+ #ifdef MACOSX
+         struct statfs fsstat;
+@@ -523,6 +531,7 @@ Java_java_io_UnixFileSystem_getSpace(JNIEnv *env, jobject this,
+ #endif
+     } END_PLATFORM_STRING(env, path);
+     return rv;
++#endif /* defined(MACOSX) && TARGET_OS_IPHONE */
+ }
+ 
+ JNIEXPORT jlong JNICALL
+diff --git a/src/java.base/unix/native/libnio/ch/FileDispatcherImpl.c b/src/java.base/unix/native/libnio/ch/FileDispatcherImpl.c
+index 326de29e0..e2cbe4868 100644
+--- a/src/java.base/unix/native/libnio/ch/FileDispatcherImpl.c
++++ b/src/java.base/unix/native/libnio/ch/FileDispatcherImpl.c
+@@ -40,6 +40,9 @@
+ #endif
+ #include <sys/stat.h>
+ #include <sys/statvfs.h>
++#ifdef MACOSX
++#include <TargetConditionals.h>
++#endif
+ 
+ #if defined(__linux__)
+ #include <linux/fs.h>
+@@ -177,7 +180,14 @@ Java_sun_nio_ch_FileDispatcherImpl_force0(JNIEnv *env, jobject this,
+     jint fd = fdval(env, fdo);
+     int result = 0;
+ 
+-#ifdef MACOSX
++#if defined(MACOSX) && TARGET_OS_IPHONE
++    result = fcntl(fd, F_FULLFSYNC);
++    if (result == -1) {
++        /* Fall back to fsync() without asking fstatfs() whether the file system is local:
++         * fstatfs is a disk-space API that this app does not use (see patch jdk/0003). */
++        result = fsync(fd);
++    }
++#elif defined(MACOSX)
+     result = fcntl(fd, F_FULLFSYNC);
+     if (result == -1) {
+         struct statfs fbuf;
+@@ -369,7 +379,9 @@ Java_sun_nio_ch_FileDispatcherImpl_setDirect0(JNIEnv *env, jclass clazz,
+     struct statvfs64 file_stat;
+ #endif
+ 
+-#if defined(O_DIRECT) || defined(F_NOCACHE) || defined(DIRECTIO_ON)
++/* Direct I/O needs fstatvfs() to find the block size, a disk-space API that is left out on
++ * iOS (see patch jdk/0003); there the answer is "not supported". */
++#if (defined(O_DIRECT) || defined(F_NOCACHE) || defined(DIRECTIO_ON)) && !(defined(MACOSX) && TARGET_OS_IPHONE)
+ #ifdef O_DIRECT
+     jint orig_flag;
+     orig_flag = fcntl(fd, F_GETFL);
+diff --git a/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c b/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
+index 7bc14a0da..f1c03f963 100644
+--- a/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
++++ b/src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c
+@@ -34,6 +34,7 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #ifdef MACOSX
++#include <TargetConditionals.h>
+ #include <sys/param.h>
+ #include <sys/mount.h>
+ #else
+@@ -1275,6 +1276,10 @@ JNIEXPORT void JNICALL
+ Java_sun_nio_fs_UnixNativeDispatcher_statvfs0(JNIEnv* env, jclass this,
+     jlong pathAddress, jobject attrs)
+ {
++#if defined(MACOSX) && TARGET_OS_IPHONE
++    /* Free-space attributes are left out on iOS (see patch jdk/0003). */
++    throwUnixException(env, ENOTSUP);
++#else
+     int err;
+ #ifdef MACOSX
+     struct statfs buf;
+@@ -1312,6 +1317,7 @@ Java_sun_nio_fs_UnixNativeDispatcher_statvfs0(JNIEnv* env, jclass this,
+         (*env)->SetLongField(env, attrs, attrs_f_bfree,  long_to_jlong(buf.f_bfree));
+         (*env)->SetLongField(env, attrs, attrs_f_bavail, long_to_jlong(buf.f_bavail));
+     }
++#endif /* defined(MACOSX) && TARGET_OS_IPHONE */
+ }
+ 
+ JNIEXPORT void JNICALL

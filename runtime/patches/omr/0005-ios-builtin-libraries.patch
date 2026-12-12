@@ -1,0 +1,191 @@
+iOS: built-in libraries instead of loose dylibs
+
+App Store builds may not carry loose dylibs, so on iOS the VM's component libraries
+(j9gc29, jclse29, ...) and the JDK's native libraries (java, net, nio, ...) are linked
+into the app executable. This keeps the VM's existing "open a library by name, then
+look functions up in it" flow working without any dylibs:
+
+- omrsl_open_shared_library hands out a private descriptor when the name is one of a
+  fixed list of built-in libraries, instead of calling dlopen.
+- omrsl_lookup_name searches the executable for "<library>_<name>" first, then for the
+  plain name. Every VM component defines a J9VMDllMain; the cross-build renames each
+  to <library>_J9VMDllMain (runtime/cmake/ios-builtin-components.cmake).
+- omrsl_close_shared_library does nothing for them.
+
+macOS builds are unchanged.
+
+diff --git a/port/unix/omrsl.c b/port/unix/omrsl.c
+index b7d65c8..f55cdfc 100644
+--- a/port/unix/omrsl.c
++++ b/port/unix/omrsl.c
+@@ -100,6 +100,102 @@ static void convertWithIConv(struct OMRPortLibrary *portLibrary, char *error, ch
+ 
+ static void getDLError(struct OMRPortLibrary *portLibrary, char *errBuf, uintptr_t bufLen);
+ 
++#if defined(OSX)
++#include <TargetConditionals.h>
++#endif /* defined(OSX) */
++
++#if defined(OSX) && TARGET_OS_IPHONE
++/*
++ * iOS: built-in libraries.
++ *
++ * An App Store app may not carry loose dylibs, so the VM's component libraries and
++ * the JDK's native libraries are linked into the app executable instead. "Opening"
++ * one of them hands out a private descriptor that remembers the library name. Looking
++ * a name up in it searches the executable for "<library>_<name>" first (the VM
++ * components are built with their J9VMDllMain renamed that way, because every
++ * component defines one) and then for the plain name.
++ */
++#include <pthread.h>
++#include <stdio.h>
++
++#define BUILTIN_MAX_LIBRARIES 48
++#define BUILTIN_MAX_NAME 48
++
++typedef struct BuiltinLibrary {
++	char name[BUILTIN_MAX_NAME];
++} BuiltinLibrary;
++
++static BuiltinLibrary builtinLibraries[BUILTIN_MAX_LIBRARIES];
++static pthread_mutex_t builtinLibrariesLock = PTHREAD_MUTEX_INITIALIZER;
++
++static const char *const builtinLibraryNames[] = {
++	"j9vm29", "j9gc29", "j9gcchk29", "j9prt29", "j9thr29", "j9hookable29", "j9zlib29",
++	"j9vrb29", "j9dmp29", "j9trc29", "j9jnichk29", "j9vmchk29", "j9jvmti29", "j9shr29",
++	"jclse29", "omrsig", "jvm",
++	"java", "net", "nio", "zip", "jimage", "verify",
++	NULL
++};
++
++/* If path names a built-in library (file name without directory, "lib" prefix and
++ * ".dylib" suffix), return its entry in builtinLibraryNames. Otherwise NULL. */
++static const char *
++builtinLibraryName(const char *path)
++{
++	const char *base = strrchr(path, '/');
++	size_t length = 0;
++	size_t i = 0;
++
++	base = (NULL == base) ? path : (base + 1);
++	if (0 == strncmp(base, "lib", 3)) {
++		base += 3;
++	}
++	length = strlen(base);
++	if ((length > 6) && (0 == strcmp(base + length - 6, ".dylib"))) {
++		length -= 6;
++	}
++	for (i = 0; NULL != builtinLibraryNames[i]; i++) {
++		if ((strlen(builtinLibraryNames[i]) == length) && (0 == strncmp(base, builtinLibraryNames[i], length))) {
++			return builtinLibraryNames[i];
++		}
++	}
++	return NULL;
++}
++
++/* Find or create the descriptor for a built-in library. Returns 0 if the table is full. */
++static uintptr_t
++openBuiltinLibrary(const char *name)
++{
++	uintptr_t descriptor = 0;
++	size_t i = 0;
++
++	pthread_mutex_lock(&builtinLibrariesLock);
++	for (i = 0; i < BUILTIN_MAX_LIBRARIES; i++) {
++		if ('\0' == builtinLibraries[i].name[0]) {
++			strncpy(builtinLibraries[i].name, name, BUILTIN_MAX_NAME - 1);
++			descriptor = (uintptr_t)&builtinLibraries[i];
++			break;
++		} else if (0 == strcmp(builtinLibraries[i].name, name)) {
++			descriptor = (uintptr_t)&builtinLibraries[i];
++			break;
++		}
++	}
++	pthread_mutex_unlock(&builtinLibrariesLock);
++	return descriptor;
++}
++
++/* Returns the table entry if descriptor was handed out by openBuiltinLibrary. */
++static BuiltinLibrary *
++findBuiltinLibrary(uintptr_t descriptor)
++{
++	if ((descriptor >= (uintptr_t)&builtinLibraries[0])
++		&& (descriptor < (uintptr_t)&builtinLibraries[BUILTIN_MAX_LIBRARIES])
++	) {
++		return (BuiltinLibrary *)descriptor;
++	}
++	return NULL;
++}
++#endif /* defined(OSX) && TARGET_OS_IPHONE */
++
+ 
+ /**
+  * Close a shared library.
+@@ -116,6 +212,14 @@ omrsl_close_shared_library(struct OMRPortLibrary *portLibrary, uintptr_t descrip
+ 
+ 	Trc_PRT_sl_close_shared_library_Entry(descriptor);
+ 
++#if defined(OSX) && TARGET_OS_IPHONE
++	if (NULL != findBuiltinLibrary(descriptor)) {
++		/* Nothing to unload: the library is part of the executable. */
++		Trc_PRT_sl_close_shared_library_Exit(0);
++		return 0;
++	}
++#endif /* defined(OSX) && TARGET_OS_IPHONE */
++
+ 	if (0 != descriptor) {
+ 		result = (uintptr_t)dlclose((void *)descriptor);
+ 		if (0 != result) {
+@@ -145,6 +249,20 @@ omrsl_open_shared_library(struct OMRPortLibrary *portLibrary, char *name, uintpt
+ 
+ 	Trc_PRT_sl_open_shared_library_Entry(name, flags);
+ 
++#if defined(OSX) && TARGET_OS_IPHONE
++	if (!openExec && (NULL != name)) {
++		const char *builtin = builtinLibraryName(name);
++		if (NULL != builtin) {
++			uintptr_t builtinDescriptor = openBuiltinLibrary(builtin);
++			if (0 != builtinDescriptor) {
++				*descriptor = builtinDescriptor;
++				Trc_PRT_sl_open_shared_library_Exit1(*descriptor);
++				return 0;
++			}
++		}
++	}
++#endif /* defined(OSX) && TARGET_OS_IPHONE */
++
+ 	/* No need to name mangle if a handle to the executable is requested for. */
+ 	if (!openExec && decorate) {
+ 		char *p = strrchr(name, '/');
+@@ -266,6 +384,31 @@ omrsl_lookup_name(struct OMRPortLibrary *portLibrary, uintptr_t descriptor, char
+ 	void *address;
+ 
+ 	Trc_PRT_sl_lookup_name_Entry(descriptor, name, argSignature);
++#if defined(OSX) && TARGET_OS_IPHONE
++	{
++		BuiltinLibrary *builtin = findBuiltinLibrary(descriptor);
++		if (NULL != builtin) {
++			void *executable = dlopen(NULL, RTLD_LAZY);
++			char prefixed[MAX_STRING_LENGTH + 1];
++
++			address = NULL;
++			if ((strlen(builtin->name) + 1 + strlen(name)) < sizeof(prefixed)) {
++				snprintf(prefixed, sizeof(prefixed), "%s_%s", builtin->name, name);
++				address = dlsym(executable, prefixed);
++			}
++			if (NULL == address) {
++				address = dlsym(executable, name);
++			}
++			if (NULL == address) {
++				Trc_PRT_sl_lookup_name_Exit2(name, argSignature, descriptor, 1);
++				return 1;
++			}
++			*func = (uintptr_t)address;
++			Trc_PRT_sl_lookup_name_Exit1(*func);
++			return 0;
++		}
++	}
++#endif /* defined(OSX) && TARGET_OS_IPHONE */
+ 	address = dlsym((void *)descriptor, name);
+ 	if (NULL == address) {
+ 		Trc_PRT_sl_lookup_name_Exit2(name, argSignature, descriptor, 1);
