@@ -23,12 +23,15 @@ expected="$("$root/runtime/host-stamp.sh")"
 # 2. Bundled extensions
 lock="$root/app/BundledExtensions.lock"
 seed="$root/app/Shukan/BundledSeed.json"
-# The seed must name the same pinned jars as the lock, or first-launch installation fails.
-while read -r kind path sum; do
-  [ "$kind" = "file" ] && [ "${path%.jar}" != "$path" ] || continue
-  grep -q "\"$path\"" "$seed" && grep -q "\"$sum\"" "$seed" \
-    || fail "app/Shukan/BundledSeed.json does not name $path with SHA-256 $sum from app/BundledExtensions.lock."
-done < "$lock"
+# Each jar the seed installs must be pinned in the lock with the same SHA-256, or first-launch
+# installation fails its checksum.
+count="$(plutil -extract extensions raw -o - "$seed")"
+for ((i = 0; i < count; i++)); do
+  jar="$(plutil -extract "extensions.$i.jar" raw -o - "$seed")"
+  sum="$(plutil -extract "extensions.$i.sha256" raw -o - "$seed")"
+  grep -qx "file $jar $sum" "$lock" \
+    || fail "app/Shukan/BundledSeed.json installs $jar with SHA-256 $sum, which app/BundledExtensions.lock does not pin."
+done
 fetched="$root/build/bundled-extensions"
 missing=()
 while read -r kind path sum; do

@@ -217,8 +217,9 @@ public actor BundledSeeder {
             let repo = Repo(url: url, indexURL: url, index: catalog.index, addedAt: now())
             try await store.saveRepos(repos + [repo])
         }
-        if await store.cachedIndex(for: url) == nil {
-            try? await store.cacheIndex(catalog.index, for: url)
+        let saved = try await bundledRepo(catalog)?.url ?? url
+        if await store.cachedIndex(for: saved) == nil {
+            try? await store.cacheIndex(catalog.index, for: saved)
         }
     }
 
