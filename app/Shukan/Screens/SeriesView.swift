@@ -108,10 +108,12 @@ final class SeriesModel {
 struct SeriesView: View {
     @Environment(LibraryStore.self) private var library
     @Query private var saved: [LibraryEntry]
+    @Query private var chapterStates: [ChapterState]
     @State private var showingInfo: Bool
     @State private var showingAllGenres = false
     @State private var assigning = false
     @State private var removing = false
+    @State private var chapterFilter: ChapterFilter = .all
     private let route: SeriesRoute
     @State private var model: SeriesModel
     @State private var cover: UIImage?
@@ -130,10 +132,22 @@ struct SeriesView: View {
         let source = route.source.id.rawValue
         let url = route.manga.url
         _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
+        _chapterStates = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
         _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, snapshot: snapshot, provider: provider))
     }
 
     private var details: SeriesDetails { model.details }
+
+    private var progressByURL: [String: ChapterProgress] {
+        var latest: [String: ChapterState] = [:]
+        for state in chapterStates {
+            if let existing = latest[state.chapterURL], existing.updatedAt >= state.updatedAt {
+                continue
+            }
+            latest[state.chapterURL] = state
+        }
+        return latest.mapValues(\.progress)
+    }
 
     /// The series' page on the site from the extension, or the source's site if it has none.
     private func openWebsite() {
@@ -179,12 +193,12 @@ struct SeriesView: View {
         .task { model.start() }
         .onChange(of: model.phase) {
             if model.phase == .loaded, let entry = saved.first {
-                library.write { _ in try entry.update(details) }
+                library.write { _ in try entry.update(details, chapterURLs: details.chapters.map(\.chapter.url)) }
             }
         }
         .onDisappear { model.cancelAll() }
         .fullScreenCover(item: $reading) { route in
-            ReaderView(route: route, backend: readerBackend)
+            ReaderView(route: route, backend: readerBackend, store: library)
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -200,7 +214,11 @@ struct SeriesView: View {
                 } else {
                     Button("Add to Library", systemImage: "bookmark") {
                         library.write { context in
-                            context.insert(try LibraryEntry(route: route, details: details))
+                            context.insert(try LibraryEntry(
+                                route: route,
+                                details: details,
+                                chapterURLs: model.hasLoaded ? details.chapters.map(\.chapter.url) : nil
+                            ))
                         }
                     }
                 }
@@ -271,6 +289,11 @@ struct SeriesView: View {
 
     @ViewBuilder
     private var chapterSection: some View {
+        let progressMap = progressByURL
+        let filteredChapters = details.chapters.filter { chapterFilter.matches(progressMap[$0.chapter.url]) }
+        let sourceID = route.source.id.rawValue
+        let seriesURL = route.manga.url
+
         Section {
             if case .failed(let message) = model.phase {
                 ContentUnavailableView {
@@ -291,18 +314,80 @@ struct SeriesView: View {
                     } description: {
                         Text("This source listed no chapters for this series. Pull down to try again.")
                     }
+                } else if filteredChapters.isEmpty {
+                    ContentUnavailableView {
+                        Label(chapterFilter == .bookmarked ? "No bookmarked chapters" : "All chapters read",
+                              systemImage: chapterFilter == .bookmarked ? "bookmark" : "checkmark.circle")
+                    } description: {
+                        Text(chapterFilter == .bookmarked
+                             ? "Bookmark chapters from their menu or swipe actions."
+                             : "You’ve read every listed chapter.")
+                    } actions: {
+                        Button("Show All Chapters") { chapterFilter = .all }
+                            .buttonStyle(.bordered)
+                    }
                 }
-                ForEach(details.chapters) { row in
+                ForEach(filteredChapters) { row in
+                    let progress = progressMap[row.chapter.url]
+                    let isRead = progress?.isRead ?? false
+                    let isBookmarked = progress?.isBookmarked ?? false
+                    let previousURLs = ChapterBatch.previousChapterURLs(from: row, in: details.chapters)
+
                     Button {
                         reading = ReaderRoute(source: model.source, seriesTitle: details.title, row: row,
-                                               chapters: details.chapters)
+                                               chapters: details.chapters, series: route, cover: details.thumbnailUrl)
                     } label: {
-                        ChapterRowView(row: row)
+                        ChapterRowView(row: row, progress: progress)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint(Text("Opens the reader"))
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button {
+                            library.setRead(!isRead, sourceID: sourceID, seriesURL: seriesURL,
+                                            chapterURLs: [row.chapter.url])
+                        } label: {
+                            Label(isRead ? "Mark as Unread" : "Mark as Read",
+                                  systemImage: isRead ? "circle" : "checkmark.circle")
+                        }
+                        .tint(isRead ? .secondary : .blue)
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            library.toggleBookmark(sourceID: sourceID, seriesURL: seriesURL,
+                                                   chapterURL: row.chapter.url)
+                        } label: {
+                            Label(isBookmarked ? "Remove Bookmark" : "Bookmark",
+                                  systemImage: isBookmarked ? "bookmark.slash" : "bookmark.fill")
+                        }
+                        .tint(.orange)
+                    }
+                    .contextMenu {
+                        Button {
+                            library.setRead(!isRead, sourceID: sourceID, seriesURL: seriesURL,
+                                            chapterURLs: [row.chapter.url])
+                        } label: {
+                            Label(isRead ? "Mark as Unread" : "Mark as Read",
+                                  systemImage: isRead ? "circle" : "checkmark.circle")
+                        }
+                        Button {
+                            library.toggleBookmark(sourceID: sourceID, seriesURL: seriesURL,
+                                                   chapterURL: row.chapter.url)
+                        } label: {
+                            Label(isBookmarked ? "Remove Bookmark" : "Bookmark",
+                                  systemImage: isBookmarked ? "bookmark.slash" : "bookmark")
+                        }
+                        if !previousURLs.isEmpty {
+                            Divider()
+                            Button {
+                                library.setRead(true, sourceID: sourceID, seriesURL: seriesURL,
+                                                chapterURLs: previousURLs)
+                            } label: {
+                                Label("Mark Previous as Read", systemImage: "checkmark.circle.badge.plus")
+                            }
+                        }
+                    }
                 }
             } else if model.phase == .idle || model.phase == .loading {
                 ProgressView("Loading chapters…")
@@ -312,10 +397,40 @@ struct SeriesView: View {
         } header: {
             HStack {
                 Text("Chapters")
+                if model.hasLoaded, !details.chapters.isEmpty {
+                    if chapterFilter == .all {
+                        Text(details.chapters.count, format: .number)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text("\(details.chapters.count) chapters"))
+                    } else {
+                        Text("\(filteredChapters.count) of \(details.chapters.count)")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 if model.hasLoaded, !details.chapters.isEmpty {
-                    Text(details.chapters.count, format: .number)
-                        .accessibilityLabel(Text("\(details.chapters.count) chapters"))
+                    Menu {
+                        Picker("Filter Chapters", selection: $chapterFilter) {
+                            ForEach(ChapterFilter.allCases, id: \.self) { filter in
+                                Text(filter.title).tag(filter)
+                            }
+                        }
+                        Divider()
+                        Button("Mark All as Read", systemImage: "checkmark.circle") {
+                            library.setRead(true, sourceID: sourceID, seriesURL: seriesURL,
+                                            chapterURLs: details.chapters.map(\.chapter.url))
+                        }
+                        Button("Mark All as Unread", systemImage: "circle") {
+                            library.setRead(false, sourceID: sourceID, seriesURL: seriesURL,
+                                            chapterURLs: details.chapters.map(\.chapter.url))
+                        }
+                    } label: {
+                        Label(chapterFilter == .all ? "Filter" : chapterFilter.title,
+                              systemImage: chapterFilter == .all
+                              ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                            .font(.subheadline)
+                            .textCase(nil)
+                    }
                 }
             }
         }
@@ -344,10 +459,11 @@ struct SeriesView: View {
     }
 }
 
-/// One chapter: the extension's name, and its group and upload date when it sent them.
-/// Tapping it opens the chapter in the reader.
+/// One chapter: the extension's name, its read/progress/bookmark state, and its group and upload
+/// date when it sent them. Tapping it opens the chapter in the reader.
 private struct ChapterRowView: View {
     let row: ChapterRow
+    let progress: ChapterProgress?
 
     private var title: String {
         if let name = row.name { return name }
@@ -355,25 +471,60 @@ private struct ChapterRowView: View {
         return String(localized: "Untitled chapter")
     }
 
+    private var isRead: Bool { progress?.isRead ?? false }
+    private var isBookmarked: Bool { progress?.isBookmarked ?? false }
+
+    private var progressLabel: String? {
+        guard let progress, progress.isInProgress else { return nil }
+        if progress.pageCount > 0 {
+            return String(localized: "Page \(progress.lastPage + 1) of \(progress.pageCount)")
+        }
+        return String(localized: "Page \(progress.lastPage + 1)")
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .foregroundStyle(row.name == nil ? .secondary : .primary)
-            if row.scanlator != nil || row.uploaded != nil {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    if let uploaded = row.uploaded {
-                        Text(uploaded, format: .dateTime.year().month(.abbreviated).day())
+                    if isBookmarked {
+                        Image(systemName: "bookmark.fill")
+                            .font(.caption)
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel(Text("Bookmarked"))
                     }
-                    if row.scanlator != nil, row.uploaded != nil {
-                        Text(verbatim: "·").accessibilityHidden(true)
-                    }
-                    if let scanlator = row.scanlator {
-                        Text(scanlator)
-                    }
+                    Text(title)
+                        .foregroundStyle(isRead || row.name == nil ? .secondary : .primary)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                if row.scanlator != nil || row.uploaded != nil || progressLabel != nil {
+                    HStack(spacing: 6) {
+                        if let progressLabel {
+                            Text(progressLabel)
+                                .foregroundStyle(.tint)
+                        }
+                        if progressLabel != nil && (row.uploaded != nil || row.scanlator != nil) {
+                            Text(verbatim: "·").accessibilityHidden(true)
+                        }
+                        if let uploaded = row.uploaded {
+                            Text(uploaded, format: .dateTime.year().month(.abbreviated).day())
+                        }
+                        if row.scanlator != nil, row.uploaded != nil {
+                            Text(verbatim: "·").accessibilityHidden(true)
+                        }
+                        if let scanlator = row.scanlator {
+                            Text(scanlator)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if isRead {
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(Text("Read"))
             }
         }
         .padding(.vertical, 2)

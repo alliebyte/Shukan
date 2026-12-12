@@ -29,7 +29,10 @@ struct LibraryView: View {
     @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
     @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
     @Query private var memberships: [CategoryMembership]
+    @Query private var chapterStates: [ChapterState]
+    @Query private var history: [ReadingHistoryEntry]
     @State private var managing = false
+    @State private var showingHistory = false
     @State private var collapsed: Set<String> = []
 
     private struct Group: Identifiable {
@@ -38,32 +41,58 @@ struct LibraryView: View {
         let items: [LibraryEntry]
     }
 
-    private var groups: [Group] {
+    private var visibleEntries: [LibraryEntry] {
         let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        let visible = entries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+        return entries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+    }
+
+    private var filteredAndSorted: [LibraryEntry] {
+        let visible = visibleEntries
         guard !visible.isEmpty else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.uuid, $0) })
+        let descriptors = LibraryStore.descriptors(
+            for: visible,
+            categories: categories,
+            memberships: memberships,
+            chapterStates: chapterStates,
+            history: history
+        )
+        let filtered = LibraryOrganization.filter(descriptors, with: library.filter)
+        let sorted = LibraryOrganization.sort(filtered, by: library.sort, ascending: library.sortAscending)
+        return sorted.compactMap { byID[$0.id] }
+    }
+
+    private var groups: [Group] {
+        let items = filteredAndSorted
+        guard !items.isEmpty else { return [] }
         switch library.grouping {
         case .none:
-            return [Group(id: "", title: "", items: visible)]
+            return [Group(id: "", title: "", items: items)]
         case .source, .status:
             let source = library.grouping == .source
-            return Dictionary(grouping: visible, by: { source ? $0.sourceID : $0.status }).map { key, items in
-                let title = source ? items[0].sourceName : SeriesView.statusText(MangaStatus(rawValue: key) ?? .unknown)
-                return Group(id: key, title: title, items: items)
+            return Dictionary(grouping: items, by: { source ? $0.sourceID : $0.status }).map { key, groupItems in
+                let title = source ? groupItems[0].sourceName : SeriesView.statusText(MangaStatus(rawValue: key) ?? .unknown)
+                return Group(id: key, title: title, items: groupItems)
             }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .category:
             let links = Dictionary(grouping: memberships, by: \.categoryID)
             var assigned = Set<UUID>()
             var result: [Group] = []
             for category in categories {
+                if case .category(let selectedID) = library.filter.category, category.uuid != selectedID {
+                    continue
+                }
                 let ids = Set(links[category.uuid, default: []].map(\.entryID))
                 assigned.formUnion(ids)
-                let items = visible.filter { ids.contains($0.uuid) }
-                if !items.isEmpty {
-                    result.append(Group(id: category.uuid.uuidString, title: category.name, items: items))
+                let groupItems = items.filter { ids.contains($0.uuid) }
+                if !groupItems.isEmpty {
+                    result.append(Group(id: category.uuid.uuidString, title: category.name, items: groupItems))
                 }
             }
-            let rest = visible.filter { !assigned.contains($0.uuid) }
+            if case .category = library.filter.category {
+                return result
+            }
+            let rest = items.filter { !assigned.contains($0.uuid) }
             if !rest.isEmpty {
                 result.append(Group(id: "", title: String(localized: "Uncategorized"), items: rest))
             }
@@ -71,12 +100,56 @@ struct LibraryView: View {
         }
     }
 
+    private var activeFilterSummary: String {
+        var parts: [String] = []
+        switch library.filter.readingState {
+        case .all: break
+        case .unread: parts.append(String(localized: "Unread"))
+        case .started: parts.append(String(localized: "Started"))
+        case .completed: parts.append(String(localized: "Completed"))
+        }
+        if library.filter.bookmarkedOnly {
+            parts.append(String(localized: "Bookmarked"))
+        }
+        if let status = library.filter.status {
+            parts.append(SeriesView.statusText(status))
+        }
+        switch library.filter.category {
+        case .all: break
+        case .uncategorized: parts.append(String(localized: "Uncategorized"))
+        case .category(let id):
+            if let name = categories.first(where: { $0.uuid == id })?.name {
+                parts.append(name)
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         @Bindable var library = library
         NavigationStack {
+            let hasAnyEntries = !visibleEntries.isEmpty
             let sections = groups
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
+                    if library.filter.isActive, !sections.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                                .foregroundStyle(.tint)
+                            Text(activeFilterSummary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("Clear") {
+                                library.filter.reset()
+                            }
+                            .font(.subheadline.weight(.medium))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+                    }
                     ForEach(sections) { group in
                         VStack(alignment: .leading, spacing: 12) {
                             if library.grouping != .none {
@@ -105,37 +178,122 @@ struct LibraryView: View {
                 .padding()
             }
             .overlay {
-                if sections.isEmpty {
+                if !hasAnyEntries {
                     ContentUnavailableView("Your library is empty", systemImage: "books.vertical",
                                            description: Text("Series you add from Browse appear here."))
+                } else if sections.isEmpty {
+                    ContentUnavailableView {
+                        Label("No matching series", systemImage: "line.3.horizontal.decrease.circle")
+                    } description: {
+                        Text("No series in your library match the current filters.")
+                    } actions: {
+                        Button("Clear Filters") { library.filter.reset() }
+                            .buttonStyle(.bordered)
+                    }
                 }
             }
             .mainScreen("Library")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Group by", selection: $library.grouping) {
-                            ForEach(Grouping.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        Divider()
-                        Button("Manage Categories", systemImage: "folder") { managing = true }
-                    } label: {
-                        Label("Group by", systemImage: "line.3.horizontal.decrease")
+                    organizeMenu
+                    Button("History", systemImage: "clock.arrow.circlepath") {
+                        showingHistory = true
                     }
-                    Button("History", systemImage: "clock.arrow.circlepath") {}.disabled(true)
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
             .onChange(of: library.grouping) { collapsed.removeAll() }
+            .onChange(of: categories) {
+                if case .category(let id) = library.filter.category,
+                   !categories.contains(where: { $0.uuid == id }) {
+                    library.filter.category = .all
+                }
+            }
             .sheet(isPresented: $managing) { CategoryEditor(entry: nil) }
+            .navigationDestination(isPresented: $showingHistory) {
+                HistoryView()
+            }
             .navigationDestination(for: SeriesRoute.self) { route in
-                let snapshot = entries.first {
+                let entry = entries.first {
                     $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
-                }?.snapshot
-                SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
+                }
+                SeriesView(route: route, snapshot: entry?.snapshot, fromLibrary: entry != nil, provider: provider(for: route))
             }
         }
     }
+
+    private var organizeMenu: some View {
+        @Bindable var library = library
+        return Menu {
+            Menu("Group by", systemImage: "rectangle.3.group") {
+                Picker("Group by", selection: $library.grouping) {
+                    ForEach(Grouping.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+            }
+
+            Menu("Sort by", systemImage: "arrow.up.arrow.down") {
+                ForEach(LibrarySort.allCases, id: \.self) { option in
+                    Button {
+                        library.selectSort(option)
+                    } label: {
+                        if library.sort == option {
+                            Label(option.title, systemImage: library.sortAscending ? "chevron.up" : "chevron.down")
+                        } else {
+                            Text(option.title)
+                        }
+                    }
+                }
+            }
+
+            Menu("Filter", systemImage: library.filter.isActive
+                 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+                Picker("Reading State", selection: $library.filter.readingState) {
+                    ForEach(ReadingStateFilter.allCases, id: \.self) { state in
+                        Text(state.title).tag(state)
+                    }
+                }
+                Toggle("Bookmarked", systemImage: "bookmark", isOn: $library.filter.bookmarkedOnly)
+
+                Menu("Status") {
+                    Picker("Status", selection: $library.filter.status) {
+                        Text("All Statuses").tag(Optional<MangaStatus>.none)
+                        ForEach(Self.filterStatuses, id: \.self) { status in
+                            Text(SeriesView.statusText(status)).tag(Optional(status))
+                        }
+                    }
+                }
+
+                if !categories.isEmpty {
+                    Menu("Category") {
+                        Picker("Category", selection: $library.filter.category) {
+                            Text("All Categories").tag(CategoryFilter.all)
+                            Text("Uncategorized").tag(CategoryFilter.uncategorized)
+                            ForEach(categories) { category in
+                                Text(category.name).tag(CategoryFilter.category(category.uuid))
+                            }
+                        }
+                    }
+                }
+
+                if library.filter.isActive {
+                    Divider()
+                    Button("Clear Filters", systemImage: "xmark.circle", role: .destructive) {
+                        library.filter.reset()
+                    }
+                }
+            }
+
+            Divider()
+            Button("Manage Categories", systemImage: "folder") { managing = true }
+        } label: {
+            Label("Organize", systemImage: library.filter.isActive
+                  ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+        }
+    }
+
+    private static let filterStatuses: [MangaStatus] = [
+        .ongoing, .completed, .onHiatus, .publishingFinished, .cancelled, .licensed, .unknown
+    ]
 
     private func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
         let extensions = library.extensions

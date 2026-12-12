@@ -62,6 +62,8 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
     /// Keeps this page's end at the bottom of the screen while pages change height, until the
     /// reader moves (the chapter was opened at its end, going back from the next one).
     private var pinnedToEnd: Int?
+    /// True while `step(forward:animated:)` is programmatically scrolling for a tap/VoiceOver turn.
+    private var isStepping = false
     private var dismantled = false
     /// Distance pulled past either end that, on letting go, opens the chapter further on.
     private let pullDistance: CGFloat = 80
@@ -147,7 +149,7 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
         } else if let pinned = pinnedToEnd {
             scroll(toPage: pinned, alignBottom: true)
         }
-        updateVisible()
+        updateVisible(userInitiated: false)
     }
 
     // MARK: Layout
@@ -232,7 +234,7 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
         } else {
             layoutStrip(keeping: currentAnchor())
         }
-        updateVisible()
+        updateVisible(userInitiated: false)
     }
 
     // MARK: Following the model
@@ -253,11 +255,12 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
         }
         scrollView.setContentOffset(scrollView.contentOffset, animated: false) // stops a fling
         scroll(toPage: index, alignBottom: false)
-        updateVisible()
+        updateVisible(userInitiated: false)
     }
 
-    /// The pages on screen, and the one in the middle of it.
-    private func visiblePages() -> (current: Int, visible: ClosedRange<Int>)? {
+    /// The pages on screen, and the one in the middle of it. `intersecting` is `nil` when only
+    /// a transition card is visible (no page intersects the viewport).
+    private func visiblePages() -> (current: Int, visible: ClosedRange<Int>, intersecting: ClosedRange<Int>?)? {
         guard !pageViews.isEmpty, stripWidth > 0 else { return nil }
         let zoom = scrollView.zoomScale
         let top = scrollView.contentOffset.y / zoom
@@ -276,24 +279,29 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
             // The middle of the screen is on a card: the page next to it.
             current = middle < (pageViews.first?.frame.minY ?? 0) ? 0 : pageViews.count - 1
         }
-        let visible = (first ?? current)...(last ?? current)
-        return (current, visible)
+        let intersecting: ClosedRange<Int>? = if let first, let last { first...last } else { nil }
+        let visible = intersecting ?? (current...current)
+        return (current, visible, intersecting)
     }
 
     private var lastVisible: ClosedRange<Int>?
+    private var lastIntersecting: ClosedRange<Int>?
 
     private func isNearScreen(_ index: Int) -> Bool {
         guard let visible = lastVisible else { return abs(index - model.currentIndex) <= 1 }
         return index >= visible.lowerBound - 1 && index <= visible.upperBound + 1
     }
 
-    private func updateVisible() {
-        guard !dismantled, let (current, visible) = visiblePages() else { return }
+    private func updateVisible(userInitiated: Bool) {
+        guard !dismantled, let (current, visible, intersecting) = visiblePages() else { return }
         let previous = lastVisible
+        let previousIntersecting = lastIntersecting
         lastVisible = visible
-        if current != reportedIndex || visible != previous {
+        lastIntersecting = intersecting
+        if current != reportedIndex || visible != previous || intersecting != previousIntersecting {
             reportedIndex = current
-            model.scrolled(current: current, visible: visible)
+            model.scrolled(current: current, visible: visible, userInitiated: userInitiated,
+                           onScreen: intersecting)
         }
         guard visible != previous else { return }
         // Pages near the screen show their images; ones further away let theirs go.
@@ -308,7 +316,10 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
 
     // MARK: Scrolling, zoom and taps
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { updateVisible() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let interactive = isStepping || scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating || scrollView.isZooming
+        updateVisible(userInitiated: interactive)
+    }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { pinnedToEnd = nil }
 
@@ -316,7 +327,9 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { strip }
 
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { updateVisible() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        updateVisible(userInitiated: scrollView.isZooming || scrollView.isTracking)
+    }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         let y = scrollView.contentOffset.y
@@ -332,6 +345,8 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
     private func step(forward: Bool, animated: Bool) -> Bool {
         guard !dismantled else { return false }
         pinnedToEnd = nil
+        isStepping = true
+        defer { isStepping = false }
         let distance = scrollView.bounds.height * 0.8
         let y = scrollView.contentOffset.y
         if forward {
@@ -349,7 +364,7 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
             }
             setOffset(y: y - distance, animated: animated)
         }
-        if !animated { updateVisible() }
+        if !animated { updateVisible(userInitiated: true) }
         UIAccessibility.post(notification: .pageScrolled,
                              argument: String(localized: "Page \(model.currentIndex + 1) of \(model.pageCount)"))
         return true
@@ -476,6 +491,7 @@ final class WebtoonPageView: UIView {
         guard shownFile != nil else { return }
         imageView.image = nil
         shownFile = nil
+        model.pageCleared(index)
     }
 
     private func show(spinner visible: Bool, error: String?) {
@@ -485,6 +501,7 @@ final class WebtoonPageView: UIView {
         if error != nil || visible {
             imageView.image = nil
             shownFile = nil
+            model.pageCleared(index)
         }
     }
 
@@ -493,6 +510,7 @@ final class WebtoonPageView: UIView {
         shownFile = file
         imageView.image = image
         if image.size.width > 0 { onSize?(index, image.size.height / image.size.width) }
+        model.pageDisplayed(index)
     }
 
     /// The image's height for its width, from the file's header (no decoding), turned upright.

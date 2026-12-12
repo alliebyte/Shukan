@@ -3,16 +3,19 @@
 //  Shukan
 //
 //  The Search tab. A Library | Sources switch picks what is searched; it starts on Library every
-//  time. Library will search as you type; Sources only when the Search key is pressed, since every
-//  installed source is asked over the network. Nothing exists to search yet, so only the empty
-//  states show.
+//  time. Library searches as you type across title, author, artist, genres, source, and category;
+//  Sources only when the Search key is pressed (global source search is a later milestone).
 //
 //  The search bar sits at the bottom (the default) or the top, set in Settings › Search. The
 //  bottom bar is built by hand because on iOS 27 the stock bottom search field draws under the tab
 //  bar; the top one is the stock search field with its own scope switch.
 //
 
+import ShukanBridge
+import ShukanExtensions
+import SwiftData
 import SwiftUI
+import UIKit
 
 enum SearchScope: Hashable {
     case library, sources
@@ -25,23 +28,62 @@ enum SearchBarPosition: String {
 }
 
 struct SearchView: View {
+    @Environment(LibraryStore.self) private var library
     @AppStorage(SearchBarPosition.storageKey) private var position = SearchBarPosition.bottom
+    @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
+    @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
+    @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
+    @Query private var memberships: [CategoryMembership]
     @State private var query = ""
     @State private var scope = SearchScope.library
     /// The text last submitted with the Search key, for the Sources scope.
     @State private var submitted = ""
     @FocusState private var fieldFocused: Bool
 
-    /// No sources can be installed before M6.
+    /// Global source search is not implemented yet.
     private let hasSources = false
+
+    private var visibleEntries: [LibraryEntry] {
+        let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
+        return entries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var libraryResults: [LibraryEntry] {
+        guard !trimmedQuery.isEmpty else { return [] }
+        let visible = visibleEntries
+        guard !visible.isEmpty else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.uuid, $0) })
+        let descriptors = LibraryStore.descriptors(
+            for: visible,
+            categories: categories,
+            memberships: memberships,
+            chapterStates: [],
+            history: []
+        )
+        return LibraryOrganization.search(descriptors, query: trimmedQuery).compactMap { byID[$0.id] }
+    }
 
     var body: some View {
         NavigationStack {
+            let results = scope == .library ? libraryResults : []
             searchBar(
                 List {
+                    if scope == .library {
+                        ForEach(results) { entry in
+                            if let route = entry.route {
+                                NavigationLink(value: route) {
+                                    LibrarySearchRow(entry: entry, provider: provider(for: route))
+                                }
+                            }
+                        }
+                    }
                 }
                 .overlay {
-                    emptyState
+                    emptyState(hasResults: !results.isEmpty)
                 }
                 .mainScreen("Search")
                 .scrollDismissesKeyboard(.immediately)
@@ -49,7 +91,18 @@ struct SearchView: View {
             .onChange(of: query) {
                 if query.isEmpty { submitted = "" }
             }
+            .navigationDestination(for: SeriesRoute.self) { route in
+                let snapshot = entries.first {
+                    $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
+                }?.snapshot
+                SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
+            }
         }
+    }
+
+    private func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
+        let extensions = library.extensions
+        return { try await extensions.libraryService(package: route.package, source: route.source.id) }
     }
 
     @ViewBuilder
@@ -122,14 +175,19 @@ struct SearchView: View {
     }
 
     @ViewBuilder
-    private var emptyState: some View {
+    private func emptyState(hasResults: Bool) -> some View {
         switch scope {
         case .library:
-            if query.isEmpty {
-                ContentUnavailableView("Search your library", systemImage: "books.vertical",
-                                       description: Text("Find series you've added by title."))
-            } else {
-                ContentUnavailableView.search(text: query)
+            if trimmedQuery.isEmpty {
+                if visibleEntries.isEmpty {
+                    ContentUnavailableView("Your library is empty", systemImage: "books.vertical",
+                                           description: Text("Series you add from Browse can be searched here."))
+                } else {
+                    ContentUnavailableView("Search your library", systemImage: "books.vertical",
+                                           description: Text("Find series by title, author, genre, source, or category."))
+                }
+            } else if !hasResults {
+                ContentUnavailableView.search(text: trimmedQuery)
             }
         case .sources:
             if !hasSources {
@@ -145,6 +203,52 @@ struct SearchView: View {
     }
 }
 
+private struct LibrarySearchRow: View {
+    let entry: LibraryEntry
+    let provider: @Sendable () async throws -> any SourceServing
+    @State private var cover: UIImage?
+
+    private var subtitle: String {
+        let snapshot = entry.snapshot
+        let parts = [snapshot?.author, entry.sourceName].compactMap { value -> String? in
+            guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return nil
+            }
+            return trimmed
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoverArtwork(image: cover, placeholderFont: .body)
+                .frame(width: 44)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.title)
+                    .font(.headline)
+                    .lineLimit(2)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .task(id: entry.cover) {
+            guard let route = entry.route else { return }
+            cover = await CoverCache.load(source: route.source.id, urlString: entry.cover, provider: provider)
+        }
+    }
+}
+
 #Preview {
-    SearchView()
+    let library = try! LibraryStore(folder: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    return SearchView()
+        .environment(library)
+        .modelContainer(library.database)
 }

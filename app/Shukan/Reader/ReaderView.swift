@@ -17,9 +17,12 @@ struct ReaderView: View {
     /// The page under the slider's thumb while it is dragged; the reader jumps there on release.
     @State private var scrubIndex: Double?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
-    init(route: ReaderRoute, backend: @escaping @Sendable () async throws -> ReaderBackend = ReaderBackend.live) {
-        _model = State(initialValue: ReaderModel(route: route, backend: backend))
+    init(route: ReaderRoute,
+         backend: @escaping @Sendable () async throws -> ReaderBackend = ReaderBackend.live,
+         store: LibraryStore? = nil) {
+        _model = State(initialValue: ReaderModel(route: route, backend: backend, store: store))
     }
 
     private var showsControls: Bool { model.chromeVisible || model.phase != .reading }
@@ -40,6 +43,9 @@ struct ReaderView: View {
         .persistentSystemOverlays(showsControls ? .automatic : .hidden)
         .environment(\.colorScheme, .dark)
         .task { model.start() }
+        .onChange(of: scenePhase) {
+            if scenePhase != .active { model.flushProgress() }
+        }
         .onDisappear { model.close() }
     }
 
@@ -114,6 +120,20 @@ struct ReaderView: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
+
+            if model.canPersist {
+                Button {
+                    model.toggleBookmark()
+                } label: {
+                    Label(model.isBookmarked ? "Remove Bookmark" : "Bookmark Chapter",
+                          systemImage: model.isBookmarked ? "bookmark.fill" : "bookmark")
+                        .labelStyle(.iconOnly)
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+            }
 
             Menu {
                 Picker("Reading Mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {

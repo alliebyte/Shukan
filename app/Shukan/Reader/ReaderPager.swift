@@ -406,6 +406,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         if error != nil || visible {
             imageView.image = nil
             shownFile = nil
+            model.pageCleared(index)
         }
     }
 
@@ -415,6 +416,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         imageView.image = image
         scrollView.setZoomScale(1, animated: false)
         layoutImage()
+        model.pageDisplayed(index)
     }
 
     /// Fits the image in the page at zoom 1 and keeps it centred at any zoom.
