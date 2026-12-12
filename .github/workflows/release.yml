@@ -1,0 +1,155 @@
+name: Release
+
+# A new version tag publishes a GitHub release with generated notes, an unsigned IPA for sideloading
+# (AltStore, SideStore, Feather and similar tools re-sign it on the device), and source.json, the
+# repository file those tools read to offer updates.
+#
+# Re-run for an existing tag with workflow_dispatch: the release keeps its notes, and the IPA and
+# source.json are replaced.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to build and publish, such as v0.1.4'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build the sideload IPA and publish the release
+    runs-on: xcode-27
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - name: Set version and file names
+        run: |
+          version="${TAG#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Use a numeric version tag such as v0.1.4."
+            exit 1
+          fi
+          printf 'VERSION=%s\nIPA_NAME=Shukan-%s.ipa\nARCHIVE_PATH=%s/Shukan.xcarchive\n' \
+            "$version" "$version" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Fetch the previous source file before publishing
+        run: |
+          # Taken from the latest release, before this run creates a new one.
+          mkdir -p "$RUNNER_TEMP/source"
+          if gh release download --pattern source.json --dir "$RUNNER_TEMP/source" --clobber 2>/dev/null; then
+            echo "Starting from the existing source.json."
+          else
+            echo "No earlier source.json found; starting a new one."
+            rm -f "$RUNNER_TEMP/source/source.json"
+          fi
+
+      - name: Install runtime build tools
+        run: |
+          xcodebuild -version
+          brew install autoconf cmake make jq openjdk@17 openjdk@21 python@3.13
+          echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" >> "$GITHUB_ENV"
+
+      - name: Build the iOS runtime and Kotlin host
+        env:
+          IOS_SDKS: iphoneos
+        run: bash runtime/build-all.sh
+
+      - name: Archive an unsigned app
+        run: |
+          # No signing identity: the sideloading tool signs the app on the device.
+          xcodebuild archive -project app/Shukan.xcodeproj -scheme Shukan -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            "MARKETING_VERSION=$VERSION" "CURRENT_PROJECT_VERSION=$GITHUB_RUN_ATTEMPT"
+          app="$ARCHIVE_PATH/Products/Applications/Shukan.app"
+          tools/check-exported-symbols.sh "$app/Shukan"
+          tools/check-bundled-extensions.sh "$app"
+
+      - name: Package the IPA
+        run: |
+          app="$ARCHIVE_PATH/Products/Applications/Shukan.app"
+          work="$RUNNER_TEMP/ipa"
+          rm -rf "$work"
+          mkdir -p "$work/Payload"
+          cp -R "$app" "$work/Payload/"
+          ditto -c -k --sequesterRsrc --keepParent "$work/Payload" "$RUNNER_TEMP/$IPA_NAME"
+          printf 'IPA_PATH=%s/%s\nIPA_SIZE=%s\n' "$RUNNER_TEMP" "$IPA_NAME" \
+            "$(stat -f%z "$RUNNER_TEMP/$IPA_NAME")" >> "$GITHUB_ENV"
+
+      - name: Create the release with generated notes
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists; keeping its notes."
+          else
+            gh release create "$TAG" --verify-tag --title "Shūkan $VERSION" --generate-notes
+          fi
+          gh release upload "$TAG" "$IPA_PATH" --clobber
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+
+      - name: Update source.json and upload it
+        run: |
+          work="$RUNNER_TEMP/source"
+          base="$work/source.json"
+          if [ ! -s "$base" ]; then
+            cat > "$base" <<'JSON'
+          {
+            "name": "Shūkan",
+            "identifier": "com.shukanreader.app.source",
+            "subtitle": "Source for the Shūkan iOS manga reader",
+            "website": "https://github.com/alliebyte/Shukan",
+            "iconURL": "https://raw.githubusercontent.com/alliebyte/Shukan/main/.github/assets/icon.png",
+            "tintColor": "C8202F",
+            "apps": [
+              {
+                "name": "Shūkan",
+                "bundleIdentifier": "com.shukanreader.app",
+                "developerName": "Shūkan contributors",
+                "subtitle": "A native manga reader that runs Mihon extensions",
+                "iconURL": "https://raw.githubusercontent.com/alliebyte/Shukan/main/.github/assets/icon.png",
+                "versions": []
+              }
+            ],
+            "news": []
+          }
+          JSON
+          fi
+          entry="$(jq -n \
+            --arg version "$VERSION" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$IPA_NAME" \
+            --arg notes "$(cat "$RUNNER_TEMP/notes.md")" \
+            --argjson size "$IPA_SIZE" \
+            '{version: $version, buildVersion: $version, date: $date, localizedDescription: $notes,
+              downloadURL: $url, size: $size, minOSVersion: "26.0"}')"
+          jq --argjson entry "$entry" '
+            .apps[0].versions = ([$entry] + ((.apps[0].versions // []) | map(select(.version != $entry.version)))
+              | sort_by(.date) | reverse)
+            | .apps[0] += (.apps[0].versions[0]
+              | {version, versionDate: .date, downloadURL, localizedDescription, size, minOSVersion})
+          ' "$base" > "$work/source-new.json"
+          mv "$work/source-new.json" "$work/source.json"
+          gh release upload "$TAG" "$work/source.json" --clobber
