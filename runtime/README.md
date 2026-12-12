@@ -6,7 +6,7 @@ Requires Xcode (iOS SDK) + Homebrew `autoconf cmake make openjdk@17` (and `openj
 
 ## Build Pipeline
 
-Run `./build-all.sh` (both SDKs; pass `IOS_SDKS=iphoneos` or `iphonesimulator` for one). Scripts are resumable and can be run individually:
+Run `./build-all.sh` (both SDKs; pass `IOS_SDKS=iphoneos` or `iphonesimulator` for one). Scripts are resumable and can be run individually. Steps 30, 35, and 40 read `IOS_SDK` (`iphoneos` default, or `iphonesimulator`), not `IOS_SDKS` — e.g. `IOS_SDK=iphonesimulator runtime/30-cross-ios-vm.sh` (and `35`, `40`):
 
 | Script | Purpose & Output |
 |---|---|
