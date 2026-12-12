@@ -103,12 +103,17 @@ public enum FetchInterval {
         config: FetchIntervalConfig = .default,
         calendar: Calendar = FetchInterval.utcCalendar
     ) -> FetchIntervalResult {
-        if chapters.isEmpty && previousIntervalDays > 0 {
-            let preserved = min(max(previousIntervalDays, config.minDays), config.maxDays)
-            return FetchIntervalResult(
-                intervalDays: preserved,
-                nextUpdate: addDays(config.overdueRetryDays, to: now, calendar: calendar)
-            )
+        if chapters.isEmpty {
+            if previousIntervalDays > 0 {
+                let preserved = min(max(previousIntervalDays, config.minDays), config.maxDays)
+                return FetchIntervalResult(
+                    intervalDays: preserved,
+                    nextUpdate: addDays(config.overdueRetryDays, to: now, calendar: calendar)
+                )
+            }
+            // No baseline yet: keep interval unset (0) so the series stays due instead of
+            // deferring by the normal fallback interval.
+            return FetchIntervalResult(intervalDays: 0, nextUpdate: now)
         }
 
         // Ignore missing (<= 0) and far-future (> now + 1 day) upload timestamps.
@@ -345,53 +350,87 @@ public enum SmartUpdatePlanner {
 
 // MARK: - New Chapter Diffing
 
-/// Diffs a fetched chapter list against previously known chapter URLs without flooding Updates
-/// on a series' first baseline fetch.
+/// Diffs a fetched chapter list against cumulative discovery history without flooding Updates
+/// on a series' first baseline fetch, while keeping the latest chapter list separate for unread counts.
 public enum ChapterDiff {
     public struct Result: Equatable, Sendable {
-        /// True when `previousURLs` was `nil` and this fetch establishes the baseline.
+        /// True when no prior baseline existed and this fetch establishes it.
         public let isBaseline: Bool
         /// Newly discovered chapters in extension order, deduplicated by URL.
         public let newChapters: [Chapter]
-        /// Updated chapter URL list to persist on `LibraryEntry.chapterURLsData`.
+        /// Latest fetched chapter URL list to persist on `LibraryEntry.chapterURLsData` (for unread counts).
         public let knownChapterURLs: [String]?
+        /// Cumulative history of all seen chapter URLs to persist on `LibraryEntry.seenChapterURLsData`.
+        public let seenChapterURLs: [String]?
 
-        public init(isBaseline: Bool, newChapters: [Chapter], knownChapterURLs: [String]?) {
+        public init(
+            isBaseline: Bool,
+            newChapters: [Chapter],
+            knownChapterURLs: [String]?,
+            seenChapterURLs: [String]? = nil
+        ) {
             self.isBaseline = isBaseline
             self.newChapters = newChapters
             self.knownChapterURLs = knownChapterURLs
+            self.seenChapterURLs = seenChapterURLs
         }
     }
 
-    public static func diff(previousURLs: [String]?, fetched: [Chapter]) -> Result {
+    public static func diff(
+        previousURLs: [String]?,
+        seenURLs: [String]? = nil,
+        fetched: [Chapter]
+    ) -> Result {
+        let latestBaseline = previousURLs.flatMap { $0.isEmpty ? nil : $0 }
+        let historyBaseline = seenURLs.flatMap { $0.isEmpty ? nil : $0 } ?? latestBaseline
+
         // Treat nil or legacy empty persisted lists as not yet baselined.
-        guard let previousURLs, !previousURLs.isEmpty else {
+        guard let historyBaseline else {
             // Do not lock in an empty baseline if a source returns an empty chapter list.
             guard !fetched.isEmpty else {
-                return Result(isBaseline: true, newChapters: [], knownChapterURLs: nil)
+                return Result(isBaseline: true, newChapters: [], knownChapterURLs: nil, seenChapterURLs: nil)
             }
-            return Result(isBaseline: true, newChapters: [], knownChapterURLs: fetched.map(\.url))
+            let fetchedURLs = fetched.map(\.url)
+            return Result(
+                isBaseline: true,
+                newChapters: [],
+                knownChapterURLs: fetchedURLs,
+                seenChapterURLs: uniquePreservingOrder(fetchedURLs)
+            )
         }
 
-        // Preserve existing known URLs if a transient failure/quirk returns an empty list.
+        // Preserve existing latest and seen URLs if a transient quirk returns an empty list.
         guard !fetched.isEmpty else {
-            return Result(isBaseline: false, newChapters: [], knownChapterURLs: previousURLs)
+            return Result(
+                isBaseline: false,
+                newChapters: [],
+                knownChapterURLs: latestBaseline,
+                seenChapterURLs: historyBaseline
+            )
         }
 
-        let known = Set(previousURLs)
-        var seenNew = Set<String>()
+        var seenSet = Set(historyBaseline)
         var newChapters: [Chapter] = []
+        var updatedHistory = historyBaseline
         for chapter in fetched {
-            if !known.contains(chapter.url), seenNew.insert(chapter.url).inserted {
+            if seenSet.insert(chapter.url).inserted {
                 newChapters.append(chapter)
+                updatedHistory.append(chapter.url)
             }
         }
 
         return Result(
             isBaseline: false,
             newChapters: newChapters,
-            knownChapterURLs: fetched.map(\.url)
+            knownChapterURLs: fetched.map(\.url),
+            seenChapterURLs: updatedHistory
         )
+    }
+
+    private static func uniquePreservingOrder(_ urls: [String]) -> [String] {
+        var seen = Set<String>()
+        seen.reserveCapacity(urls.count)
+        return urls.filter { seen.insert($0).inserted }
     }
 }
 
@@ -416,7 +455,20 @@ public enum SourcePoliteExecutor {
         operation: @escaping @Sendable (Item) async -> Output,
         onItemCompleted: (@Sendable (Item, Output) async -> Void)? = nil
     ) async -> [(Item, Output)] {
-        let nonEmpty = batches.filter { !$0.items.isEmpty }
+        // Merge duplicate sourceID batches before dispatch so the 1-per-source guarantee holds
+        // regardless of how the caller constructed the input batches.
+        var sourceOrder: [String] = []
+        var itemsBySource: [String: [Item]] = [:]
+        for batch in batches where !batch.items.isEmpty {
+            if itemsBySource[batch.sourceID] == nil {
+                sourceOrder.append(batch.sourceID)
+            }
+            itemsBySource[batch.sourceID, default: []].append(contentsOf: batch.items)
+        }
+        let nonEmpty = sourceOrder.compactMap { sourceID -> SourceBatch<Item>? in
+            guard let items = itemsBySource[sourceID], !items.isEmpty else { return nil }
+            return SourceBatch(sourceID: sourceID, items: items)
+        }
         guard !nonEmpty.isEmpty else { return [] }
 
         let concurrencyLimit = max(maxConcurrentSources, 1)
@@ -492,12 +544,23 @@ extension UpdateDayGrouping.DayGroup: Sendable where Item: Sendable {}
 
 /// Input item for summarizing newly discovered chapters into a local notification.
 public struct UpdateNotificationItem: Equatable, Hashable, Sendable {
+    /// Stable series identity (e.g., saved entry UUID or source+URL key) used for grouping.
+    public let seriesKey: String
     public let seriesTitle: String
+    public let chapterURL: String
     public let chapterName: String
     public let isAdult: Bool
 
-    public init(seriesTitle: String, chapterName: String, isAdult: Bool = false) {
+    public init(
+        seriesKey: String? = nil,
+        seriesTitle: String,
+        chapterURL: String = "",
+        chapterName: String,
+        isAdult: Bool = false
+    ) {
+        self.seriesKey = seriesKey ?? seriesTitle
         self.seriesTitle = seriesTitle
+        self.chapterURL = chapterURL
         self.chapterName = chapterName
         self.isAdult = isAdult
     }
@@ -527,19 +590,19 @@ public enum UpdateNotificationSummary {
         let visible = items.filter { showAdult || !$0.isAdult }
         guard !visible.isEmpty else { return nil }
 
-        var seriesOrder: [String] = []
-        var seenSeries = Set<String>()
+        var seriesTitles: [String] = []
+        var seenSeriesKeys = Set<String>()
         for item in visible {
-            if seenSeries.insert(item.seriesTitle).inserted {
-                seriesOrder.append(item.seriesTitle)
+            if seenSeriesKeys.insert(item.seriesKey).inserted {
+                seriesTitles.append(item.seriesTitle)
             }
         }
 
         let chapterCount = visible.count
-        let seriesCount = seriesOrder.count
+        let seriesCount = seriesTitles.count
 
         if seriesCount == 1 {
-            let seriesTitle = seriesOrder[0]
+            let seriesTitle = seriesTitles[0]
             if chapterCount == 1 {
                 let name = visible[0].chapterName.trimmingCharacters(in: .whitespacesAndNewlines)
                 return UpdateNotificationPayload(
@@ -561,12 +624,12 @@ public enum UpdateNotificationSummary {
         let body: String
         switch seriesCount {
         case 2:
-            body = "\(seriesOrder[0]) and \(seriesOrder[1])"
+            body = "\(seriesTitles[0]) and \(seriesTitles[1])"
         case 3:
-            body = "\(seriesOrder[0]), \(seriesOrder[1]), and \(seriesOrder[2])"
+            body = "\(seriesTitles[0]), \(seriesTitles[1]), and \(seriesTitles[2])"
         default:
             let remaining = seriesCount - 2
-            body = "\(seriesOrder[0]), \(seriesOrder[1]), and \(remaining) more"
+            body = "\(seriesTitles[0]), \(seriesTitles[1]), and \(remaining) more"
         }
 
         return UpdateNotificationPayload(

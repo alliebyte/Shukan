@@ -30,6 +30,8 @@ struct UpdatesView: View {
     @State private var selectedSeries: SeriesRoute?
     @State private var showingSettings = false
     @State private var confirmingClear = false
+    @State private var openingEntryID: UUID?
+    @State private var openTask: Task<Void, Never>?
 
     private struct DaySection: Identifiable {
         let day: Date
@@ -145,6 +147,9 @@ struct UpdatesView: View {
             }
             .onDisappear {
                 updater.isViewingUpdatesTab = false
+                openTask?.cancel()
+                openTask = nil
+                openingEntryID = nil
             }
             .navigationDestination(item: $selectedSeries) { route in
                 let entry = libraryEntries.first {
@@ -174,7 +179,10 @@ struct UpdatesView: View {
                 ReaderView(route: readerRoute, backend: backend, store: library)
             }
             .confirmationDialog("Clear updates list?", isPresented: $confirmingClear) {
-                Button("Clear Updates", role: .destructive) { library.clearUpdates() }
+                Button("Clear Updates", role: .destructive) {
+                    library.clearUpdates()
+                    updater.clearDeliveredUpdateNotifications()
+                }
             } message: {
                 Text("Your library series and reading progress will stay.")
             }
@@ -296,11 +304,16 @@ struct UpdatesView: View {
             Button {
                 openChapterOrSeries(entry)
             } label: {
-                UpdateRowDetails(entry: entry, progress: progress)
+                UpdateRowDetails(
+                    entry: entry,
+                    progress: progress,
+                    isOpening: openingEntryID == entry.uuid
+                )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .disabled(openingEntryID == entry.uuid)
             .accessibilityHint(Text("Opens the chapter in the reader"))
         }
         .padding(.vertical, 2)
@@ -385,17 +398,83 @@ struct UpdatesView: View {
 
     private func openChapterOrSeries(_ entry: UpdateEntry) {
         guard let route = entry.route else { return }
-        if let row = entry.chapterRow {
+        guard let fallbackChapter = entry.chapter else {
+            selectedSeries = route
+            return
+        }
+
+        openTask?.cancel()
+        let targetID = entry.uuid
+        let targetChapterURL = entry.chapterURL
+        let seriesTitle = entry.seriesTitle
+        let cover = entry.cover
+        let extensions = library.extensions
+        var chapterRequestManga = libraryEntries.first {
+            $0.sourceID == entry.sourceID && $0.seriesURL == entry.seriesURL && $0.package == entry.package
+        }?.snapshot ?? route.manga
+        chapterRequestManga.url = route.manga.url
+        chapterRequestManga.memo = route.manga.memo
+
+        // Fallback chapter list built from known UpdateEntry rows for this series in case offline.
+        let fallbackRows: [ChapterRow] = updates
+            .filter {
+                $0.sourceID == entry.sourceID
+                    && $0.seriesURL == entry.seriesURL
+                    && $0.package == entry.package
+            }
+            .compactMap(\.chapter)
+            .enumerated()
+            .map { ChapterRow(position: $0.offset, chapter: $0.element) }
+
+        openingEntryID = targetID
+        openTask = Task {
+            defer {
+                if openingEntryID == targetID {
+                    openingEntryID = nil
+                }
+            }
+
+            var chapters: [ChapterRow] = []
+            do {
+                let service = try await extensions.libraryService(package: route.package, source: route.source.id)
+                try Task.checkCancellation()
+                let update = try await service.mangaUpdate(
+                    route.source.id,
+                    manga: chapterRequestManga,
+                    chapters: [],
+                    fetchDetails: false,
+                    fetchChapters: true
+                )
+                try Task.checkCancellation()
+                chapters = SeriesDetails(initial: route.manga, update: update).chapters
+            } catch {
+                if Task.isCancelled { return }
+            }
+
+            guard !Task.isCancelled else { return }
+
+            let resolvedChapters: [ChapterRow]
+            let selectedRow: ChapterRow
+            if let matched = chapters.first(where: { $0.chapter.url == targetChapterURL }) {
+                resolvedChapters = chapters
+                selectedRow = matched
+            } else if let matchedFallback = fallbackRows.first(where: { $0.chapter.url == targetChapterURL }) {
+                resolvedChapters = fallbackRows
+                selectedRow = matchedFallback
+            } else {
+                let single = ChapterRow(position: 0, chapter: fallbackChapter)
+                resolvedChapters = [single]
+                selectedRow = single
+            }
+
             reading = ReaderRoute(
                 source: route.source,
-                seriesTitle: entry.seriesTitle,
-                row: row,
-                chapters: [row],
+                seriesTitle: seriesTitle,
+                row: selectedRow,
+                chapters: resolvedChapters,
                 series: route,
-                cover: entry.cover
+                cover: cover
             )
-        } else {
-            selectedSeries = route
         }
     }
 
@@ -466,6 +545,7 @@ private struct UpdateCoverThumbnail: View {
 private struct UpdateRowDetails: View {
     let entry: UpdateEntry
     let progress: ChapterProgress?
+    var isOpening = false
 
     private var isRead: Bool { progress?.isRead ?? false }
     private var isBookmarked: Bool { progress?.isBookmarked ?? false }
@@ -522,7 +602,10 @@ private struct UpdateRowDetails: View {
 
             Spacer(minLength: 0)
 
-            if isRead {
+            if isOpening {
+                ProgressView()
+                    .controlSize(.small)
+            } else if isRead {
                 Image(systemName: "checkmark")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)

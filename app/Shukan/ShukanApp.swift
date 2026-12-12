@@ -7,6 +7,7 @@ import UserNotifications
 @main
 struct ShukanApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @State private var library: LibraryStore?
     @State private var updater: LibraryUpdateManager?
     @State private var selectedTab: AppTab = .library
@@ -43,6 +44,11 @@ struct ShukanApp: App {
                             updater.scheduleBackgroundRefresh()
                         default:
                             break
+                        }
+                    }
+                    .onChange(of: showAdult) { _, isShown in
+                        if !isShown {
+                            updater.clearDeliveredUpdateNotifications()
                         }
                     }
                     .alert("Couldn’t save library changes", isPresented: $library.saveFailed) {
