@@ -142,6 +142,14 @@ struct SeriesView: View {
 
     private var details: SeriesDetails { model.details }
 
+    /// The saved entry belonging to this series and package (never another colliding package).
+    private var matchingSavedEntry: LibraryEntry? {
+        if route.package.isEmpty {
+            return saved.first
+        }
+        return saved.first { $0.package == route.package || $0.package.isEmpty }
+    }
+
     private var progressByURL: [String: ChapterProgress] {
         var latest: [String: ChapterState] = [:]
         for state in chapterStates {
@@ -244,7 +252,7 @@ struct SeriesView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if let entry = saved.first {
+                if let entry = matchingSavedEntry {
                     Button("Categories", systemImage: "folder") { assigning = true }
                         .sheet(isPresented: $assigning) { CategoryEditor(entry: entry) }
                     Button("Remove from Library", systemImage: "bookmark.fill") {
@@ -253,11 +261,12 @@ struct SeriesView: View {
                     .confirmationDialog("Remove from Library?", isPresented: $removing) {
                         Button("Remove from Library", role: .destructive) {
                             let removedID = entry.uuid
-                            library.remove(entry)
-                            updater?.removeUnseenDiscoveries(forEntryID: removedID)
+                            if library.remove(entry) {
+                                updater?.removeUnseenDiscoveries(forEntryID: removedID)
+                            }
                         }
                     }
-                } else {
+                } else if saved.isEmpty {
                     Button("Add to Library", systemImage: "bookmark") {
                         var insertedID: UUID?
                         let added = library.write { context in
@@ -489,7 +498,7 @@ struct SeriesView: View {
     }
 
     private func captureCommitTarget() {
-        let currentEntry = saved.first
+        let currentEntry = matchingSavedEntry
         pendingCommitTarget = (
             entryID: currentEntry?.uuid,
             revision: currentEntry.map { library.entryRevision(for: $0.uuid) } ?? 0
