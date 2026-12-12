@@ -191,7 +191,7 @@ struct SeriesView: View {
         }
         .navigationTitle(details.title)
         .navigationBarTitleDisplayMode(.inline)
-        .contentMargins(.top, 12, for: .scrollContent)
+        .contentMargins(.top, 4, for: .scrollContent)
         .listSectionSpacing(12)
         .refreshable { await model.refresh() }
         .task { model.start() }
