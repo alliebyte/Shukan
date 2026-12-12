@@ -18,7 +18,12 @@ struct ExtensionSettingsView: View {
                 Toggle("Show adult extensions", isOn: Binding(
                     get: { showAdult },
                     set: { on in
-                        if on { confirmingAge = true } else { showAdult = false }
+                        if on {
+                            confirmingAge = true
+                        } else {
+                            showAdult = false
+                            CoverCache.cache.removeAllObjects()
+                        }
                     }))
             } footer: {
                 Text("When this is off, only extensions that their repository marks as safe are listed. Extensions marked as mixed or adult can show sexual content.")

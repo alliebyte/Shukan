@@ -9,7 +9,7 @@ struct LibrarySourceUnavailable: Error {}
 
 extension ExtensionsModel {
     /// A cold launch can open a series before Browse has loaded any sources.
-    func libraryService(package: String, source: SourceID) async throws -> any SourceServing {
+    func libraryService(package: String, source: SourceID) async throws -> ExtensionService {
         await loadSaved()
         guard let item = installed.first(where: { $0.packageName == package }),
               !item.contentWarning.isAdult || UserDefaults.standard.bool(forKey: ExtensionSettings.showAdultKey),
@@ -20,6 +20,13 @@ extension ExtensionsModel {
         let loaded = try await service.load(jar: jar(of: item), sha256: item.convertedFromAPK == true ? item.sha256 : nil)
         guard loaded.sources.contains(where: { $0.id == source }) else { throw LibrarySourceUnavailable() }
         return service
+    }
+
+    /// Binds reader page/image requests to the same package, adult-visibility, and source checks.
+    func libraryReaderBackend(package: String, source: SourceID) async throws -> ReaderBackend {
+        let service = try await libraryService(package: package, source: source)
+        return ReaderBackend(pages: { try await service.pages($0, chapter: $1) },
+                             images: JavaPageImageProvider(service: service))
     }
 }
 
@@ -306,7 +313,7 @@ struct LibraryView: View {
                 if let route = entry.route {
                     NavigationLink(value: route) {
                         MangaCell(manga: Manga(url: entry.seriesURL, title: entry.title, thumbnailUrl: entry.cover),
-                                  source: route.source.id, provider: provider(for: route))
+                                  source: route.source.id, package: route.package, provider: provider(for: route))
                     }
                     .buttonStyle(.plain)
                 } else {
