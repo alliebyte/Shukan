@@ -74,8 +74,15 @@ struct ReaderPager: UIViewControllerRepresentable {
             observedChaptersRevision = revision
             guard !dismantled, !isTurning, !swipeInProgress, let pager,
                   let current = pager.viewControllers?.first else { return }
-            // Drop cached nil neighbours so UIPageViewController re-queries dataSource with the loaded list.
-            pager.setViewControllers([current], direction: .forward, animated: false)
+            // Recreate a displayed transition controller so its text and chapter button reflect
+            // newly loaded neighbours; keep an existing page controller intact and drop cached nil neighbours.
+            let replacement: UIViewController
+            if let shown = (current as? ReaderItemShowing)?.item, case .transition = shown {
+                replacement = controller(for: shown)
+            } else {
+                replacement = current
+            }
+            pager.setViewControllers([replacement], direction: .forward, animated: false)
         }
 
         func dismantle() {

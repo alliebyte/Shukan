@@ -341,7 +341,8 @@ import SwiftUI
         }
     }
 
-    func remove(_ entry: LibraryEntry) {
+    @discardableResult
+    func remove(_ entry: LibraryEntry) -> Bool {
         let id = entry.uuid
         let saved = write { context in
             let sourceID = entry.sourceID
@@ -358,6 +359,7 @@ import SwiftUI
         if saved {
             entryRevisions.removeValue(forKey: id)
         }
+        return saved
     }
 
     // MARK: - M12: Chapter Progress, Bookmarks & History

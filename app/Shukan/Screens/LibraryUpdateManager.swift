@@ -139,6 +139,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
 
     private enum ItemOutcome: Sendable {
         case loaded(SeriesDetails)
+        case removed
         case failed(cancelled: Bool)
     }
 
@@ -550,12 +551,19 @@ private nonisolated final class OneShotWaitGate: Sendable {
         }
 
         let extensions = library.extensions
+        let store = library
 
         _ = await SourcePoliteExecutor.run(
             batches: workBatches,
             maxConcurrentSources: Self.maxConcurrentSources,
             operation: { item -> ItemOutcome in
                 if Task.isCancelled { return .failed(cancelled: true) }
+                let stillSaved = await MainActor.run {
+                    let entryID = item.entryID
+                    let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
+                    return ((try? store.database.mainContext.fetchCount(fetch)) ?? 0) > 0
+                }
+                guard stillSaved else { return .removed }
                 do {
                     let service = try await extensions.libraryService(package: item.package, source: item.sourceID)
                     try Task.checkCancellation()
@@ -654,6 +662,8 @@ private nonisolated final class OneShotWaitGate: Sendable {
             case .failed:
                 failedCount += 1
             }
+        case .removed:
+            completedCount += 1
         case .failed(let cancelled):
             if !cancelled {
                 currentSeriesTitle = item.title
