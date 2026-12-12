@@ -200,6 +200,7 @@ final class ExtensionsModel {
             starting = Task {
                 await self.loadSaved()
                 guard self.loadFailure == nil else { return }
+                await self.waitForSeeding()   // so the bundled repository is refreshed too
                 await self.refresh()
             }
         }

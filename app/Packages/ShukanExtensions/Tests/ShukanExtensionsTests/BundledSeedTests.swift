@@ -11,11 +11,11 @@ import Testing
 final class FakeSettingsHost: SourceSettingsHost {
     let values: Mutex<[String: [String: String]]>
     let loads = Mutex(0)
-    let refuse: Set<String>
+    let refuse: Mutex<Set<String>>
 
     init(values: [String: [String: String]] = [:], refuse: Set<String> = []) {
         self.values = Mutex(values)
-        self.refuse = refuse
+        self.refuse = Mutex(refuse)
     }
 
     func load(jar: URL, sha256: String?) async throws -> LoadedExtension {
@@ -33,7 +33,7 @@ final class FakeSettingsHost: SourceSettingsHost {
     }
 
     func setPreference(_ source: SourceID, key: String, value: PreferenceValue) async throws -> PreferenceUpdate {
-        guard !refuse.contains(key) else { return PreferenceUpdate(accepted: false, preferences: []) }
+        guard !refuse.withLock({ $0.contains(key) }) else { return PreferenceUpdate(accepted: false, preferences: []) }
         if case .string(let text) = value {
             values.withLock { $0[source.rawValue, default: [:]][key] = text }
         }
@@ -179,13 +179,29 @@ final class FakeSettingsHost: SourceSettingsHost {
         #expect(try await store.installed().isEmpty)
     }
 
-    @Test func refusedSettingIsRetried() async throws {
+    @Test func settingsStoppedPartWayAreFinishedNextLaunch() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let catalog = try catalog()
-        let failures = await seeder().run(catalog) { FakeSettingsHost(refuse: ["Address"]) }
+        // Address is saved, then the username is refused.
+        let settings = FakeSettingsHost(refuse: ["Username"])
+        let failures = await seeder().run(catalog) { settings }
         #expect(failures.keys.contains(BundledSeeder.settingsStep(package)))
-        let settings = FakeSettingsHost()
+        #expect(settings.values.withLock { $0[sourceID] } == ["Address": "https://demo.example"])
+        settings.refuse.withLock { $0 = [] }
         #expect(await seeder().run(catalog) { settings }.isEmpty)
+        #expect(settings.values.withLock { $0[sourceID] } == [
+            "Address": "https://demo.example", "Username": "demo@example.org", "Password": "demo"])
+    }
+
+    @Test func repoAddedByFolderAddressIsUsedForTheInstall() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = Repo(url: URL(string: "https://bundled.example/")!, indexURL: repoURL, name: "Bundled", badgeLabel: nil,
+                          signingKey: trustedKey, website: nil, addedAt: .distantPast)
+        try await store.saveRepos([folder])
+        let settings = FakeSettingsHost()
+        #expect(await seeder().run(try catalog()) { settings }.isEmpty)
+        #expect(try await store.repos() == [folder])
+        #expect(try await store.installed().first?.repo == folder.url)
         #expect(settings.values.withLock { $0[sourceID]?["Address"] } == "https://demo.example")
     }
 

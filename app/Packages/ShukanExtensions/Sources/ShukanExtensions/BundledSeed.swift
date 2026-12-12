@@ -164,6 +164,7 @@ public actor BundledSeeder {
                 try markDone(repoStep)
             } catch {
                 failures[repoStep] = error
+                return failures   // install nothing until the repository is saved
             }
         }
 
@@ -187,8 +188,9 @@ public actor BundledSeeder {
             guard !completedSteps().contains(settingsStep) else { continue }
             do {
                 // Only an extension this seeding installed, still from the bundled repository.
+                let repo = try await bundledRepo(catalog)
                 guard let record = try await store.installed().first(where: { $0.packageName == package }),
-                      record.repo == catalog.repoURL, !bundled.settings.isEmpty else {
+                      let repo, record.repo == repo.url, !bundled.settings.isEmpty else {
                     try markDone(settingsStep)
                     continue
                 }
@@ -201,10 +203,17 @@ public actor BundledSeeder {
         return failures
     }
 
+    /// The saved repository for the bundled one: added by the seeder, or by the user under the
+    /// same address or one that resolved to the same index.
+    private func bundledRepo(_ catalog: BundledCatalog) async throws -> Repo? {
+        let url = catalog.repoURL
+        return try await store.repos().first { $0.url == url || $0.indexURL == url }
+    }
+
     private func addRepository(_ catalog: BundledCatalog) async throws {
         let repos = try await store.repos()
         let url = catalog.repoURL
-        if !repos.contains(where: { $0.url == url || $0.indexURL == url }) {
+        if try await bundledRepo(catalog) == nil {
             let repo = Repo(url: url, indexURL: url, index: catalog.index, addedAt: now())
             try await store.saveRepos(repos + [repo])
         }
@@ -217,7 +226,7 @@ public actor BundledSeeder {
     private func installIfAbsent(_ bundled: BundledCatalog.Extension, catalog: BundledCatalog) async throws -> Bool {
         let package = bundled.item.packageName
         if try await store.installed().contains(where: { $0.packageName == package }) { return false }
-        guard let repo = try await store.repos().first(where: { $0.url == catalog.repoURL }) else {
+        guard let repo = try await bundledRepo(catalog) else {
             // The user removed the bundled repository before its extension could be installed.
             return false
         }
@@ -234,10 +243,13 @@ public actor BundledSeeder {
         for source in settings {
             let id = SourceID(rawValue: source.sourceId)
             let current = try await host.preferences(id)
+            // Empty, or already the default (an earlier attempt stopped part-way): not the user's.
             let untouched = source.onlyIfEmpty.allSatisfy { key in
                 guard let preference = current.first(where: { $0.key == key }) else { return true }
+                let defaultValue = source.values.first { $0.key == key }?.value
                 switch preference.kind {
-                case .text(let value, _, _), .list(_, _, let value, _, _): return value?.isEmpty ?? true
+                case .text(let value, _, _), .list(_, _, let value, _, _):
+                    return value?.isEmpty ?? true || value == defaultValue
                 case .multiSelect(_, _, let value, _, _): return value.isEmpty
                 default: return true
                 }

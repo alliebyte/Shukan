@@ -37,7 +37,8 @@ jobs:
             echo "::error::Use a numeric version tag such as v0.1.2."
             exit 1
           fi
-          build_number="$((3 + GITHUB_RUN_NUMBER)).${GITHUB_RUN_ATTEMPT}"
+          # Each version tag starts at build 1; re-running its workflow counts up (2, 3, ...).
+          build_number="${GITHUB_RUN_ATTEMPT}"
           echo "ARCHIVE_PATH=$RUNNER_TEMP/Shukan.xcarchive" >> "$GITHUB_ENV"
           printf 'MARKETING_VERSION=%s\nBUILD_NUMBER=%s\n' "$version" "$build_number" >> "$GITHUB_ENV"
 
