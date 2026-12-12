@@ -29,7 +29,7 @@ count="$(plutil -extract extensions raw -o - "$seed")"
 for ((i = 0; i < count; i++)); do
   jar="$(plutil -extract "extensions.$i.jar" raw -o - "$seed")"
   sum="$(plutil -extract "extensions.$i.sha256" raw -o - "$seed")"
-  grep -qx "file $jar $sum" "$lock" \
+  grep -Fqx -- "file $jar $sum" "$lock" \
     || fail "app/Shukan/BundledSeed.json installs $jar with SHA-256 $sum, which app/BundledExtensions.lock does not pin."
 done
 fetched="$root/build/bundled-extensions"
