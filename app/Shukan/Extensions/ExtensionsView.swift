@@ -233,7 +233,7 @@ struct NoRepositoriesView: View {
         ContentUnavailableView {
             Label("No repositories", systemImage: "puzzlepiece.extension")
         } description: {
-            Text("Shūkan doesn't come with any extensions. Add a repository's address to see the extensions it offers.")
+            Text("Add a repository's address to see the extensions it offers.")
         } actions: {
             Button("Add Repository", action: add)
                 .buttonStyle(.borderedProminent)

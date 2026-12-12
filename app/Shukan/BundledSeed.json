@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "repository": "https://raw.githubusercontent.com/alliebyte/shukan-extensions/main/index.json",
+  "index": "index.json",
+  "extensions": [
+    {
+      "packageName": "eu.kanade.tachiyomi.extension.all.komga",
+      "jar": "komga/tachiyomi-all.komga-v1.6.76.jar",
+      "sha256": "3fbd389f68fbf2fa5601b5e5ff06b3a9edc20ebe01583b2c9de4b72a667923dc",
+      "settings": [
+        {
+          "sourceId": "4508733312114627536",
+          "onlyIfEmpty": ["Address", "API key", "Username", "Password"],
+          "values": [
+            { "key": "Address", "value": "https://demo.komga.org" },
+            { "key": "Username", "value": "demo@komga.org" },
+            { "key": "Password", "value": "komga-demo" }
+          ]
+        }
+      ]
+    }
+  ]
+}

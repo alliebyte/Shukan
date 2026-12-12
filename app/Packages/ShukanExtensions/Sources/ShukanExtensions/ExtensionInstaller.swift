@@ -152,6 +152,19 @@ public actor ExtensionInstaller {
     /// an installed extension whose jar has gone missing. The caller makes sure `repo`'s current
     /// index still names the trusted key (the model refuses repositories whose key changed).
     public func install(_ item: CatalogExtension, from repo: Repo) async throws(InstallError) -> InstalledExtension {
+        try await install(item, from: repo, bundledJar: nil)
+    }
+
+    /// Installs `item` from a jar shipped inside the app instead of downloading it, with the same
+    /// checks and records as a download: the jar must be signed with `repo`'s key and be the listed
+    /// package and version. `sha256`, if given, must match the file. Only plain jars are accepted.
+    public func installBundled(_ item: CatalogExtension, from repo: Repo, jar: URL,
+                               sha256: String?) async throws(InstallError) -> InstalledExtension {
+        try await install(item, from: repo, bundledJar: (jar, sha256))
+    }
+
+    private func install(_ item: CatalogExtension, from repo: Repo,
+                         bundledJar: (url: URL, sha256: String?)?) async throws(InstallError) -> InstalledExtension {
         let package = item.packageName
         guard Self.isUsablePackageName(package) else { throw .badPackageName }
         guard !closing.contains(repo.url) else { throw .repoClosing }
@@ -176,10 +189,24 @@ public actor ExtensionInstaller {
             guard newer || (!present && item.versionCode >= current.versionCode) else { throw .alreadyInstalled }
         }
 
-        guard let address = item.jarURL ?? item.apkURL else { throw .badJarAddress }
-        let isAPK = item.jarURL == nil
-        if isAPK, let current, current.signingKey != repo.signingKey { throw .signerChanged }
-        let data = try await downloader.download(address)
+        let isAPK: Bool
+        let data: Data
+        if let bundledJar {
+            isAPK = false
+            do {
+                data = try Data(contentsOf: bundledJar.url, options: .mappedIfSafe)
+            } catch {
+                throw .storage(String(describing: error))
+            }
+            if let expected = bundledJar.sha256, Self.hex(SHA256.hash(data: data)) != expected.lowercased() {
+                throw .damaged("The bundled jar does not match its pinned checksum.")
+            }
+        } else {
+            guard let address = item.jarURL ?? item.apkURL else { throw .badJarAddress }
+            isAPK = item.jarURL == nil
+            if isAPK, let current, current.signingKey != repo.signingKey { throw .signerChanged }
+            data = try await downloader.download(address)
+        }
         let folder = store.jarsFolder
         let token = ".incoming-\(UUID().uuidString)"
         let incoming = folder.appending(path: token + ".jar")

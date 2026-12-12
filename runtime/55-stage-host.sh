@@ -12,4 +12,6 @@ rm -rf "$OUT/host"
 mkdir -p "$OUT/host"
 cp "$ROOT_DIR"/host/build/install/shukan-host/lib/*.jar "$OUT/host/"
 cp -R "$ROOT_DIR/host/licenses" "$OUT/host/"
+# Record which host sources these jars were built from; the app build refuses a stale copy.
+"$RUNTIME_DIR/host-stamp.sh" > "$OUT/host-source.stamp"
 echo "host: $(ls "$OUT/host" | wc -l | tr -d ' ') jars, $(du -sh "$OUT/host" | cut -f1)"

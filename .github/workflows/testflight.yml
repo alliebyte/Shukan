@@ -93,6 +93,7 @@ jobs:
             "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_UUID" "DEVELOPMENT_TEAM=$APPLE_TEAM" \
             "MARKETING_VERSION=$MARKETING_VERSION" "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
           tools/check-exported-symbols.sh "$ARCHIVE_PATH/Products/Applications/Shukan.app/Shukan"
+          tools/check-bundled-extensions.sh "$ARCHIVE_PATH/Products/Applications/Shukan.app"
 
       - name: Upload and assign TestFlight groups
         env:

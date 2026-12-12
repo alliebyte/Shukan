@@ -1,0 +1,13 @@
+# Extension files bundled into every Shūkan build, pinned by commit and SHA-256.
+# runtime/60-fetch-bundled-extensions.sh downloads them into build/bundled-extensions/;
+# tools/check-app-inputs.sh verifies them and copies them into the app as BundledExtensions/.
+# To update: publish the new files in the repository below, then change the commit and checksums here.
+#
+# source <base URL of the files at the pinned commit>
+# file   <path> <sha256>
+source https://raw.githubusercontent.com/alliebyte/shukan-extensions/09e39ad229eab3800364809bef5bf8b41bcdf566
+file index.json 2d004fcbf67b137d31876f0105265b9177c3121e719217bc38057f6495f4da7b
+file komga/tachiyomi-all.komga-v1.6.76.jar 3fbd389f68fbf2fa5601b5e5ff06b3a9edc20ebe01583b2c9de4b72a667923dc
+file komga/icon.png fc733b1d72f879c29bf843a1231a4fd4d2fa0ea28615625bc35857a204125aa0
+file LICENSE b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1
+file NOTICE 320afc773a39f48143eb436a64ebb01c9be34ea864c44bcb23fc45b2a4cf505a

@@ -144,10 +144,13 @@ hygiene checks every commit has to pass.
 
 ## Content and extensions
 
-Shūkan ships with **no** extensions and **no** extension repositories. It does not host,
-distribute or link to any content. Whatever you add is your own choice, and adult content stays
-hidden unless you turn it on. Shūkan is an independent project and is not affiliated with Mihon or
-with any extension or source.
+Shūkan ships with one extension, **Komga**, from its own
+[shukan-extensions](https://github.com/alliebyte/shukan-extensions) repository. On first launch it
+connects to the public [Komga demo server](https://komga.org), so you can try the reader at once;
+switch it to your own Komga server in the source's settings. No other extension or repository is
+built in. Shūkan does not host or distribute any other content. Whatever you add is your own
+choice, and adult content stays hidden unless you turn it on. Shūkan is an independent project and
+is not affiliated with Komga, Mihon or any extension or source.
 
 ## Licence
 

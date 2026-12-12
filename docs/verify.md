@@ -22,7 +22,11 @@ Run checks in order and stop at the first failure. Commands assume the repositor
 (cd host && ./contract-tests.sh openj9)
 
 # d) Restage host jars into build/ios-runtime/host/ after any host/ change
+#    (the app build stops with an error while the staged jars are older than host/)
 runtime/55-stage-host.sh
+
+# d2) Fetch the pinned bundled extension files (once; Release builds require them)
+runtime/60-fetch-bundled-extensions.sh
 
 # e) iOS Simulator build (Apple Silicon; links the real OpenJ9 Simulator runtime)
 (cd app && xcodebuild -project Shukan.xcodeproj -scheme Shukan -configuration Debug \

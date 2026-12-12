@@ -24,7 +24,7 @@ for sdk in ${IOS_SDKS:-iphoneos iphonesimulator}; do
     IOS_SDK="$sdk" bash "./$step"
   done
 done
-for step in 45-make-jre.sh 50-build-selftest.sh 55-stage-host.sh; do
+for step in 45-make-jre.sh 50-build-selftest.sh 55-stage-host.sh 60-fetch-bundled-extensions.sh; do
   run "$step"
 done
 echo "=== done"

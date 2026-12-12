@@ -23,3 +23,12 @@ The bundled jre/legal directory contains the runtime license texts and
 module notices. Corresponding source for this build includes the patched
 runtime trees and the build scripts. The distributor must provide
 recipients access to the corresponding source under the applicable terms.
+
+Komga extension 1.6.76 (preinstalled)
+Copyright 2015 Javier Tomás and the extension source contributors.
+Apache License 2.0. Distributed unmodified, with its upstream origin,
+checksum and the notices of the Apache Commons libraries it contains and
+the MIT license of the Komga logo, in the bundled BundledExtensions/LICENSE
+and BundledExtensions/NOTICE files and at:
+https://github.com/alliebyte/shukan-extensions
+Komga demo server: https://demo.komga.org (operated by the Komga project).

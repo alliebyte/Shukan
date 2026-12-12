@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import OSLog
 import SwiftData
 import Observation
 import ShukanExtensions
@@ -72,6 +73,8 @@ final class ExtensionsModel {
     private(set) var working: Set<String> = []
     /// The last install, update or removal that failed, until the alert is dismissed.
     var failure: ExtensionActionFailure?
+    /// True while the extensions that ship with the app are being set up (first launch).
+    private(set) var isPreparingBundled = false
 
     private let store: ExtensionStore
     private let client: RepoClient
@@ -79,11 +82,15 @@ final class ExtensionsModel {
     /// The first `loadSaved` and `start`; later callers wait for them instead of returning early.
     private var loading: Task<Void, Never>?
     private var starting: Task<Void, Never>?
+    /// Sets up the bundled repository and extensions once per device (see `BundledSeeder`).
+    private let seeder: BundledSeeder?
+    private var seeding: Task<Void, Never>?
 
-    init(store: ExtensionStore, client: RepoClient, installer: ExtensionInstaller) {
+    init(store: ExtensionStore, client: RepoClient, installer: ExtensionInstaller, seedsBundled: Bool = false) {
         self.store = store
         self.client = client
         self.installer = installer
+        seeder = seedsBundled ? BundledSeeder(store: store, installer: installer) : nil
     }
 
     /// Repos in Application Support/Extensions, index copies in Caches/Extensions. Debug builds may
@@ -99,8 +106,24 @@ final class ExtensionsModel {
         let store = ExtensionStore(folder: support, cacheFolder: caches, database: database)
         let installer = ExtensionInstaller(store: store, host: AppExtensionHost(),
                                            downloader: JarDownloader(allowsLocalHTTP: localHTTP))
-        return ExtensionsModel(store: store, client: RepoClient(allowsLocalHTTP: localHTTP), installer: installer)
+        return ExtensionsModel(store: store, client: RepoClient(allowsLocalHTTP: localHTTP), installer: installer,
+                               seedsBundled: database != nil)
     }
+
+    /// The repository and extensions inside the app (BundledSeed.json and BundledExtensions/), or
+    /// nil in a build made without them.
+    nonisolated static func bundledCatalog(in bundle: Bundle = .main) -> BundledCatalog? {
+        guard let seed = bundle.url(forResource: "BundledSeed", withExtension: "json"),
+              let resources = bundle.resourceURL else { return nil }
+        do {
+            return try BundledCatalog.load(seed: seed, folder: resources.appending(path: "BundledExtensions"))
+        } catch {
+            Self.log.error("bundled extensions unreadable: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    nonisolated private static let log = Logger(subsystem: "com.shukanreader.app", category: "extensions")
 
     /// The installed extension's jar on the device.
     nonisolated func jar(of installed: InstalledExtension) -> URL {
@@ -127,19 +150,48 @@ final class ExtensionsModel {
     }
 
     private func readSaved() async {
+        guard await reloadRepos() else { return }
+        await reloadInstalled()
+        await installer.cleanUp()
+        startSeeding()
+    }
+
+    /// Reads the saved repositories and their index copies. False if they could not be read.
+    @discardableResult
+    private func reloadRepos() async -> Bool {
         do {
             repos = try await store.repos()
         } catch {
             loadFailure = String(describing: error)
-            return
+            return false
         }
-        for repo in repos {
+        for repo in repos where indexes[repo.url] == nil {
             if let cached = await store.cachedIndex(for: repo.url), cached.signingKey == repo.signingKey {
                 indexes[repo.url] = cached
             }
         }
-        await reloadInstalled()
-        await installer.cleanUp()
+        return true
+    }
+
+    /// Adds the bundled repository and installs the bundled extensions from the app's own copies,
+    /// each once per device, without blocking the screens that wait for the saved data.
+    private func startSeeding() {
+        guard seeding == nil, let seeder, let catalog = Self.bundledCatalog() else { return }
+        isPreparingBundled = true
+        seeding = Task {
+            let failures = await seeder.run(catalog) { try await HostRuntime.shared.start().task.value.service }
+            for (step, error) in failures {
+                Self.log.error("bundled \(step, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            }
+            await self.reloadRepos()
+            await self.reloadInstalled()
+            self.isPreparingBundled = false
+        }
+    }
+
+    /// Waits for the bundled setup, so changes to the repository list never overwrite it.
+    private func waitForSeeding() async {
+        await seeding?.value
     }
 
     /// Loads what is saved, then fetches every index once. Later calls wait for the first one.
@@ -292,6 +344,7 @@ final class ExtensionsModel {
 
     /// Saves a previewed repository the user confirmed.
     func add(_ candidate: RepoCandidate) async throws {
+        await waitForSeeding()
         guard !repos.contains(where: { $0.url == candidate.url }) else { throw AddRepoError.alreadyAdded }
         let updated = repos + [Repo(url: candidate.url, indexURL: candidate.resolved.indexURL, index: candidate.index)]
         try await store.saveRepos(updated)
@@ -306,6 +359,7 @@ final class ExtensionsModel {
     /// installs already running finish first. If an extension cannot be removed, the repository
     /// stays and the error is thrown (an `ExtensionActionError`).
     func remove(_ repo: Repo, removingExtensions: Bool) async throws {
+        await waitForSeeding()
         await installer.closeRepository(repo.url)
         do {
             try await removeClosed(repo, removingExtensions: removingExtensions)

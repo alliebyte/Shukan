@@ -134,7 +134,9 @@ struct BrowseView: View {
     @ViewBuilder
     private var emptyState: some View {
         if let browse, browse.sections.isEmpty, browse.problems.isEmpty {
-            if extensions.installed.isEmpty {
+            if extensions.installed.isEmpty, extensions.isPreparingBundled {
+                ProgressView("Setting up sources…")
+            } else if extensions.installed.isEmpty {
                 ContentUnavailableView {
                     Label("No sources yet", systemImage: "globe")
                 } description: {

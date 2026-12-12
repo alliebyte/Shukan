@@ -40,7 +40,8 @@ IOS_SDK=iphonesimulator runtime/40-link-ios-runtime.sh
 | `40-link-ios-runtime.sh` | Merges everything from steps 30 and 35 into one static library, `build/ios-runtime/libopenj9-runtime.a` (about 10 MB; `build/ios-runtime-iphonesimulator/` for the Simulator), using the objects and archives CMake linked into each component (`tools/link_inputs.py`). The merge fails on any symbol defined twice. Also stages the JNI headers and writes `link-flags.txt`. |
 | `45-make-jre.sh` | Builds the Java class library the app carries, `build/ios-runtime/jre/`, with the host JDK's `jlink` (`java.base`, `java.xml`, `java.logging`, `java.sql`, `java.naming`, `jdk.unsupported`, `java.net.http`, `jdk.crypto.ec`; 38 MB), minus the macOS-only native libraries and launchers, plus the VM's trace format files. |
 | `50-build-selftest.sh` | Compiles `tests/SelfTest.java` into `build/ios-runtime/selftest.jar` and runs it once on the Mac, so a mistake in the test shows up there and not on the phone. |
-| `55-stage-host.sh` | Builds the Kotlin host (`../host`) and copies its jars to `build/ios-runtime/host/`. The app bundles no extension. |
+| `55-stage-host.sh` | Builds the Kotlin host (`../host`) and copies its jars to `build/ios-runtime/host/`. Records a stamp of the host sources in `build/ios-runtime/host-source.stamp` (`host-stamp.sh`); the app build refuses host jars older than `host/`. |
+| `60-fetch-bundled-extensions.sh` | Downloads the extension files every app build bundles, pinned by commit and SHA-256 in `app/BundledExtensions.lock`, into `build/bundled-extensions/`. Files already there with the right checksum are kept. |
 
 **If the checkout moves.** The host build (steps 20 and 25) stores absolute paths. Steps 30 and
 35 read copies of its CMake cache, tool import file and compile-command log with the old location

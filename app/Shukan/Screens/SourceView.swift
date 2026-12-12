@@ -129,6 +129,11 @@ struct SourceView: View {
             } actions: {
                 Button("Try Again") { model.retry() }
                     .buttonStyle(.borderedProminent)
+                if model.source.isConfigurable {
+                    // Many sources need a server address or a login set here first.
+                    Button("Source Settings") { showingSettings = true }
+                        .buttonStyle(.bordered)
+                }
                 if websiteURL != nil {
                     Button("Open Website") { showingWebsite = true }
                         .buttonStyle(.bordered)

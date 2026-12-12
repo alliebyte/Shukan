@@ -12,7 +12,7 @@ Read [AGENTS.md](AGENTS.md) first for the repository map and core engineering ru
 - **Target platforms:** iPhone and iPad, iOS 26.0+, native SwiftUI with custom touches.
 - **Scope:** Work follows the planned milestones. Ask before starting something outside them; out-of-scope ideas wait rather than going into mid-milestone PRs.
 - **Non-goals:** Local file reading (CBZ/PDF/EPUB), non-Mihon extension formats, anime, or novels.
-- **No preconfigured repositories:** Shūkan ships with no built-in extension repositories, and adult content stays hidden behind an opt-in toggle.
+- **One preconfigured repository:** Shūkan ships with only its own `shukan-extensions` repository and the Komga extension preinstalled (pointing at the public Komga demo server on first launch). No other repository or extension is built in, and adult content stays hidden behind an opt-in toggle.
 
 ## Licensing
 

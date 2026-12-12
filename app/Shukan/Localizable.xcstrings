@@ -14,7 +14,26 @@
 
     },
     "%lld extensions" : {
-
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld extension"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld extensions"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "%lld of %lld (adult content hidden)" : {
       "localizations" : {
@@ -36,6 +55,9 @@
 
     },
     "Add a repository to see the languages its extensions are in." : {
+
+    },
+    "Add a repository's address to see the extensions it offers." : {
 
     },
     "Add Repository" : {
@@ -647,6 +669,9 @@
     "Series you add from Browse appear here." : {
 
     },
+    "Setting up sources…" : {
+
+    },
     "Settings" : {
 
     },
@@ -672,9 +697,6 @@
 
     },
     "Shūkan couldn't start its extension runtime. Restart the app and try again." : {
-
-    },
-    "Shūkan doesn't come with any extensions. Add a repository's address to see the extensions it offers." : {
 
     },
     "Signing key" : {
