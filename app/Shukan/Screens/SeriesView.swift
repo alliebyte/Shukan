@@ -113,7 +113,9 @@ struct SeriesView: View {
     @State private var showingAllGenres = false
     @State private var assigning = false
     @State private var removing = false
-    @State private var chapterFilter: ChapterFilter = .all
+    @State private var sortOldestFirst = false
+    @State private var hideRead = false
+    @State private var bookmarkedOnly = false
     private let route: SeriesRoute
     @State private var model: SeriesModel
     @State private var cover: UIImage?
@@ -290,9 +292,16 @@ struct SeriesView: View {
     @ViewBuilder
     private var chapterSection: some View {
         let progressMap = progressByURL
-        let filteredChapters = details.chapters.filter { chapterFilter.matches(progressMap[$0.chapter.url]) }
+        let orderedChapters = sortOldestFirst ? Array(details.chapters.reversed()) : details.chapters
+        let displayedChapters = orderedChapters.filter { row in
+            let progress = progressMap[row.chapter.url]
+            if hideRead, progress?.isRead == true { return false }
+            if bookmarkedOnly, progress?.isBookmarked != true { return false }
+            return true
+        }
         let sourceID = route.source.id.rawValue
         let seriesURL = route.manga.url
+        let primaryAction = ChapterBatch.primaryAction(in: details.chapters, progressByURL: progressMap)
 
         Section {
             if case .failed(let message) = model.phase {
@@ -314,28 +323,36 @@ struct SeriesView: View {
                     } description: {
                         Text("This source listed no chapters for this series. Pull down to try again.")
                     }
-                } else if filteredChapters.isEmpty {
+                } else if displayedChapters.isEmpty {
                     ContentUnavailableView {
-                        Label(chapterFilter == .bookmarked ? "No bookmarked chapters" : "All chapters read",
-                              systemImage: chapterFilter == .bookmarked ? "bookmark" : "checkmark.circle")
+                        Label(hideRead ? "All chapters are hidden" : "No bookmarked chapters",
+                              systemImage: hideRead ? "eye.slash" : "bookmark")
                     } description: {
-                        Text(chapterFilter == .bookmarked
-                             ? "Bookmark chapters from their menu or swipe actions."
-                             : "You’ve read every listed chapter.")
+                        if hideRead && bookmarkedOnly {
+                            Text("No unread bookmarked chapters.")
+                        } else if hideRead {
+                            Text("Every chapter is marked as read.")
+                        } else {
+                            Text("Bookmark chapters from their menu or swipe actions.")
+                        }
                     } actions: {
-                        Button("Show All Chapters") { chapterFilter = .all }
-                            .buttonStyle(.bordered)
+                        Button(hideRead && !bookmarkedOnly ? "Show Read Chapters" : "Show All Chapters") {
+                            hideRead = false
+                            bookmarkedOnly = false
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
-                ForEach(filteredChapters) { row in
+                ForEach(displayedChapters) { row in
                     let progress = progressMap[row.chapter.url]
                     let isRead = progress?.isRead ?? false
                     let isBookmarked = progress?.isBookmarked ?? false
                     let previousURLs = ChapterBatch.previousChapterURLs(from: row, in: details.chapters)
+                    let allPreviousRead = !previousURLs.isEmpty
+                        && previousURLs.allSatisfy { progressMap[$0]?.isRead == true }
 
                     Button {
-                        reading = ReaderRoute(source: model.source, seriesTitle: details.title, row: row,
-                                               chapters: details.chapters, series: route, cover: details.thumbnailUrl)
+                        openChapter(row)
                     } label: {
                         ChapterRowView(row: row, progress: progress)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -381,10 +398,11 @@ struct SeriesView: View {
                         if !previousURLs.isEmpty {
                             Divider()
                             Button {
-                                library.setRead(true, sourceID: sourceID, seriesURL: seriesURL,
+                                library.setRead(!allPreviousRead, sourceID: sourceID, seriesURL: seriesURL,
                                                 chapterURLs: previousURLs)
                             } label: {
-                                Label("Mark Previous as Read", systemImage: "checkmark.circle.badge.plus")
+                                Label(allPreviousRead ? "Mark Previous as Unread" : "Mark Previous as Read",
+                                      systemImage: allPreviousRead ? "circle" : "checkmark.circle.badge.plus")
                             }
                         }
                     }
@@ -395,45 +413,89 @@ struct SeriesView: View {
                     .padding(.vertical, 24)
             }
         } header: {
-            HStack {
-                Text("Chapters")
-                if model.hasLoaded, !details.chapters.isEmpty {
-                    if chapterFilter == .all {
-                        Text(details.chapters.count, format: .number)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel(Text("\(details.chapters.count) chapters"))
-                    } else {
-                        Text("\(filteredChapters.count) of \(details.chapters.count)")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                if model.hasLoaded, !details.chapters.isEmpty {
-                    Menu {
-                        Picker("Filter Chapters", selection: $chapterFilter) {
-                            ForEach(ChapterFilter.allCases, id: \.self) { filter in
-                                Text(filter.title).tag(filter)
-                            }
-                        }
-                        Divider()
-                        Button("Mark All as Read", systemImage: "checkmark.circle") {
-                            library.setRead(true, sourceID: sourceID, seriesURL: seriesURL,
-                                            chapterURLs: details.chapters.map(\.chapter.url))
-                        }
-                        Button("Mark All as Unread", systemImage: "circle") {
-                            library.setRead(false, sourceID: sourceID, seriesURL: seriesURL,
-                                            chapterURLs: details.chapters.map(\.chapter.url))
-                        }
-                    } label: {
-                        Label(chapterFilter == .all ? "Filter" : chapterFilter.title,
-                              systemImage: chapterFilter == .all
-                              ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
-                            .font(.subheadline)
-                            .textCase(nil)
-                    }
-                }
+            if model.hasLoaded, let primaryAction {
+                chapterControlsBar(primaryAction: primaryAction)
             }
         }
+    }
+
+    private func openChapter(_ row: ChapterRow) {
+        reading = ReaderRoute(source: model.source, seriesTitle: details.title, row: row,
+                              chapters: details.chapters, series: route, cover: details.thumbnailUrl)
+    }
+
+    private func chapterControlsBar(primaryAction: ChapterBatch.PrimaryAction) -> some View {
+        HStack(spacing: 8) {
+            Group {
+                switch primaryAction {
+                case .start(let row):
+                    Button {
+                        openChapter(row)
+                    } label: {
+                        Label("Start Reading", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .continueReading(let row):
+                    Button {
+                        openChapter(row)
+                    } label: {
+                        Label("Continue Reading", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .finished:
+                    Button {} label: {
+                        Label("Finished", systemImage: "checkmark")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(true)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity)
+
+            HStack(spacing: 8) {
+                Button {
+                    sortOldestFirst.toggle()
+                } label: {
+                    Image(systemName: sortOldestFirst ? "arrow.up" : "arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel(Text(sortOldestFirst ? "Sort newest first" : "Sort oldest first"))
+                .accessibilityValue(Text(sortOldestFirst ? "Oldest first" : "Newest first"))
+
+                Button {
+                    hideRead.toggle()
+                } label: {
+                    Image(systemName: hideRead ? "eye.slash.fill" : "eye")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(hideRead ? .accentColor : nil)
+                .accessibilityLabel(Text(hideRead ? "Show read chapters" : "Hide read chapters"))
+                .accessibilityValue(Text(hideRead ? "Read chapters hidden" : "Read chapters shown"))
+
+                Button {
+                    bookmarkedOnly.toggle()
+                } label: {
+                    Image(systemName: bookmarkedOnly ? "bookmark.fill" : "bookmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(bookmarkedOnly ? .accentColor : nil)
+                .accessibilityLabel(Text(bookmarkedOnly ? "Show all chapters" : "Show bookmarked chapters"))
+                .accessibilityValue(Text(bookmarkedOnly ? "Bookmarked only" : "All chapters"))
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .font(.subheadline.weight(.medium))
+        .controlSize(.regular)
+        .textCase(nil)
+        .padding(.bottom, 6)
     }
 
     static func statusText(_ status: MangaStatus) -> String {
@@ -484,6 +546,11 @@ private struct ChapterRowView: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            Circle()
+                .fill(isRead ? Color.clear : Color.accentColor)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if isBookmarked {
@@ -493,6 +560,7 @@ private struct ChapterRowView: View {
                             .accessibilityLabel(Text("Bookmarked"))
                     }
                     Text(title)
+                        .fontWeight(isRead ? .regular : .medium)
                         .foregroundStyle(isRead || row.name == nil ? .secondary : .primary)
                 }
                 if row.scanlator != nil || row.uploaded != nil || progressLabel != nil {
@@ -519,6 +587,8 @@ private struct ChapterRowView: View {
                     .lineLimit(1)
                 }
             }
+            .opacity(isRead ? 0.65 : 1)
+
             Spacer(minLength: 0)
             if isRead {
                 Image(systemName: "checkmark")

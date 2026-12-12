@@ -106,6 +106,48 @@ struct LibraryLogicTests {
         #expect(ChapterBatch.previousChapterURLs(from: rows[2], in: rows) == [])
     }
 
+    @Test("ChapterBatch.primaryAction picks Start, Continue, and Finished accurately")
+    func primaryActionStates() {
+        let ch3 = ChapterRow(position: 0, chapter: Chapter(url: "/c/3", name: "Ch 3"))
+        let ch2 = ChapterRow(position: 1, chapter: Chapter(url: "/c/2", name: "Ch 2"))
+        let ch1 = ChapterRow(position: 2, chapter: Chapter(url: "/c/1", name: "Ch 1"))
+        let rows = [ch3, ch2, ch1]
+
+        // Empty list
+        #expect(ChapterBatch.primaryAction(in: [], progressByURL: [:]) == nil)
+
+        // Never read -> Start Reading (oldest chapter, Ch 1)
+        #expect(ChapterBatch.primaryAction(in: rows, progressByURL: [:]) == .start(ch1))
+
+        // Ch 1 read -> Continue Reading (next chapter, Ch 2)
+        #expect(ChapterBatch.primaryAction(in: rows, progressByURL: [
+            "/c/1": ChapterProgress(isRead: true),
+        ]) == .continueReading(ch2))
+
+        // Ch 1 read, Ch 2 in progress -> Continue Reading (Ch 2)
+        #expect(ChapterBatch.primaryAction(in: rows, progressByURL: [
+            "/c/1": ChapterProgress(isRead: true),
+            "/c/2": ChapterProgress(isRead: false, lastPage: 4, pageCount: 10),
+        ]) == .continueReading(ch2))
+
+        // Ch 2 read, Ch 1 & Ch 3 unread -> Continue Reading picks next chapter after newest read (Ch 3)
+        #expect(ChapterBatch.primaryAction(in: rows, progressByURL: [
+            "/c/2": ChapterProgress(isRead: true),
+        ]) == .continueReading(ch3))
+
+        // Ch 3 read, Ch 1 unread -> falls back to oldest unread (Ch 1)
+        #expect(ChapterBatch.primaryAction(in: rows, progressByURL: [
+            "/c/3": ChapterProgress(isRead: true),
+        ]) == .continueReading(ch1))
+
+        // All read -> Finished
+        #expect(ChapterBatch.primaryAction(in: rows, progressByURL: [
+            "/c/1": ChapterProgress(isRead: true),
+            "/c/2": ChapterProgress(isRead: true),
+            "/c/3": ChapterProgress(isRead: true),
+        ]) == .finished)
+    }
+
     // MARK: - LibraryOrganization
 
     private func sampleItems() -> (items: [LibraryItemDescriptor], catA: UUID, catB: UUID) {

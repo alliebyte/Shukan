@@ -10,9 +10,6 @@
     "%lld" : {
 
     },
-    "%lld chapters" : {
-
-    },
     "%lld extensions" : {
       "localizations" : {
         "en" : {
@@ -31,16 +28,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "%lld of %lld" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld of %2$lld"
           }
         }
       }
@@ -85,10 +72,13 @@
     "All Categories" : {
 
     },
+    "All chapters" : {
+
+    },
     "All Chapters" : {
 
     },
-    "All chapters read" : {
+    "All chapters are hidden" : {
 
     },
     "All Statuses" : {
@@ -127,6 +117,9 @@
     "Bookmarked" : {
 
     },
+    "Bookmarked only" : {
+
+    },
     "Bottom" : {
 
     },
@@ -152,9 +145,6 @@
 
     },
     "Chapter %@" : {
-
-    },
-    "Chapters" : {
 
     },
     "Chapters you read appear here." : {
@@ -188,6 +178,9 @@
 
     },
     "Completed" : {
+
+    },
+    "Continue Reading" : {
 
     },
     "Couldn’t change the app icon" : {
@@ -277,6 +270,9 @@
     "Enter the SHA-256 certificate fingerprint from the repository publisher." : {
 
     },
+    "Every chapter is marked as read." : {
+
+    },
     "Exclude" : {
 
     },
@@ -299,9 +295,6 @@
 
     },
     "Filter by name" : {
-
-    },
-    "Filter Chapters" : {
 
     },
     "Filters" : {
@@ -329,6 +322,9 @@
 
     },
     "Hide Controls" : {
+
+    },
+    "Hide read chapters" : {
 
     },
     "History" : {
@@ -449,12 +445,6 @@
     "Manage Categories" : {
 
     },
-    "Mark All as Read" : {
-
-    },
-    "Mark All as Unread" : {
-
-    },
     "Mark as Outdated (Debug)" : {
 
     },
@@ -465,6 +455,9 @@
 
     },
     "Mark Previous as Read" : {
+
+    },
+    "Mark Previous as Unread" : {
 
     },
     "More Info" : {
@@ -483,6 +476,9 @@
 
     },
     "New chapters of series in your library appear here." : {
+
+    },
+    "Newest first" : {
 
     },
     "Next" : {
@@ -554,6 +550,9 @@
     "No sources yet" : {
 
     },
+    "No unread bookmarked chapters." : {
+
+    },
     "No updates yet" : {
 
     },
@@ -585,6 +584,9 @@
 
     },
     "OK" : {
+
+    },
+    "Oldest first" : {
 
     },
     "On hiatus" : {
@@ -646,6 +648,12 @@
 
     },
     "Read" : {
+
+    },
+    "Read chapters hidden" : {
+
+    },
+    "Read chapters shown" : {
 
     },
     "Read Next Chapter" : {
@@ -787,10 +795,22 @@
     "Show adult extensions?" : {
 
     },
+    "Show all chapters" : {
+
+    },
     "Show All Chapters" : {
 
     },
+    "Show bookmarked chapters" : {
+
+    },
     "Show Controls" : {
+
+    },
+    "Show read chapters" : {
+
+    },
+    "Show Read Chapters" : {
 
     },
     "Shūkan couldn't check this extension, so it wasn't installed. Try again." : {
@@ -820,6 +840,12 @@
     "Sort by" : {
 
     },
+    "Sort newest first" : {
+
+    },
+    "Sort oldest first" : {
+
+    },
     "Source" : {
 
     },
@@ -833,6 +859,9 @@
 
     },
     "Start of" : {
+
+    },
+    "Start Reading" : {
 
     },
     "Started" : {
@@ -1049,9 +1078,6 @@
 
     },
     "You're offline. Connect to the internet and try again." : {
-
-    },
-    "You’ve read every listed chapter." : {
 
     },
     "Your extensions offered no sources Browse can show. Open Extensions to check them." : {
