@@ -32,7 +32,7 @@ an embedded Java virtual machine, while everything you see and touch (browsing, 
 your library) is native SwiftUI.
 
 > [!NOTE]
-> Shūkan is in early development and is not yet available on the App Store or TestFlight.
+> Shūkan is in early development. [Join the TestFlight beta](https://testflight.apple.com/join/ZX5qbWY5).
 
 ## Features
 
