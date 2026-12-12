@@ -1,0 +1,122 @@
+name: TestFlight
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    name: Archive and upload Shūkan
+    if: github.event.created
+    runs-on: xcode-27
+    timeout-minutes: 90
+    environment: testflight
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set version and build number
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "::error::Use a numeric version tag such as v0.1.2."
+            exit 1
+          fi
+          build_number="$((3 + GITHUB_RUN_NUMBER)).${GITHUB_RUN_ATTEMPT}"
+          echo "ARCHIVE_PATH=$RUNNER_TEMP/Shukan.xcarchive" >> "$GITHUB_ENV"
+          printf 'MARKETING_VERSION=%s\nBUILD_NUMBER=%s\n' "$version" "$build_number" >> "$GITHUB_ENV"
+
+      - name: Install runtime build tools
+        run: |
+          xcodebuild -version
+          brew install autoconf cmake make openjdk@17 openjdk@21 python@3.13
+          echo "$(brew --prefix python@3.13)/libexec/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home" >> "$GITHUB_ENV"
+
+      - name: Build the iOS runtime and Kotlin host
+        env:
+          IOS_SDKS: iphoneos
+        run: bash runtime/build-all.sh
+
+      - name: Install the signing certificate and provisioning profile
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.APPLE_APP_STORE_PROFILE }}
+        run: |
+          : "${CERTIFICATE_BASE64:?Missing Apple distribution certificate}"
+          : "${CERTIFICATE_PASSWORD:?Missing Apple distribution certificate password}"
+          : "${PROFILE_BASE64:?Missing App Store provisioning profile}"
+          umask 077
+          certificate="$RUNNER_TEMP/distribution.p12"
+          profile="$RUNNER_TEMP/app-store.mobileprovision"
+          profile_info="$RUNNER_TEMP/profile.plist"
+          keychain="$RUNNER_TEMP/testflight.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          trap 'rm -f "$certificate" "$profile_info"' EXIT
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$certificate"
+          printf '%s' "$PROFILE_BASE64" | base64 --decode > "$profile"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          security cms -D -i "$profile" > "$profile_info"
+          uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_info")"
+          team="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$profile_info")"
+          profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          mv "$profile" "$profile_dir/$uuid.mobileprovision"
+          printf 'PROFILE_UUID=%s\nAPPLE_TEAM=%s\n' "$uuid" "$team" >> "$GITHUB_ENV"
+
+      - name: Archive and check the exported JVM symbols
+        run: |
+          xcodebuild archive -project app/Shukan.xcodeproj -scheme Shukan -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" \
+            CODE_SIGN_STYLE=Manual 'CODE_SIGN_IDENTITY=Apple Distribution' \
+            "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_UUID" "DEVELOPMENT_TEAM=$APPLE_TEAM" \
+            "MARKETING_VERSION=$MARKETING_VERSION" "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+          tools/check-exported-symbols.sh "$ARCHIVE_PATH/Products/Applications/Shukan.app/Shukan"
+
+      - name: Upload to App Store Connect
+        env:
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          : "${ASC_KEY:?Missing App Store Connect API private key}"
+          : "${ASC_KEY_ID:?Missing App Store Connect API key ID}"
+          : "${ASC_ISSUER_ID:?Missing App Store Connect API issuer ID}"
+          umask 077
+          key="$RUNNER_TEMP/AuthKey.p8"
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ASC_KEY" > "$key"
+          cp app/ExportOptions-upload.plist "$options"
+          /usr/libexec/PlistBuddy \
+            -c 'Set :signingStyle manual' \
+            -c 'Add :signingCertificate string Apple Distribution' \
+            -c 'Add :manageAppVersionAndBuildNumber bool false' \
+            -c "Add :teamID string $APPLE_TEAM" \
+            -c 'Add :provisioningProfiles dict' \
+            -c "Add :provisioningProfiles:com.shukanreader.app string $PROFILE_UUID" "$options"
+          xcodebuild -exportArchive -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$RUNNER_TEMP/TestFlightUpload" -exportOptionsPlist "$options" \
+            -allowProvisioningUpdates -authenticationKeyPath "$key" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
