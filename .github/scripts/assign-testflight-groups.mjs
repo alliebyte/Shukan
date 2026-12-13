@@ -123,6 +123,25 @@ while (Date.now() < deadline) {
         await request(path, { data: missing.map((id) => ({ type: 'betaGroups', id })) });
       }
       console.log(`Assigned Shūkan ${version} (${buildNumber}) to its configured TestFlight groups.`);
+      // Adding a build to an external group does not submit it for Beta App Review.
+      const existing = await request(`builds/${build.id}/betaAppReviewSubmission`);
+      if (existing) {
+        console.log(`Beta App Review already ${existing.attributes.betaReviewState}.`);
+      } else {
+        try {
+          await request('betaAppReviewSubmissions', {
+            data: {
+              type: 'betaAppReviewSubmissions',
+              relationships: { build: { data: { type: 'builds', id: build.id } } },
+            },
+          });
+          console.log(`Submitted Shūkan ${version} (${buildNumber}) for Beta App Review.`);
+        } catch (error) {
+          // Internal-only groups and builds Apple already cleared can reject submission.
+          if (!/returned 409/.test(error.message)) throw error;
+          console.warn(`Skipped Beta App Review submission: ${error.message}`);
+        }
+      }
       process.exit(0);
     }
     if (['FAILED', 'INVALID'].includes(build?.attributes.processingState)) {
