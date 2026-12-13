@@ -132,4 +132,39 @@ struct DownloadManagerTests {
         #expect(reader.neighbour(.next)?.chapter.url == "/new")
         #expect(reader.pageCount == 1)
     }
+
+    @Test func discardingASeriesRemovesOnlyItsDownloadsIncludingRunningWork() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try LibraryStore(folder: folder).database
+        let queue = manager(database)
+        let other = SeriesRoute(source: series.source, manga: Manga(url: "/other", title: "Other"),
+                                package: series.package)
+        queue.enqueue(series: other, title: "Other", chapter: Chapter(url: "/kept", name: "Kept"))
+        while let worker = queue.worker { await worker.value }
+        let kept = try #require(queue.items.first)
+        #expect(StorageUsage.size(of: kept.files.folder) > 0)
+
+        enqueue("/done", in: queue)
+        while let worker = queue.worker { await worker.value }
+        enqueue("/blocked", in: queue)
+        enqueue("/waiting", in: queue)
+        for await _ in images.started.stream { break }
+        let removed = queue.items(series: series)
+        #expect(removed.map(\.chapter.url) == ["/done", "/blocked", "/waiting"])
+
+        queue.discardAll(series: series)
+        await images.finish()
+        while let worker = queue.worker { await worker.value }
+
+        #expect(queue.items.map(\.chapter.url) == ["/kept"])
+        #expect(removed.allSatisfy { !FileManager.default.fileExists(atPath: $0.files.folder.path) })
+        #expect(FileManager.default.fileExists(atPath: kept.files.folder.path))
+        #expect(await !images.requests.contains("/waiting"))
+        #expect(manager(database).items.map(\.chapter.url) == ["/kept"])
+
+        queue.discardAll()
+        #expect(queue.items.isEmpty)
+        #expect(manager(database).items.isEmpty)
+        #expect(StorageUsage.size(of: queue.root) == 0)
+    }
 }

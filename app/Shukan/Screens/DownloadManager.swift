@@ -59,7 +59,8 @@ enum DownloadState {
 @MainActor @Observable final class DownloadManager {
     private let context: ModelContext
     private let backend: (SeriesRoute) async throws -> ReaderBackend
-    private let root: URL
+    /// The folder holding one subfolder per download.
+    let root: URL
     private(set) var items: [DownloadItem] = []
     var errorMessage: String?
     private var active: DownloadItem?
@@ -130,6 +131,27 @@ enum DownloadState {
         case .failed, .complete: remove(item)
         default: break
         }
+    }
+
+    /// Every download of one series, in queue order.
+    func items(series: SeriesRoute) -> [DownloadItem] {
+        items.filter {
+            $0.series.source.id == series.source.id && $0.series.package == series.package
+                && $0.series.manga.url == series.manga.url
+        }
+    }
+
+    /// Removes a download whatever its state: a waiting or running one is cancelled first.
+    func discard(_ item: DownloadItem) { remove(item) }
+
+    /// Removes every download of one series (used when it leaves the library).
+    func discardAll(series: SeriesRoute) {
+        for item in items(series: series) { remove(item) }
+    }
+
+    /// Removes every download.
+    func discardAll() {
+        for item in items { remove(item) }
     }
 
     private func remove(_ item: DownloadItem) {

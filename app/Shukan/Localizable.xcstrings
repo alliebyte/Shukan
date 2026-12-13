@@ -7,6 +7,12 @@
     "“%@” did not accept that value." : {
 
     },
+    "“%@” stays in your library and reading progress is kept." : {
+
+    },
+    "%@ available on this device." : {
+
+    },
     "%@ Settings" : {
 
     },
@@ -65,6 +71,18 @@
       }
     },
     "%lld skipped" : {
+
+    },
+    "^[%lld chapter](inflect: true)" : {
+
+    },
+    "^[%lld chapter](inflect: true) · Not in library" : {
+
+    },
+    "^[%lld downloaded chapter](inflect: true) will also be deleted." : {
+
+    },
+    "^[%lld page](inflect: true)" : {
 
     },
     "1 hour" : {
@@ -145,6 +163,9 @@
     "Allow notifications for Shūkan in iOS Settings to get alerts for new chapters." : {
 
     },
+    "App" : {
+
+    },
     "App Icon" : {
 
     },
@@ -208,6 +229,9 @@
     "Build" : {
 
     },
+    "Cache" : {
+
+    },
     "Cancel" : {
 
     },
@@ -235,6 +259,9 @@
     "Chapter %@" : {
 
     },
+    "Chapters can be downloaded from series in your library. Swipe left on a chapter to delete it." : {
+
+    },
     "Chapters you read appear here." : {
 
     },
@@ -258,6 +285,9 @@
 
     },
     "Clear" : {
+
+    },
+    "Clear Cache" : {
 
     },
     "Clear filter" : {
@@ -350,6 +380,9 @@
     "Couldn’t update downloads. Check available storage and try again." : {
 
     },
+    "Cover images, repository indexes and temporary reader pages. They are downloaded again when needed. Downloads and your library are not affected." : {
+
+    },
     "Crescent" : {
 
     },
@@ -380,6 +413,15 @@
     "Delete “%@”? Its series will stay in your library." : {
 
     },
+    "Delete ^[%lld Chapter](inflect: true)" : {
+
+    },
+    "Delete All Downloads" : {
+
+    },
+    "Delete all downloads?" : {
+
+    },
     "Delete category?" : {
 
     },
@@ -387,6 +429,18 @@
 
     },
     "Delete download?" : {
+
+    },
+    "Delete Downloads" : {
+
+    },
+    "Delete downloads for this series?" : {
+
+    },
+    "Delete Read Downloads" : {
+
+    },
+    "Delete read downloads?" : {
 
     },
     "Description" : {
@@ -416,7 +470,16 @@
     "Download failed" : {
 
     },
+    "Download Queue" : {
+
+    },
     "Downloaded" : {
+
+    },
+    "Downloaded chapters marked as read are removed." : {
+
+    },
+    "Downloaded chapters stay on this device until you delete them in Settings > Storage." : {
 
     },
     "Downloading" : {
@@ -447,6 +510,9 @@
 
     },
     "Every chapter is marked as read." : {
+
+    },
+    "Every downloaded chapter is removed and waiting downloads are cancelled. Reading progress is kept." : {
 
     },
     "Exclude" : {
@@ -619,6 +685,9 @@
 
     },
     "Library" : {
+
+    },
+    "Library & Data" : {
 
     },
     "Licensed" : {
@@ -1235,6 +1304,9 @@
     "Stop" : {
 
     },
+    "Storage" : {
+
+    },
     "Sunrise" : {
 
     },
@@ -1437,6 +1509,9 @@
 
     },
     "Updates Settings" : {
+
+    },
+    "Used by Shūkan" : {
 
     },
     "Using Default" : {

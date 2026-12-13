@@ -313,7 +313,13 @@ struct SeriesView: View {
                             let removedID = entry.uuid
                             if library.remove(entry) {
                                 updater?.removeUnseenDiscoveries(forEntryID: removedID)
+                                downloads.discardAll(series: route)
                             }
+                        }
+                    } message: {
+                        let count = downloads.items(series: route).count
+                        if count > 0 {
+                            Text("^[\(count) downloaded chapter](inflect: true) will also be deleted.")
                         }
                     }
                 } else if saved.isEmpty {
@@ -535,7 +541,9 @@ struct SeriesView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint(Text("Opens the reader"))
-                        ChapterDownloadButton(item: download) { enqueueDownload(row) }
+                        if download != nil || canDownload {
+                            ChapterDownloadButton(item: download) { enqueueDownload(row) }
+                        }
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button {
@@ -609,7 +617,11 @@ struct SeriesView: View {
 
     private var downloads: DownloadManager { library.downloads }
 
+    /// Downloads are offered only for series saved in the library.
+    private var canDownload: Bool { matchingSavedEntry != nil }
+
     private func enqueueDownload(_ row: ChapterRow) {
+        guard canDownload else { return }
         downloads.enqueue(series: route, title: details.title, chapter: row.chapter)
     }
 
@@ -632,7 +644,7 @@ struct SeriesView: View {
                     downloads.delete(item)
                 }
             }
-        } else {
+        } else if canDownload {
             Button("Download", systemImage: "arrow.down.circle") { enqueueDownload(row) }
         }
     }

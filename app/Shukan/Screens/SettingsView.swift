@@ -16,6 +16,7 @@ struct SettingsView: View {
                     NavigationLink { LibrarySettingsView() } label: { Label("Library", systemImage: "books.vertical") }
                     NavigationLink { UpdatesSettingsView() } label: { Label("Updates", systemImage: "arrow.clockwise") }
                     NavigationLink { SearchSettingsView() } label: { Label("Search", systemImage: "magnifyingglass") }
+                    NavigationLink { StorageView() } label: { Label("Storage", systemImage: "internaldrive") }
                 }
                 Section("Extensions") {
                     NavigationLink {
@@ -42,6 +43,7 @@ struct SettingsView: View {
                         List {
                             Text("Your library, including covers and chapter lists, reading history and reader settings are stored on this device. iCloud sync is off.")
                             Text("Browsing, updates and reading contact repositories and sources. Extensions can make network requests. Reader page files are temporary and removed when you leave a chapter.")
+                            Text("Downloaded chapters stay on this device until you delete them in Settings > Storage.")
                         }
                         .navigationTitle("Privacy & Storage")
                     }
