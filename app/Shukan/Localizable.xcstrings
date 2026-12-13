@@ -136,6 +136,9 @@
     "All Statuses" : {
 
     },
+    "All your installed sources are in languages that are switched off. Choose more in Languages." : {
+
+    },
     "Allow notifications for Shūkan in iOS Settings to get alerts for new chapters." : {
 
     },
@@ -1175,6 +1178,9 @@
     "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories." : {
 
     },
+    "Sources in languages that are switched off aren't shown in Browse." : {
+
+    },
     "Start of" : {
 
     },
@@ -1437,6 +1443,9 @@
 
     },
     "Your installed extensions have adult content, which is hidden. You can show it in Settings › Extensions." : {
+
+    },
+    "Your installed extensions offer no sources yet." : {
 
     },
     "Your library is empty" : {

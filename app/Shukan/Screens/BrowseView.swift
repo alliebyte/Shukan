@@ -4,7 +4,9 @@
 //
 //  The Browse tab: the sources of the installed extensions, grouped by language. Each
 //  extension is loaded on its own (BrowseModel), so a broken or missing one shows its own
-//  message with a way forward and never blocks the others. The Extensions button and the
+//  message with a way forward and never blocks the others. The Languages button switches
+//  languages' sources on and off; English, Japanese, the device's languages and
+//  multi-language sources are on until changed. The Extensions button and the
 //  empty state's button open Extensions. Downloads is a disabled placeholder until M16.
 //
 
@@ -16,6 +18,7 @@ struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
+    @AppStorage(ExtensionSettings.sourceLanguagesKey) private var storedSourceLanguages = ""
     @State private var browse: BrowseModel?
     @State private var showingExtensions = false
     @State private var settingsRow: SourceRow?
@@ -74,6 +77,13 @@ struct BrowseView: View {
             .mainScreen("Browse")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let browse {
+                        NavigationLink {
+                            SourceLanguagesView(browse: browse)
+                        } label: {
+                            Label("Languages", systemImage: "character.bubble")
+                        }
+                    }
                     Button("Downloads", systemImage: "arrow.down.circle") {}
                         .disabled(true)
                     Button("Extensions", systemImage: "puzzlepiece.extension") {
@@ -99,6 +109,7 @@ struct BrowseView: View {
             if browse == nil {
                 browse = BrowseModel.live(extensions)
             }
+            applyLanguageFilter()
             await extensions.loadSaved()
             sync()
         }
@@ -106,6 +117,7 @@ struct BrowseView: View {
         .onChange(of: extensions.missingJars) { sync() }
         .onChange(of: extensions.working) { sync() }
         .onChange(of: showAdult) { sync() }
+        .onChange(of: storedSourceLanguages) { applyLanguageFilter() }
     }
 
     private func sync() {
@@ -114,12 +126,20 @@ struct BrowseView: View {
 
     /// The guide at the top of the list for the built-in extension, while the user has
     /// installed no extension of their own. Hidden while its sources are still loading (the
-    /// empty state covers that wait) and when every installed extension is adult-hidden.
+    /// empty state covers that wait), when every installed extension is adult-hidden, or when
+    /// every source is hidden by language.
     private func showsAddSourceGuide(_ browse: BrowseModel) -> Bool {
         !extensions.installed.isEmpty
             && !extensions.hasUserInstalledExtension
             && !browse.visible.isEmpty
+            && !browse.sections.isEmpty
             && !browse.isLoading
+    }
+
+    /// The stored source languages, applied without reloading any extension: filtering is
+    /// only how the loaded sources are listed.
+    private func applyLanguageFilter() {
+        browse?.shownLanguages = ExtensionSettings.sourceLanguages(from: storedSourceLanguages)
     }
 
     private func problemRow(_ record: InstalledExtension, _ state: BrowseModel.ExtensionState, browse: BrowseModel) -> some View {
@@ -152,20 +172,45 @@ struct BrowseView: View {
     @ViewBuilder
     private var emptyState: some View {
         if let browse, browse.sections.isEmpty, browse.problems.isEmpty {
-            if extensions.installed.isEmpty, extensions.isPreparingBundled {
-                ProgressView("Setting up sources…")
-            } else if extensions.installed.isEmpty {
-                ContentUnavailableView {
-                    Label("No sources yet", systemImage: "globe")
-                } description: {
-                    Text("Install extensions to get sources.")
-                } actions: {
-                    Button("Extensions") { showingExtensions = true }
-                        .buttonStyle(.borderedProminent)
+            // Languages before adult content: loaded sources hidden only by language can be
+            // switched back on, so that remedy is offered even if a hidden adult extension
+            // is also installed (see SourceListEmptyReason).
+            switch SourceListEmptyReason.resolve(
+                installedCount: extensions.installed.count,
+                isLoading: browse.isLoading,
+                showAdult: showAdult,
+                hasAdultInstalled: extensions.installed.contains(where: { $0.contentWarning.isAdult }),
+                hiddenByLanguageCount: browse.hiddenByLanguageCount
+            ) {
+            case .noInstalledExtensions:
+                if extensions.isPreparingBundled {
+                    ProgressView("Setting up sources…")
+                } else {
+                    ContentUnavailableView {
+                        Label("No sources yet", systemImage: "globe")
+                    } description: {
+                        Text("Install extensions to get sources.")
+                    } actions: {
+                        Button("Extensions") { showingExtensions = true }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
-            } else if browse.isLoading {
+            case .loading:
                 ProgressView("Loading sources…")
-            } else if !showAdult, extensions.installed.contains(where: { $0.contentWarning.isAdult }) {
+            case .languagesHidden:
+                ContentUnavailableView {
+                    Label("No sources to show", systemImage: "globe")
+                } description: {
+                    Text("All your installed sources are in languages that are switched off. Choose more in Languages.")
+                } actions: {
+                    NavigationLink {
+                        SourceLanguagesView(browse: browse)
+                    } label: {
+                        Text("Languages")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            case .adultContentHidden:
                 ContentUnavailableView {
                     Label("No sources to show", systemImage: "globe")
                 } description: {
@@ -174,7 +219,7 @@ struct BrowseView: View {
                     Button("Extensions") { showingExtensions = true }
                         .buttonStyle(.bordered)
                 }
-            } else {
+            case .noSourcesOffered:
                 ContentUnavailableView {
                     Label("No sources yet", systemImage: "globe")
                 } description: {
