@@ -109,9 +109,17 @@ struct StorageView: View {
         }
     }
 
-    /// Re-measure when downloads are added, removed or finish.
+    /// Re-measure when downloads are added, removed, finish or fail (a failure removes its pages).
     private var signature: [String] {
-        manager.items.map { "\($0.id)\(Self.isComplete($0.state))" }
+        manager.items.map { item in
+            let phase = switch item.state {
+            case .queued: "q"
+            case .downloading: "d"
+            case .failed: "f"
+            case .complete: "c"
+            }
+            return "\(item.id)\(phase)"
+        }
     }
 
     private var activeCount: Int {

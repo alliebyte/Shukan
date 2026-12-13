@@ -23,9 +23,9 @@ Library and extensions share a SwiftData container in `Application Support` (Clo
 
 ## Downloads
 
-Tap the download icon in a chapter list. Browse → Downloads shows queued, active, failed and completed chapters. Swipe or long-press for actions. Tapping a completed chapter opens the reader without loading the source. Deleting pages keeps reading progress.
+Only series in the library can be downloaded: tap the download icon in a chapter list. Browse → Downloads shows queued, active, failed and completed chapters. Swipe or long-press for actions. Tapping a completed chapter opens the reader without loading the source. Deleting pages keeps reading progress.
 
-The queue runs one chapter at a time. Interrupted work starts over on launch. Failed chapters wait for manual retry. Pages live in backup-excluded `Application Support/Downloads/<UUID>/` and become readable only after every image passes validation. The reader links them into its temporary cache. Removing a series from the library leaves its downloads intact.
+The queue runs one chapter at a time. Interrupted work starts over on launch. Failed chapters wait for manual retry. Pages live in backup-excluded `Application Support/Downloads/<UUID>/` and become readable only after every image passes validation. The reader links them into its temporary cache. Removing a series from the library deletes its downloads. Settings → Storage lists downloads by series and chapter (largest first) with swipe and bulk deletion, and clears `Library/Caches`.
 
 ## Code Layout
 
@@ -50,7 +50,8 @@ Edit `Sunrise` (primary / system default `nil`), `TideSeal`, and `Crescent` in I
 - **`Shukan/PrivacyInfo.xcprivacy`:** No tracking, no collected data. Required-reason APIs declared:
   - File timestamp (`stat`/`fstat`/`lstat`): `C617.1` (app container & bundle only).
   - User defaults (`@AppStorage`): `CA92.1`.
-  - Disk space (`statfs`/`statvfs`), system boot time, active keyboards: **not declared** (`statfs` patched out of OpenJ9/OMR until M16 downloads).
+  - Disk space (`volumeAvailableCapacityForImportantUsage`): `85F4.1` (free space shown in Settings → Storage).
+  - System boot time, active keyboards: **not declared**.
 - Recheck binary symbols after runtime/Swift changes: `nm -u Shukan.app/Shukan | grep -E "^ *_(stat|fstat|lstat|statfs|statvfs|fstatfs|fstatvfs|getfsstat|getattrlist|mach_absolute_time)"`.
 
 ## Download regression tests

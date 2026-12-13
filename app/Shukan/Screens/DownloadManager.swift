@@ -5,8 +5,8 @@ import ShukanExtensions
 import SwiftData
 import SwiftUI
 
-/// Device-local queue. No relationships to synced records, so removing a
-/// library entry or extension does not remove a manually saved chapter.
+/// Device-local queue. No relationships to synced records: removing an extension
+/// keeps a saved chapter, and removing a library entry deletes its downloads explicitly.
 @Model final class DownloadRecord {
     var uuid = UUID()
     var added = Date()
