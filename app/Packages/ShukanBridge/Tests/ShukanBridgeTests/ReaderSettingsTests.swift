@@ -9,7 +9,7 @@ import ShukanBridge
         let settings = ReaderSettings()
         #expect(settings.mode == .rightToLeft)
         #expect(settings.background == .black)
-        #expect(settings.tapNavigation && !settings.invertHorizontal)
+        #expect(!settings.tapNavigation && !settings.invertHorizontal)
         #expect(settings.pageNumber && !settings.keepAwake)
         #expect(settings.scaling == .screen)
         #expect(settings.padding == .none)
@@ -107,10 +107,30 @@ import ShukanBridge
         #expect(ReaderOverrides(data: Data("null".utf8)) == ReaderOverrides())
     }
 
+    @Test func tapNavigationOffByDefault() {
+        let settings = ReaderSettings()
+        #expect(!settings.tapNavigation)
+        for zone in [ReaderTapZone.menu, .previous, .next] {
+            #expect(settings.action(for: zone) == .menu)
+        }
+        var overrides = ReaderOverrides()
+        overrides.tapNavigation = true
+        let enabled = ReaderSettings(series: overrides)
+        #expect(enabled.tapNavigation)
+        #expect(enabled.action(for: .next) == .next)
+        #expect(enabled.action(for: .previous) == .previous)
+        overrides.tapNavigation = false
+        #expect(!ReaderSettings(series: overrides).tapNavigation)
+        for zone in [ReaderTapZone.menu, .previous, .next] {
+            #expect(ReaderSettings(series: overrides).action(for: zone) == .menu)
+        }
+    }
+
     @Test(arguments: ReadingMode.allCases)
     func tapActions(mode: ReadingMode) {
         var overrides = ReaderOverrides()
         overrides.mode = mode
+        overrides.tapNavigation = true
         overrides.invertHorizontal = true
         let settings = ReaderSettings(series: overrides)
         let horizontal = mode == .leftToRight || mode == .rightToLeft
