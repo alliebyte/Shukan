@@ -97,6 +97,9 @@
     "Add" : {
 
     },
+    "Add a repository" : {
+
+    },
     "Add a repository to see the languages its extensions are in." : {
 
     },
@@ -243,6 +246,9 @@
 
     },
     "Clear" : {
+
+    },
+    "Clear filter" : {
 
     },
     "Clear Filters" : {
@@ -408,6 +414,9 @@
 
     },
     "Extensions" : {
+
+    },
+    "Extensions come from repositories. Add a repository's address to see the extensions it offers, then install the ones you want." : {
 
     },
     "Extensions from this repository will be accepted only if they're signed with this key. Add it only if you trust the people who run it." : {
@@ -625,6 +634,9 @@
 
     },
     "More Info" : {
+
+    },
+    "More sources" : {
 
     },
     "Multiple languages" : {
@@ -1160,6 +1172,9 @@
     "Sources" : {
 
     },
+    "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories." : {
+
+    },
     "Start of" : {
 
     },
@@ -1179,6 +1194,9 @@
 
     },
     "Sunrise" : {
+
+    },
+    "Tap above" : {
 
     },
     "Tap to cycle between Ignore, Include and Exclude" : {

@@ -86,6 +86,36 @@ public struct BundledCatalog: Sendable {
     }
 }
 
+extension BundledCatalog {
+    /// Whether `repo` is the bundled repository: the one the seeder saved, or one the user added
+    /// under the same address, or under an address that resolved to the same index.
+    public func isBundledRepository(_ repo: Repo) -> Bool {
+        repo.url == repoURL || repo.indexURL == repoURL
+    }
+
+    /// Whether an extension with this package is one of the preinstalled bundled extensions,
+    /// whichever repository it was installed from.
+    public func isBundledExtension(packageName: String) -> Bool {
+        extensions.contains { $0.item.packageName == packageName }
+    }
+}
+
+/// Whether the user has added anything themselves, as opposed to only what ships with the app.
+/// The add-a-repository and add-a-source guides stay visible while this is false for their kind,
+/// even though the bundled repository and extensions are already there. With no bundled catalog
+/// (a build made without the bundled files) everything saved counts as the user's.
+public enum UserAdded {
+    public static func hasRepository(_ repos: [Repo], bundled: BundledCatalog?) -> Bool {
+        guard let bundled else { return !repos.isEmpty }
+        return repos.contains { !bundled.isBundledRepository($0) }
+    }
+
+    public static func hasInstalledExtension(_ installed: [InstalledExtension], bundled: BundledCatalog?) -> Bool {
+        guard let bundled else { return !installed.isEmpty }
+        return installed.contains { !bundled.isBundledExtension(packageName: $0.packageName) }
+    }
+}
+
 /// The host calls applying default source settings needs. `ExtensionService` is one.
 public protocol SourceSettingsHost: Sendable {
     func load(jar: URL, sha256: String?) async throws -> LoadedExtension
@@ -206,8 +236,7 @@ public actor BundledSeeder {
     /// The saved repository for the bundled one: added by the seeder, or by the user under the
     /// same address or one that resolved to the same index.
     private func bundledRepo(_ catalog: BundledCatalog) async throws -> Repo? {
-        let url = catalog.repoURL
-        return try await store.repos().first { $0.url == url || $0.indexURL == url }
+        try await store.repos().first { catalog.isBundledRepository($0) }
     }
 
     private func addRepository(_ catalog: BundledCatalog) async throws {

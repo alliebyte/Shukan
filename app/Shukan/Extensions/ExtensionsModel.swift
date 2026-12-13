@@ -85,12 +85,28 @@ final class ExtensionsModel {
     /// Sets up the bundled repository and extensions once per device (see `BundledSeeder`).
     private let seeder: BundledSeeder?
     private var seeding: Task<Void, Never>?
+    /// What ships with the app, when this build has it: which repository and extensions are the
+    /// built-in ones, as opposed to ones the user added themselves.
+    private let bundledCatalog: BundledCatalog?
 
     init(store: ExtensionStore, client: RepoClient, installer: ExtensionInstaller, seedsBundled: Bool = false) {
         self.store = store
         self.client = client
         self.installer = installer
         seeder = seedsBundled ? BundledSeeder(store: store, installer: installer) : nil
+        bundledCatalog = seedsBundled ? Self.bundledCatalog() : nil
+    }
+
+    /// Whether the user has added a repository themselves (the built-in one doesn't count), so
+    /// the add-a-repository guide can hide once they have.
+    var hasUserRepository: Bool {
+        UserAdded.hasRepository(repos, bundled: bundledCatalog)
+    }
+
+    /// Whether the user has installed an extension themselves (a built-in one doesn't count), so
+    /// the add-a-source guide can hide once they have.
+    var hasUserInstalledExtension: Bool {
+        UserAdded.hasInstalledExtension(installed, bundled: bundledCatalog)
     }
 
     /// Repos in Application Support/Extensions, index copies in Caches/Extensions. Debug builds may
@@ -176,7 +192,7 @@ final class ExtensionsModel {
     /// Adds the bundled repository and installs the bundled extensions from the app's own copies,
     /// each once per device, without blocking the screens that wait for the saved data.
     private func startSeeding() {
-        guard seeding == nil, let seeder, let catalog = Self.bundledCatalog() else { return }
+        guard seeding == nil, let seeder, let catalog = bundledCatalog else { return }
         isPreparingBundled = true
         seeding = Task {
             let failures = await seeder.run(catalog) { try await HostRuntime.shared.start().task.value.service }

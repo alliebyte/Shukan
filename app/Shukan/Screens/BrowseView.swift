@@ -14,10 +14,15 @@ import SwiftUI
 
 struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @State private var browse: BrowseModel?
     @State private var showingExtensions = false
     @State private var settingsRow: SourceRow?
+
+    private var isPadRegular: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
 
     var body: some View {
         NavigationStack {
@@ -52,6 +57,17 @@ struct BrowseView: View {
                             }
                         }
                     }
+                }
+            }
+            .listSectionSpacing(.compact)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let browse, showsAddSourceGuide(browse) {
+                    AddSourceGuide()
+                        .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 16)
+                        .padding(.top, isPadRegular ? -48 : 4)
+                        .padding(.bottom, 8)
+                        .background(isPadRegular ? Color.clear : Color(uiColor: .systemGroupedBackground))
                 }
             }
             .overlay { emptyState }
@@ -94,6 +110,16 @@ struct BrowseView: View {
 
     private func sync() {
         browse?.sync(installed: extensions.installed, missingJars: extensions.missingJars, showAdult: showAdult, busy: extensions.working)
+    }
+
+    /// The guide at the top of the list for the built-in extension, while the user has
+    /// installed no extension of their own. Hidden while its sources are still loading (the
+    /// empty state covers that wait) and when every installed extension is adult-hidden.
+    private func showsAddSourceGuide(_ browse: BrowseModel) -> Bool {
+        !extensions.installed.isEmpty
+            && !extensions.hasUserInstalledExtension
+            && !browse.visible.isEmpty
+            && !browse.isLoading
     }
 
     private func problemRow(_ record: InstalledExtension, _ state: BrowseModel.ExtensionState, browse: BrowseModel) -> some View {
@@ -159,6 +185,19 @@ struct BrowseView: View {
                 }
             }
         }
+    }
+}
+
+/// How to get more sources than the built-in extension's, shown at the top directly under
+/// the Extensions toolbar button until the user installs an extension of their own.
+private struct AddSourceGuide: View {
+    var body: some View {
+        ToolbarGuideCard(
+            title: "More sources",
+            systemImage: "puzzlepiece.extension",
+            message: "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories.",
+            arrowTrailingOffset: 54
+        )
     }
 }
 
