@@ -286,9 +286,23 @@ public enum PagePairing: Equatable, Sendable {
     }
 
     /// The spread holding page `index`; an index outside `0..<count` is its own singleton.
+    /// Computes the spread directly without allocating the chapter's full spread array.
     public func range(_ index: Int, count: Int, widePages: Set<Int> = []) -> ClosedRange<Int> {
-        guard index >= 0, index < count else { return index...index }
-        return spreads(count: count, widePages: widePages).first { $0.contains(index) } ?? index...index
+        guard index >= 0, index < count, self != .single else { return index...index }
+        if self == .firstAlone, index == 0 { return 0...0 }
+        if widePages.contains(index) { return index...index }
+        let start = self == .firstAlone ? 1 : 0
+        var runStart = start
+        for wide in widePages where wide >= start && wide < index {
+            let next = wide + 1
+            if next > runStart { runStart = next }
+        }
+        let pairStart = runStart + ((index - runStart) & ~1)
+        let pairEnd = pairStart + 1
+        if pairEnd < count, !widePages.contains(pairEnd) {
+            return pairStart...pairEnd
+        }
+        return pairStart...pairStart
     }
 }
 

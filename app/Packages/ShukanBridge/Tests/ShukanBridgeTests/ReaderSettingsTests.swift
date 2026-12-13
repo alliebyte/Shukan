@@ -220,6 +220,25 @@ import ShukanBridge
                                 hasNext: true, hasPrevious: true, widePages: [4]) == .page(5))
     }
 
+    @Test(arguments: [PagePairing.single, .firstAlone, .fromFirst])
+    func rangeMatchesSpreadsExhaustively(pairing: PagePairing) {
+        let count = 7
+        for mask in 0..<(1 << count) {
+            var wide: Set<Int> = []
+            for bit in 0..<count where (mask & (1 << bit)) != 0 {
+                wide.insert(bit)
+            }
+            // Also include out-of-range indices to ensure they are ignored.
+            wide.insert(-2)
+            wide.insert(count + 3)
+            let spreads = pairing.spreads(count: count, widePages: wide)
+            for page in 0..<count {
+                let expected = spreads.first { $0.contains(page) }
+                #expect(pairing.range(page, count: count, widePages: wide) == expected)
+            }
+        }
+    }
+
     @Test func eachFieldInheritsIndependently() throws {
         var global = ReaderOverrides()
         global.mode = .leftToRight
