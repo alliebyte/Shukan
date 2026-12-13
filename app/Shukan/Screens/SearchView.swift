@@ -2,13 +2,12 @@
 //  SearchView.swift
 //  Shukan
 //
-//  The Search tab. A Library | Sources switch picks what is searched; it starts on Library every
-//  time. Library searches as you type across title, author, artist, genres, source, and category;
-//  Sources only when the Search key is pressed (global source search is a later milestone).
+//  Library search, opened from the Library toolbar. Searches as you type across title, author,
+//  artist, genres, source, and category.
 //
 //  The search bar sits at the bottom (the default) or the top, set in Settings › Search. The
 //  bottom bar is built by hand because on iOS 27 the stock bottom search field draws under the tab
-//  bar; the top one is the stock search field with its own scope switch.
+//  bar; the top one is the stock search field.
 //
 
 import ShukanBridge
@@ -16,10 +15,6 @@ import ShukanExtensions
 import SwiftData
 import SwiftUI
 import UIKit
-
-enum SearchScope: Hashable {
-    case library, sources
-}
 
 enum SearchBarPosition: String {
     case bottom, top
@@ -35,13 +30,7 @@ struct SearchView: View {
     @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
     @Query private var memberships: [CategoryMembership]
     @State private var query = ""
-    @State private var scope = SearchScope.library
-    /// The text last submitted with the Search key, for the Sources scope.
-    @State private var submitted = ""
     @FocusState private var fieldFocused: Bool
-
-    /// Global source search is not implemented yet.
-    private let hasSources = false
 
     private var visibleEntries: [LibraryEntry] {
         let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
@@ -68,35 +57,42 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            let results = scope == .library ? libraryResults : []
-            searchBar(
-                List {
-                    if scope == .library {
-                        ForEach(results) { entry in
-                            if let route = entry.route {
-                                NavigationLink(value: route) {
-                                    LibrarySearchRow(entry: entry, provider: provider(for: route))
-                                }
-                            }
+        let results = libraryResults
+        searchBar(
+            List {
+                ForEach(results) { entry in
+                    if let route = entry.route {
+                        NavigationLink(value: route) {
+                            LibrarySearchRow(entry: entry, provider: provider(for: route))
                         }
                     }
                 }
-                .overlay {
-                    emptyState(hasResults: !results.isEmpty)
-                }
-                .mainScreen("Search")
-                .scrollDismissesKeyboard(.immediately)
-            )
-            .onChange(of: query) {
-                if query.isEmpty { submitted = "" }
             }
-            .navigationDestination(for: SeriesRoute.self) { route in
-                let snapshot = entries.first {
-                    $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
-                }?.snapshot
-                SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
+            .overlay {
+                emptyState(hasResults: !results.isEmpty)
             }
+            .scrollDismissesKeyboard(.immediately)
+        )
+        .navigationTitle("Search")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Text("Search")
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityHidden(true)
+            }
+        }
+        .navigationDestination(for: SeriesRoute.self) { route in
+            let snapshot = entries.first {
+                $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
+            }?.snapshot
+            SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
         }
     }
 
@@ -116,56 +112,40 @@ struct SearchView: View {
         case .top:
             content
                 .searchable(text: $query)
-                .searchScopes($scope, activation: .onSearchPresentation) {
-                    Text("Library").tag(SearchScope.library)
-                    Text("Sources").tag(SearchScope.sources)
-                }
-                .onSubmit(of: .search) {
-                    submitted = query
-                }
         }
     }
 
-    /// The search field above the tab bar (and above the keyboard while typing), with the scope
-    /// switch over it and a close button while the field is in use. Centered and at most 600
-    /// points wide, so it does not stretch across an iPad.
+    /// The search field above the tab bar (and above the keyboard while typing), with a close
+    /// button while the field is in use. Centered and at most 600 points wide, so it does not
+    /// stretch across an iPad.
     private var bottomSearchBar: some View {
-        VStack(spacing: 10) {
-            Picker("Search in", selection: $scope) {
-                Text("Library").tag(SearchScope.library)
-                Text("Sources").tag(SearchScope.sources)
-            }
-            .pickerStyle(.segmented)
-
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Search library", text: $query)
+                    .focused($fieldFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(.iconOnly)
                         .foregroundStyle(.secondary)
-                    TextField("Search", text: $query)
-                        .focused($fieldFocused)
-                        .submitLabel(.search)
-                        .autocorrectionDisabled()
-                        .onSubmit { submitted = query }
-                    if !query.isEmpty {
-                        Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
-                            .labelStyle(.iconOnly)
-                            .foregroundStyle(.secondary)
-                    }
                 }
-                .padding(.horizontal, 16)
-                .frame(height: 48)
-                .glassEffect(.regular.interactive(), in: .capsule)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .glassEffect(.regular.interactive(), in: .capsule)
 
-                if fieldFocused {
-                    Button("Close", systemImage: "xmark") {
-                        query = ""
-                        fieldFocused = false
-                    }
-                    .labelStyle(.iconOnly)
-                    .font(.title3)
-                    .frame(width: 48, height: 48)
-                    .glassEffect(.regular.interactive(), in: .circle)
+            if fieldFocused {
+                Button("Close", systemImage: "xmark") {
+                    query = ""
+                    fieldFocused = false
                 }
+                .labelStyle(.iconOnly)
+                .font(.title3)
+                .frame(width: 48, height: 48)
+                .glassEffect(.regular.interactive(), in: .circle)
             }
         }
         .frame(maxWidth: 600)
@@ -176,29 +156,16 @@ struct SearchView: View {
 
     @ViewBuilder
     private func emptyState(hasResults: Bool) -> some View {
-        switch scope {
-        case .library:
-            if trimmedQuery.isEmpty {
-                if visibleEntries.isEmpty {
-                    ContentUnavailableView("Your library is empty", systemImage: "books.vertical",
-                                           description: Text("Series you add from Browse can be searched here."))
-                } else {
-                    ContentUnavailableView("Search your library", systemImage: "books.vertical",
-                                           description: Text("Find series by title, author, genre, source, or category."))
-                }
-            } else if !hasResults {
-                ContentUnavailableView.search(text: trimmedQuery)
-            }
-        case .sources:
-            if !hasSources {
-                ContentUnavailableView("No sources installed", systemImage: "puzzlepiece.extension",
-                                       description: Text("Install extensions from Browse first."))
-            } else if submitted.isEmpty {
-                ContentUnavailableView("Search sources", systemImage: "globe",
-                                       description: Text("Type a title and press Search to look in every installed source."))
+        if trimmedQuery.isEmpty {
+            if visibleEntries.isEmpty {
+                ContentUnavailableView("Your library is empty", systemImage: "books.vertical",
+                                       description: Text("Series you add from Browse can be searched here."))
             } else {
-                ContentUnavailableView.search(text: submitted)
+                ContentUnavailableView("Search your library", systemImage: "books.vertical",
+                                       description: Text("Find series by title, author, genre, source, or category."))
             }
+        } else if !hasResults {
+            ContentUnavailableView.search(text: trimmedQuery)
         }
     }
 }
@@ -259,7 +226,7 @@ private struct LibrarySearchRow: View {
 
 #Preview {
     let library = try! LibraryStore(folder: URL.temporaryDirectory.appending(path: UUID().uuidString))
-    return SearchView()
+    return NavigationStack { SearchView() }
         .environment(library)
         .modelContainer(library.database)
 }

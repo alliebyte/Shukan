@@ -503,9 +503,6 @@
     "Install %@" : {
 
     },
-    "Install extensions from Browse first." : {
-
-    },
     "Install extensions to get sources." : {
 
     },
@@ -736,9 +733,6 @@
 
     },
     "No settings" : {
-
-    },
-    "No sources installed" : {
 
     },
     "No sources to show" : {
@@ -1025,10 +1019,7 @@
     "Search filters" : {
 
     },
-    "Search in" : {
-
-    },
-    "Search sources" : {
+    "Search library" : {
 
     },
     "Search this source" : {
@@ -1170,9 +1161,6 @@
 
     },
     "Source: %@" : {
-
-    },
-    "Sources" : {
 
     },
     "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories." : {
@@ -1365,9 +1353,6 @@
 
     },
     "Try Again" : {
-
-    },
-    "Type a title and press Search to look in every installed source." : {
 
     },
     "Uncategorized" : {

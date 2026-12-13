@@ -70,7 +70,7 @@ struct BrowseView: View {
                         .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 16)
                         .padding(.top, isPadRegular ? -48 : 4)
                         .padding(.bottom, 8)
-                        .background(isPadRegular ? Color.clear : Color(uiColor: .systemGroupedBackground))
+                        .background(Color(uiColor: .systemGroupedBackground))
                 }
             }
             .overlay { emptyState }

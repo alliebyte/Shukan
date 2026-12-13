@@ -85,6 +85,7 @@ struct LibraryView: View {
     @Query private var chapterStates: [ChapterState]
     @Query private var history: [ReadingHistoryEntry]
     @State private var managing = false
+    @State private var showingSearch = false
     @State private var showingHistory = false
     @State private var collapsed: Set<String> = []
 
@@ -248,6 +249,9 @@ struct LibraryView: View {
             .mainScreen("Library")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Search", systemImage: "magnifyingglass") {
+                        showingSearch = true
+                    }
                     organizeMenu
                     Button("History", systemImage: "clock.arrow.circlepath") {
                         showingHistory = true
@@ -263,6 +267,9 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $managing) { CategoryEditor(entry: nil) }
+            .navigationDestination(isPresented: $showingSearch) {
+                SearchView()
+            }
             .navigationDestination(isPresented: $showingHistory) {
                 HistoryView()
             }
