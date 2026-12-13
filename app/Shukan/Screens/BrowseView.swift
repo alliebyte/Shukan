@@ -81,15 +81,7 @@ struct BrowseView: View {
         }
         .task {
             if browse == nil {
-                let model = extensions
-                browse = BrowseModel { record in
-                    // The shared startup does not propagate this task's cancellation, so
-                    // check explicitly before dispatching the load to the host.
-                    let service = try await HostRuntime.shared.start().task.value.service
-                    try Task.checkCancellation()
-                    return try await service.load(jar: model.jar(of: record),
-                                                  sha256: record.convertedFromAPK == true ? record.sha256 : nil)
-                }
+                browse = BrowseModel.live(extensions)
             }
             await extensions.loadSaved()
             sync()
@@ -173,4 +165,17 @@ struct BrowseView: View {
 #Preview {
     BrowseView()
         .environment(ExtensionsModel.live())
+}
+
+extension BrowseModel {
+    static func live(_ model: ExtensionsModel) -> BrowseModel {
+        BrowseModel { record in
+            // The shared startup does not propagate this task's cancellation, so
+            // check explicitly before dispatching the load to the host.
+            let service = try await HostRuntime.shared.start().task.value.service
+            try Task.checkCancellation()
+            return try await service.load(jar: model.jar(of: record),
+                                          sha256: record.convertedFromAPK == true ? record.sha256 : nil)
+        }
+    }
 }

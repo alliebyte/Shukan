@@ -19,7 +19,6 @@ struct LibrarySettingsView: View {
             }
             Section {
                 Button("Manage Categories", systemImage: "folder") { managing = true }
-                NavigationLink("Updates & Smart Filters") { UpdatesSettingsView() }
             }
         }
         .navigationTitle("Library")

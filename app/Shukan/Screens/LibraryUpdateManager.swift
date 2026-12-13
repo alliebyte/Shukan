@@ -5,6 +5,7 @@ import Foundation
 import ShukanBridge
 import ShukanExtensions
 import SwiftData
+import UIKit
 import Synchronization
 import UserNotifications
 
@@ -151,6 +152,8 @@ private nonisolated final class OneShotWaitGate: Sendable {
         let title: String
     }
 
+    @ObservationIgnored private var coverTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingCovers: [WorkItem] = []
     private let library: LibraryStore
     private let defaults: UserDefaults
 
@@ -457,6 +460,8 @@ private nonisolated final class OneShotWaitGate: Sendable {
             return (existing, false)
         }
 
+        coverTask?.cancel()
+        coverTask = nil
         isUpdating = true
         completedCount = 0
         succeededCount = 0
@@ -630,6 +635,33 @@ private nonisolated final class OneShotWaitGate: Sendable {
         }
 
         scheduleBackgroundRefresh()
+
+        // Artwork is best effort. Finish all chapter commits and notifications first.
+        let covers = pendingCovers
+        pendingCovers = []
+        guard !Task.isCancelled, !covers.isEmpty else { return }
+        // Let the update slot clear before fetching artwork. A new check takes priority.
+        coverTask = Task(priority: .utility) { [weak self] in
+            for item in covers {
+                guard !Task.isCancelled else { return }
+                await self?.hydrateCover(for: item)
+            }
+        }
+    }
+
+    private func hydrateCover(for item: WorkItem) async {
+        let id = item.entryID
+        let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == id })
+        guard let entry = (try? library.database.mainContext.fetch(fetch))?.first,
+              let url = entry.cover, url != entry.cachedCoverURL,
+              let revision = preFetchRevision(for: item) else { return }
+        let extensions = library.extensions
+        let image = await CoverCache.load(source: item.sourceID, package: item.package, urlString: url) {
+            try await extensions.libraryService(package: item.package, source: item.sourceID)
+        }
+        guard !Task.isCancelled, preFetchRevision(for: item) == revision,
+              entry.cover == url, entry.cachedCoverURL != url, let data = image?.pngData() else { return }
+        library.write { _ in entry.saveCover(data, url: url) }
     }
 
     /// Returns the entry's current revision if it is still saved and allowed under the live
@@ -668,6 +700,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
                 now: Date()
             ) {
             case .saved(let added):
+                if entry.cover != entry.cachedCoverURL { pendingCovers.append(item) }
                 succeededCount += 1
                 if !added.isEmpty {
                     currentRunDiscovered.append(contentsOf: added)

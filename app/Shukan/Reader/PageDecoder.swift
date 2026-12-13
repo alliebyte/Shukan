@@ -29,6 +29,9 @@ final class PageDecoder {
     nonisolated static let maxPixels = 12_000_000
     static let maxConcurrent = 2
 
+    #if DEBUG
+    var timings: ReaderTimings?
+    #endif
     /// The files of the shown page and its neighbours; only these are decoded.
     var wanted: Set<URL> = []
 
@@ -104,9 +107,15 @@ final class PageDecoder {
         }
         guard !closed, wanted.contains(file) else { return .skipped }
         let started = epoch
+        #if DEBUG
+        let start = timings == nil ? nil : ContinuousClock.now
+        #endif
         let image = await Task.detached(priority: .userInitiated) { Self.decode(file) }.value
         guard !closed, started == epoch else { return .skipped }
         guard let image else { return .unreadable }
+        #if DEBUG
+        if let start { timings?.decode.append(ReaderTimings.milliseconds(start.duration(to: .now))) }
+        #endif
         let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
         cache.setObject(image, forKey: file.path as NSString, cost: cost)
         return .image(image)

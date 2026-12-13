@@ -359,7 +359,8 @@ struct LibraryView: View {
                 if let route = entry.route {
                     NavigationLink(value: route) {
                         MangaCell(manga: Manga(url: entry.seriesURL, title: entry.title, thumbnailUrl: entry.cover),
-                                  source: route.source.id, package: route.package, provider: provider(for: route))
+                                  source: route.source.id, package: route.package, entry: entry,
+                                  provider: provider(for: route))
                     }
                     .buttonStyle(.plain)
                 } else {

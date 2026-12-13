@@ -380,6 +380,22 @@ struct ReaderCoreTests {
 
     // MARK: - PagePreloader
 
+    @Test("changing preload distance at the same page replans without restarting visible fetches")
+    func livePreloadDistance() async {
+        let provider = FakePageProvider()
+        let preloader = PagePreloader(pages: makePages(6), provider: provider, folder: temporaryFolder(),
+                                      maxConcurrent: 5)
+        await preloader.focus(0, preload: .minimal)
+        #expect(await preloader.state(of: 1) == .loading)
+        #expect(await preloader.state(of: 2) == .waiting)
+        await preloader.focus(0, preload: .standard)
+        #expect(await preloader.state(of: 4) == .loading)
+        await preloader.focus(0, visible: 0...2, preload: .minimal)
+        #expect(await preloader.state(of: 2) == .loading)
+        #expect(await preloader.state(of: 4) == .waiting)
+        await closeAndSettle(preloader, provider)
+    }
+
     @Test("the preloader runs at most maxConcurrent fetches at once and stops at the preload window")
     func preloaderConcurrencyAndWindow() async {
         let provider = FakePageProvider()

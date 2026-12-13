@@ -33,6 +33,7 @@ struct ReaderWebtoon: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: WebtoonViewController, context: Context) {
+        controller.applyAppearance()
         controller.syncChaptersRevision(chaptersRevision)
         // A jump made outside the strip (the slider) scrolls it to that page.
         controller.follow(model.currentIndex)
@@ -120,7 +121,7 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        applyAppearance()
         scrollView.frame = view.bounds
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         scrollView.delegate = self
@@ -184,8 +185,19 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
 
     private var cardHeight: CGFloat { max(screenHeight * 0.45, 280) }
 
+    private var padding: CGFloat = 0
+    private var pageWidth: CGFloat { max(1, stripWidth - 2 * padding) }
+
+    func applyAppearance() {
+        view.backgroundColor = model.settings.background.color
+        let next = CGFloat(model.settings.padding.rawValue)
+        guard next != padding else { return }
+        padding = next
+        relayoutPages()
+    }
+
     private func pageHeight(_ index: Int) -> CGFloat {
-        if let aspect = aspects[index] { return max(stripWidth * aspect, 1) }
+        if let aspect = aspects[index] { return max(pageWidth * aspect, 1) }
         return screenHeight
     }
 
@@ -214,7 +226,7 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
         y += cardHeight
         for (index, page) in pageViews.enumerated() {
             let height = pageHeight(index)
-            page.frame = CGRect(x: 0, y: y, width: stripWidth, height: height)
+            page.frame = CGRect(x: padding, y: y, width: pageWidth, height: height)
             y += height
         }
         bottomCard?.frame = CGRect(x: 0, y: y, width: stripWidth, height: cardHeight)
@@ -254,6 +266,10 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
     private func setAspect(_ aspect: CGFloat, of index: Int) {
         guard aspects.indices.contains(index), aspects[index] != aspect, aspect.isFinite, aspect > 0 else { return }
         aspects[index] = aspect
+        relayoutPages()
+    }
+
+    private func relayoutPages() {
         guard stripWidth > 0 else { return }
         // Keeps what is being read still while a page above it grows or shrinks. While a jump to a
         // page waits for the first layout there is nothing to keep.
@@ -322,7 +338,10 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
     }
 
     private func updateVisible(userInitiated: Bool) {
-        guard !dismantled, let (current, visible, intersecting) = visiblePages() else { return }
+        guard !dismantled, let (middle, visible, intersecting) = visiblePages() else { return }
+        // A short page may no longer cover the midpoint once its aspect ratio or padding
+        // is known. Keep the requested page until the user scrolls or it leaves the screen.
+        let current = !userInitiated && visible.contains(reportedIndex) ? reportedIndex : middle
         let previous = lastVisible
         let previousIntersecting = lastIntersecting
         lastVisible = visible
@@ -421,7 +440,7 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
         let point = recognizer.location(in: view)
         let zone = ReaderTapZone.zone(atX: Double(point.x), y: Double(point.y), width: Double(view.bounds.width),
                                       height: Double(view.bounds.height), mode: .webtoon)
-        switch zone {
+        switch model.settings.action(for: zone) {
         case .next: step(forward: true, animated: !UIAccessibility.isReduceMotionEnabled)
         case .previous: step(forward: false, animated: !UIAccessibility.isReduceMotionEnabled)
         case .menu: model.chromeVisible.toggle()

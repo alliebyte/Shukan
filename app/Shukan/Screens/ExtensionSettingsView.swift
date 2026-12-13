@@ -29,7 +29,7 @@ struct ExtensionSettingsView: View {
                 Text("When this is off, only extensions that their repository marks as safe are listed. Extensions marked as mixed or adult can show sexual content.")
             }
         }
-        .navigationTitle("Extensions")
+        .navigationTitle("Adult Content")
         .alert("Show adult extensions?", isPresented: $confirmingAge) {
             Button("I'm 18 or Older") { showAdult = true }
             Button("Cancel", role: .cancel) {}

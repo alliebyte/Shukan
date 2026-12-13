@@ -4,8 +4,7 @@
 //
 //  The reader's state: one chapter at a time, in one of four reading modes (M10): right to left
 //  (the default), left to right, vertical paging, or webtoon (one continuous vertical scroll).
-//  The mode can be changed while reading and is kept when moving on to another chapter, but not
-//  after the reader closes (reader defaults and a mode per series are later milestones).
+//  Resolved preferences apply without reopening the chapter.
 //
 //  Opening a chapter asks the extension for its pages (`source.pages`), then a `PagePreloader`
 //  fetches the shown page and the ones around it through the `PageImageProvider` (for now always
@@ -75,7 +74,8 @@ final class ReaderModel {
     private(set) var chapters: [ChapterRow]
     /// Bumped when `chapters` updates asynchronously so the pager/strip refreshes neighbours.
     private(set) var chaptersRevision = 0
-    private(set) var mode: ReadingMode = .default
+    private(set) var settings = ReaderSettings()
+    var mode: ReadingMode { settings.mode }
     private(set) var phase: Phase = .loading
     private(set) var pageCount = 0
     /// What the reader shows: a page, or (paged modes) a transition past either end.
@@ -172,8 +172,10 @@ final class ReaderModel {
     func pageDisplayed(_ index: Int) {
         guard !closed, phase == .reading, index >= 0, index < pageCount else { return }
         displayedPages.insert(index)
-        if !suppressProgressUntilMoved, index == pageCount - 1, isPageVisible(index) {
-            recordProgress(page: index)
+        let last = pageCount - 1
+        if !suppressProgressUntilMoved, isPageVisible(index), spread(at: index).contains(last),
+           spread(at: index).allSatisfy({ displayedPages.contains($0) }) {
+            recordProgress(page: last)
         }
     }
 
@@ -184,7 +186,7 @@ final class ReaderModel {
 
     private func isPageVisible(_ index: Int) -> Bool {
         if mode.isPaged {
-            return position == .page(index)
+            return position.page != nil && spread(at: currentIndex).contains(index)
         }
         return onScreenPages?.contains(index) ?? false
     }
@@ -244,9 +246,37 @@ final class ReaderModel {
         load()
     }
 
-    func setMode(_ mode: ReadingMode) {
-        guard mode != self.mode else { return }
-        self.mode = mode
+    private var landscape = false
+    var pairing: PagePairing {
+        guard settings.usesSpreads(landscape: landscape) else { return .single }
+        return settings.firstPageAlone ? .firstAlone : .fromFirst
+    }
+    private var paired: Bool { pairing != .single }
+
+    func setLandscape(_ value: Bool) {
+        let wasPaired = paired
+        landscape = value
+        if paired != wasPaired, phase == .reading {
+            focus(currentIndex)
+            predecodeNeighbours()
+        }
+    }
+
+    func spread(at index: Int) -> ClosedRange<Int> {
+        pairing.range(index, count: pageCount)
+    }
+
+    func apply(_ settings: ReaderSettings) {
+        let previousPairing = pairing
+        let previous = self.settings
+        self.settings = settings
+        guard previous.mode != mode else {
+            if phase == .reading, previous.preload != settings.preload || previousPairing != pairing {
+                focus(currentIndex)
+                predecodeNeighbours()
+            }
+            return
+        }
         startAtEnd = false
         visiblePages = nil
         onScreenPages = nil
@@ -430,7 +460,17 @@ final class ReaderModel {
         Self.removeLeftoversOnce()
         let refs = pages.map { PageRef(source: route.source.id, chapterURL: chapter.chapter.url, page: $0) }
         let folder = Self.root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let preloader = PagePreloader(pages: refs, provider: images, folder: folder,
+        var provider = images
+        #if DEBUG
+        decoder.timings = nil
+        if UserDefaults.standard.bool(forKey: ReaderTimings.key) {
+            let timings = ReaderTimings()
+            ReaderTimings.latest = timings
+            decoder.timings = timings
+            provider = TimedImages(provider: images, timings: timings)
+        }
+        #endif
+        let preloader = PagePreloader(pages: refs, provider: provider, folder: folder,
                                       describe: { SourceMessages.text(for: $0) })
         self.preloader = preloader
         pageCount = refs.count
@@ -469,11 +509,12 @@ final class ReaderModel {
     private func focus(_ index: Int) {
         guard let preloader else { return }
         focusedIndex = index
-        let visible = mode.isPaged ? nil : visiblePages
+        let visible = paired ? spread(at: index) : (mode.isPaged ? nil : visiblePages)
+        let preload = settings.preload
         let previous = focusTask
         focusTask = Task {
             await previous?.value
-            await preloader.focus(index, visible: visible)
+            await preloader.focus(index, visible: visible, preload: preload)
         }
     }
 
@@ -484,7 +525,8 @@ final class ReaderModel {
         if !mode.isPaged, let visiblePages {
             return max(visiblePages.lowerBound - 1, 0)...min(visiblePages.upperBound + 1, pageCount - 1)
         }
-        return max(currentIndex - 1, 0)...min(currentIndex + 1, pageCount - 1)
+        let range = spread(at: currentIndex)
+        return max(range.lowerBound - 1, 0)...min(range.upperBound + 1, pageCount - 1)
     }
 
     /// Limits decoding to the decode window and starts decoding it, shown page first.
@@ -510,9 +552,13 @@ final class ReaderModel {
     @discardableResult
     private func recordProgress(page: Int, forceComplete: Bool = false) -> Bool {
         guard let store, let series = route.series, pageCount > 0 else { return true }
-        let clamped = min(max(page, 0), pageCount - 1)
+        let last = pageCount - 1
+        let completedSpread = paired && spread(at: page).contains(last) && isPageVisible(last)
+            && spread(at: page).allSatisfy { displayedPages.contains($0) }
+        let clamped = completedSpread ? last : min(max(page, 0), last)
         let chapterURL = chapter.chapter.url
-        let canComplete = forceComplete || clamped < pageCount - 1 || (displayedPages.contains(clamped) && isPageVisible(clamped))
+        let canComplete = forceComplete || clamped < last ||
+            (paired ? completedSpread : displayedPages.contains(clamped) && isPageVisible(clamped))
         if let lastRecorded, lastRecorded.chapterURL == chapterURL,
            lastRecorded.page == clamped, lastRecorded.count == pageCount,
            lastRecorded.canComplete == canComplete {

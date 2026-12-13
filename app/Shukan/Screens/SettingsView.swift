@@ -2,8 +2,6 @@
 //  SettingsView.swift
 //  Shukan
 //
-//  Settings arrive with the features they control.
-//
 
 import SwiftUI
 
@@ -14,32 +12,39 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Settings arrive with the features they control.")
-                        .foregroundStyle(.secondary)
+                    NavigationLink { ReaderSettingsView() } label: { Label("Reader", systemImage: "book") }
+                    NavigationLink { LibrarySettingsView() } label: { Label("Library", systemImage: "books.vertical") }
+                    NavigationLink { UpdatesSettingsView() } label: { Label("Updates", systemImage: "arrow.clockwise") }
+                    NavigationLink { SearchSettingsView() } label: { Label("Search", systemImage: "magnifyingglass") }
                 }
-                Section {
-                    NavigationLink("Appearance") {
-                        List {
-                            NavigationLink("App Icon") { AppIconView() }
-                        }
-                        .navigationTitle("Appearance")
-                    }
-                    NavigationLink("Library") { LibrarySettingsView() }
-                    NavigationLink("Updates") { UpdatesSettingsView() }
-                    NavigationLink("Search") {
-                        SearchSettingsView()
-                    }
-                    NavigationLink("Extensions") {
+                Section("Extensions") {
+                    NavigationLink {
                         ExtensionSettingsView()
+                    } label: {
+                        LabeledContent("Adult Content") { Text(showAdult ? "On" : "Off") }
                     }
+                }
+                Section("Appearance") {
+                    NavigationLink { AppIconView() } label: { Label("App Icon", systemImage: "app") }
                 }
                 Section("Developer") {
-                    NavigationLink("Bridge diagnostics") {
-                        BridgeDiagnosticsView()
+                    NavigationLink("Bridge diagnostics") { BridgeDiagnosticsView() }
+                    #if DEBUG
+                    NavigationLink("Page Image Timings") {
+                        Form { ReaderTimingSettings() }.navigationTitle("Page Image Timings")
                     }
+                    #endif
                 }
                 Section("About") {
                     LabeledContent("Version", value: version)
+                    LabeledContent("Build", value: build)
+                    NavigationLink("Privacy & Storage") {
+                        List {
+                            Text("Your library, including covers and chapter lists, reading history and reader settings are stored on this device. iCloud sync is off.")
+                            Text("Browsing, updates and reading contact repositories and sources. Extensions can make network requests. Reader page files are temporary and removed when you leave a chapter.")
+                        }
+                        .navigationTitle("Privacy & Storage")
+                    }
                     NavigationLink("Open-source licenses") {
                         LicenseNoticesView()
                     }
@@ -56,12 +61,9 @@ struct SettingsView: View {
         }
     }
 
-    private var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(short) (\(build))"
-    }
+    @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
+    private var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
+    private var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?" }
 }
 
 private struct LicenseNoticesView: View {
