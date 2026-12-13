@@ -121,14 +121,13 @@ struct ReaderView: View {
         case .reading:
             Group {
                 if model.mode.isPaged {
-                    ReaderPager(model: model, chaptersRevision: model.chaptersRevision)
+                    ReaderPager(model: model, chaptersRevision: model.chaptersRevision, scaling: model.settings.scaling)
                 } else {
                     ReaderWebtoon(model: model, chaptersRevision: model.chaptersRevision)
                 }
             }
             // A new pager or strip for each mode and chapter.
-            .id(ContentID(mode: model.mode, chapter: model.chapterGeneration,
-                          scaling: model.mode.isPaged ? model.settings.scaling : .screen))
+            .id(ContentID(mode: model.mode, chapter: model.chapterGeneration))
             .ignoresSafeArea()
                 .accessibilityAction(named: Text(model.chromeVisible ? "Hide Controls" : "Show Controls")) {
                     model.chromeVisible.toggle()
@@ -232,7 +231,6 @@ struct ReaderView: View {
     private struct ContentID: Hashable {
         let mode: ReadingMode
         let chapter: Int
-        let scaling: PageScaling
     }
 
     nonisolated static func title(of mode: ReadingMode) -> LocalizedStringKey {

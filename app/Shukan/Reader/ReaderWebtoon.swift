@@ -192,10 +192,8 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
         view.backgroundColor = model.settings.background.color
         let next = CGFloat(model.settings.padding.rawValue)
         guard next != padding else { return }
-        let anchor = currentAnchor()
         padding = next
-        layoutStrip(keeping: anchor)
-        updateVisible(userInitiated: false)
+        relayoutPages()
     }
 
     private func pageHeight(_ index: Int) -> CGFloat {
@@ -268,6 +266,10 @@ final class WebtoonViewController: UIViewController, UIScrollViewDelegate {
     private func setAspect(_ aspect: CGFloat, of index: Int) {
         guard aspects.indices.contains(index), aspects[index] != aspect, aspect.isFinite, aspect > 0 else { return }
         aspects[index] = aspect
+        relayoutPages()
+    }
+
+    private func relayoutPages() {
         guard stripWidth > 0 else { return }
         // Keeps what is being read still while a page above it grows or shrinks. While a jump to a
         // page waits for the first layout there is nothing to keep.

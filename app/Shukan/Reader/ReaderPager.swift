@@ -22,6 +22,7 @@ import UIKit
 struct ReaderPager: UIViewControllerRepresentable {
     let model: ReaderModel
     let chaptersRevision: Int
+    let scaling: PageScaling
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -44,6 +45,7 @@ struct ReaderPager: UIViewControllerRepresentable {
 
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
         pager.view.backgroundColor = model.settings.background.color
+        context.coordinator.applyScaling(scaling)
         context.coordinator.syncChaptersRevision(chaptersRevision)
         // A jump made outside the pager (the slider) moves it without animation.
         context.coordinator.show(model.position, animated: false)
@@ -233,6 +235,10 @@ struct ReaderPager: UIViewControllerRepresentable {
             }
         }
 
+        func applyScaling(_ scaling: PageScaling) {
+            for page in pages.allObjects { page.applyScaling(scaling) }
+        }
+
         func refresh(_ index: Int) {
             for page in pages.allObjects where page.index == index {
                 page.apply()
@@ -308,6 +314,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
 
     private let model: ReaderModel
     private let mode: ReadingMode
+    private var scaling: PageScaling
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -318,6 +325,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
 
     init(index: Int, model: ReaderModel) {
         self.index = index
+        self.scaling = model.settings.scaling
         self.model = model
         self.mode = model.mode
         super.init(nibName: nil, bundle: nil)
@@ -456,28 +464,45 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         model.pageDisplayed(index)
     }
 
-    /// Fits the image in the page at zoom 1 and keeps it centred at any zoom.
-    private func layoutImage() {
+    func applyScaling(_ scaling: PageScaling) {
+        guard self.scaling != scaling else { return }
+        self.scaling = scaling
+        layoutImage(preservingFocus: true)
+    }
+
+    private func layoutImage(preservingFocus: Bool = false) {
         guard let image = imageView.image, image.size.width > 0, image.size.height > 0 else { return }
-        let bounds = scrollView.bounds.size
+        let bounds = scrollView.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
-        if scrollView.zoomScale == 1 {
-            let width = bounds.width / image.size.width
-            let height = bounds.height / image.size.height
-            let scale = switch model.settings.scaling {
-            case .screen: min(width, height)
-            case .width: width
-            case .height: height
-            }
-            let fitted = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-            if scrollView.contentSize != fitted || imageView.frame.size != fitted {
-                imageView.frame = CGRect(origin: .zero, size: fitted)
-                scrollView.contentSize = fitted
-                let x = mode == .rightToLeft ? max(0, fitted.width - bounds.width) : 0
-                scrollView.contentOffset = CGPoint(x: x, y: 0)
-            }
+        guard preservingFocus || scrollView.zoomScale == 1 else { return centre() }
+        let width = bounds.width / image.size.width
+        let height = bounds.height / image.size.height
+        let scale = switch scaling {
+        case .screen: min(width, height)
+        case .width: width
+        case .height: height
         }
+        let fitted = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        guard imageView.bounds.size != fitted else { return centre() }
+
+        // Capture the viewport centre in image coordinates before replacing the base fit.
+        let old = imageView.frame
+        let zoom = scrollView.zoomScale
+        scrollView.setZoomScale(1, animated: false)
+        imageView.frame = CGRect(origin: .zero, size: fitted)
+        scrollView.contentSize = fitted
+        scrollView.setZoomScale(zoom, animated: false)
         centre()
+        let size = scrollView.contentSize
+        let maxX = max(0, size.width - bounds.width)
+        let maxY = max(0, size.height - bounds.height)
+        if preservingFocus, old.width > 0, old.height > 0 {
+            let x = (bounds.midX - old.minX) / old.width * size.width - bounds.width / 2
+            let y = (bounds.midY - old.minY) / old.height * size.height - bounds.height / 2
+            scrollView.contentOffset = CGPoint(x: min(maxX, max(0, x)), y: min(maxY, max(0, y)))
+        } else {
+            scrollView.contentOffset = CGPoint(x: mode == .rightToLeft ? maxX : 0, y: 0)
+        }
     }
 
     private func centre() {

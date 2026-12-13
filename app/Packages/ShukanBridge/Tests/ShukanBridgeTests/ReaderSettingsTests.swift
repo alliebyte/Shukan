@@ -69,11 +69,11 @@ import ShukanBridge
     }
 
     @Test(arguments: ReadingMode.allCases)
-    func tapActions(mode: ReadingMode) throws {
+    func tapActions(mode: ReadingMode) {
         var overrides = ReaderOverrides()
         overrides.mode = mode
         overrides.invertHorizontal = true
-        let settings = ReaderSettings(series: try ReaderOverrides(data: overrides.encoded))
+        let settings = ReaderSettings(series: overrides)
         let horizontal = mode == .leftToRight || mode == .rightToLeft
         #expect(settings.action(for: .next) == (horizontal ? .previous : .next))
         #expect(settings.action(for: .previous) == (horizontal ? .next : .previous))
