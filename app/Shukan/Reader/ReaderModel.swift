@@ -226,7 +226,7 @@ final class ReaderModel {
 
     func start() {
         guard !closed, loadTask == nil, phase != .reading else { return }
-        if chapters.count <= 1 && chaptersTask == nil && offlineBackend == nil {
+        if chapters.count <= 1 && chaptersTask == nil {
             loadChaptersInBackground()
         }
         load()

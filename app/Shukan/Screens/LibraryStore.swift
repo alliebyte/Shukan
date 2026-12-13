@@ -334,7 +334,9 @@ import SwiftUI
             ], deviceOnly: [DownloadRecord.self]
         )
         extensions = .live(database: database)
-        downloads = DownloadManager(database: database, folder: folder, extensions: extensions)
+        downloads = DownloadManager(database: database, folder: folder) { [extensions] series in
+            try await extensions.libraryReaderBackend(package: series.package, source: series.source.id)
+        }
         let defaults = UserDefaults.standard
         grouping = Grouping(rawValue: defaults.string(forKey: Grouping.launchKey) ?? "")
             ?? Grouping(rawValue: defaults.string(forKey: "library.lastGrouping") ?? "") ?? .none

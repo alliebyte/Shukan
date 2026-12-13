@@ -52,3 +52,7 @@ Edit `Sunrise` (primary / system default `nil`), `TideSeal`, and `Crescent` in I
   - User defaults (`@AppStorage`): `CA92.1`.
   - Disk space (`statfs`/`statvfs`), system boot time, active keyboards: **not declared** (`statfs` patched out of OpenJ9/OMR until M16 downloads).
 - Recheck binary symbols after runtime/Swift changes: `nm -u Shukan.app/Shukan | grep -E "^ *_(stat|fstat|lstat|statfs|statvfs|fstatfs|fstatvfs|getfsstat|getattrlist|mach_absolute_time)"`.
+
+## Download regression tests
+
+Run the app-hosted queue and reader tests on a fixture simulator with `xcodebuild -project Shukan.xcodeproj -scheme Shukan -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test` from this folder. Tests use temporary stores and a controlled image provider.

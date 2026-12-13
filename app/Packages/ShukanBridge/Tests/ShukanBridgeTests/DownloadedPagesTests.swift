@@ -6,7 +6,7 @@ import Testing
 
 private struct FixtureImages: PageImageProvider {
     func image(for page: PageRef, saveTo destination: URL) async throws -> PageImage {
-        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")!
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC")!
         try (page.page.url == "bad" ? Data("html".utf8) : png).write(to: destination)
         return PageImage(file: destination, contentType: nil, cacheKey: page.cacheKey)
     }

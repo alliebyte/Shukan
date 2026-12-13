@@ -147,11 +147,7 @@ struct UpdatesView: View {
                 updater.isViewingUpdatesTab = false
             }
             .navigationDestination(item: $selectedSeries) { route in
-                let entry = visibleLibraryEntries.first {
-                    $0.sourceID == route.source.id.rawValue
-                        && $0.seriesURL == route.manga.url
-                        && (route.package.isEmpty || $0.package == route.package)
-                }
+                let entry = libraryEntry(for: route)
                 SeriesView(route: route, snapshot: entry?.snapshot, fromLibrary: entry != nil, provider: provider(for: route))
             }
             .sheet(isPresented: $showingSettings) {
@@ -398,13 +394,22 @@ struct UpdatesView: View {
     private func openChapterOrSeries(_ entry: UpdateEntry) {
         guard let route = entry.route else { return }
         if let row = entry.chapterRow {
-            // Open immediately with the saved chapter so page loading starts right away;
-            // ReaderModel fetches the full source-ordered chapter list in parallel for neighbours.
+            // Keep the update's original chapter payload. A downloaded chapter
+            // can navigate offline when the library has its source-ordered list.
+            var chapters = [row]
+            var current = row
+            if library.downloads.offlineBackend(series: route, chapter: row.chapter) != nil,
+               let cached = libraryEntry(for: route)?.cachedDetails?.chapters,
+               let index = cached.firstIndex(where: { $0.chapter.url == row.chapter.url }) {
+                current = ChapterRow(position: cached[index].position, chapter: row.chapter)
+                chapters = cached
+                chapters[index] = current
+            }
             reading = ReaderRoute(
                 source: route.source,
                 seriesTitle: entry.seriesTitle,
-                row: row,
-                chapters: [row],
+                row: current,
+                chapters: chapters,
                 series: route,
                 cover: entry.cover
             )
@@ -413,12 +418,16 @@ struct UpdatesView: View {
         }
     }
 
-    private func chapterRequestManga(for series: SeriesRoute) -> Manga {
-        var requestManga = visibleLibraryEntries.first {
+    private func libraryEntry(for series: SeriesRoute) -> LibraryEntry? {
+        visibleLibraryEntries.first {
             $0.sourceID == series.source.id.rawValue
                 && $0.seriesURL == series.manga.url
                 && (series.package.isEmpty || $0.package == series.package)
-        }?.snapshot ?? series.manga
+        }
+    }
+
+    private func chapterRequestManga(for series: SeriesRoute) -> Manga {
+        var requestManga = libraryEntry(for: series)?.snapshot ?? series.manga
         requestManga.url = series.manga.url
         requestManga.memo = series.manga.memo
         return requestManga

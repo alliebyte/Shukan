@@ -58,15 +58,15 @@ enum DownloadState {
 
 @MainActor @Observable final class DownloadManager {
     private let context: ModelContext
-    private let extensions: ExtensionsModel
+    private let backend: (SeriesRoute) async throws -> ReaderBackend
     private let root: URL
     private(set) var items: [DownloadItem] = []
     var errorMessage: String?
     private var active: DownloadItem?
-    private var worker: Task<Void, Never>?
+    private(set) var worker: Task<Void, Never>?
 
-    init(database: ModelContainer, folder: URL, extensions: ExtensionsModel) {
-        self.extensions = extensions
+    init(database: ModelContainer, folder: URL, backend: @escaping (SeriesRoute) async throws -> ReaderBackend) {
+        self.backend = backend
         context = ModelContext(database)
         context.autosaveEnabled = false
         root = folder.appending(path: "Downloads", directoryHint: .isDirectory)
@@ -173,7 +173,7 @@ enum DownloadState {
                 values.isExcludedFromBackup = true
                 try directory.setResourceValues(values)
                 let source = item.series.source.id
-                let backend = try await extensions.libraryReaderBackend(package: item.series.package, source: source)
+                let backend = try await backend(item.series)
                 try Task.checkCancellation()
                 let pages = try await backend.pages(source, item.chapter)
                 try Task.checkCancellation()
