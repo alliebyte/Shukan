@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
-# Review only the initial PR commit; do not re-review on subsequent pushes.
+# Review only the initial PR commit; do not auto re-review on subsequent pushes. Re-review can be manually triggered with @coderabbit review on the pr.
 reviews:
   auto_review:
     enabled: true
