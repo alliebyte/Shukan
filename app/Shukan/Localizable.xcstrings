@@ -10,6 +10,16 @@
     "%lld" : {
 
     },
+    "%lld · %.1f / %.1f ms" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld · %2$.1f / %3$.1f ms"
+          }
+        }
+      }
+    },
     "%lld checked" : {
 
     },
@@ -57,7 +67,13 @@
     "1 hour" : {
 
     },
+    "1 Page" : {
+
+    },
     "3 hours" : {
+
+    },
+    "4 Pages" : {
 
     },
     "6 hours" : {
@@ -94,6 +110,9 @@
 
     },
     "Address" : {
+
+    },
+    "Adult Content" : {
 
     },
     "All" : {
@@ -141,7 +160,13 @@
     "Back" : {
 
     },
+    "Background" : {
+
+    },
     "Background Refresh" : {
+
+    },
+    "Black" : {
 
     },
     "Bookmark" : {
@@ -166,6 +191,12 @@
 
     },
     "Browse" : {
+
+    },
+    "Browsing, updates and reading contact repositories and sources. Extensions can make network requests. Reader page files are temporary and removed when you leave a chapter." : {
+
+    },
+    "Build" : {
 
     },
     "Cancel" : {
@@ -286,16 +317,34 @@
     "Couldn’t save library changes" : {
 
     },
+    "Couldn’t save reader settings" : {
+
+    },
     "Couldn't update %@" : {
 
     },
     "Crescent" : {
 
     },
+    "Custom" : {
+
+    },
+    "Dark Gray" : {
+
+    },
     "Date Added" : {
 
     },
+    "Decode" : {
+
+    },
     "Default" : {
+
+    },
+    "Default (%@)" : {
+
+    },
+    "Default follows the source settings, then your reader defaults." : {
 
     },
     "Delete" : {
@@ -317,6 +366,9 @@
 
     },
     "Dismiss" : {
+
+    },
+    "Display" : {
 
     },
     "Done" : {
@@ -358,6 +410,9 @@
     "Extensions marked as mixed or adult can show sexual content. You must be 18 or older to turn this on." : {
 
     },
+    "Fetch" : {
+
+    },
     "Filter" : {
 
     },
@@ -374,6 +429,15 @@
 
     },
     "Finished" : {
+
+    },
+    "Fit Height" : {
+
+    },
+    "Fit Screen" : {
+
+    },
+    "Fit Width" : {
 
     },
     "Forward" : {
@@ -403,6 +467,9 @@
     "Ignore" : {
 
     },
+    "Image Scaling" : {
+
+    },
     "Include" : {
 
     },
@@ -419,6 +486,9 @@
 
     },
     "Installed" : {
+
+    },
+    "Invert Horizontal Taps" : {
 
     },
     "Its extensions will no longer be listed. You can add it again later." : {
@@ -462,6 +532,9 @@
 
     },
     "Its sources will no longer be available. You can install it again from its repository." : {
+
+    },
+    "Keep Screen Awake" : {
 
     },
     "Languages" : {
@@ -533,6 +606,9 @@
     "Mark Previous as Unread" : {
 
     },
+    "Measure Page Images" : {
+
+    },
     "Minimum Interval" : {
 
     },
@@ -543,6 +619,12 @@
 
     },
     "Name" : {
+
+    },
+    "Narrow" : {
+
+    },
+    "Navigation" : {
 
     },
     "Needs attention" : {
@@ -584,6 +666,9 @@
     "No grouping" : {
 
     },
+    "No installed or library sources." : {
+
+    },
     "No languages yet" : {
 
     },
@@ -609,6 +694,9 @@
 
     },
     "No results for “%@”" : {
+
+    },
+    "No samples" : {
 
     },
     "No series in library" : {
@@ -671,10 +759,16 @@
     "Notifications are disabled" : {
 
     },
+    "Off" : {
+
+    },
     "OK" : {
 
     },
     "Oldest first" : {
+
+    },
+    "On" : {
 
     },
     "On hiatus" : {
@@ -690,6 +784,9 @@
 
     },
     "Open %@" : {
+
+    },
+    "Open a chapter, then return here for the latest chapter’s successful fetch and decode times. Shows sample count, median and p95 in milliseconds. Results stay in memory." : {
 
     },
     "Open Extensions for %@" : {
@@ -735,6 +832,12 @@
         }
       }
     },
+    "Page Image Timings" : {
+
+    },
+    "Paged Modes" : {
+
+    },
     "Paste the repository's address. Shūkan only adds repositories whose extensions are signed." : {
 
     },
@@ -744,10 +847,16 @@
     "Popular" : {
 
     },
+    "Preload Ahead" : {
+
+    },
     "Preparing update check…" : {
 
     },
     "Previous" : {
+
+    },
+    "Privacy & Storage" : {
 
     },
     "Publishing finished" : {
@@ -772,6 +881,12 @@
 
     },
     "Read Previous Chapter" : {
+
+    },
+    "Reader" : {
+
+    },
+    "Reader Settings" : {
 
     },
     "Reading Mode" : {
@@ -862,6 +977,9 @@
     "Reset" : {
 
     },
+    "Reset to Default" : {
+
+    },
     "Right to Left" : {
 
     },
@@ -895,6 +1013,9 @@
     "Sends grouped notifications when new chapters are found. Hidden adult extensions are excluded unless shown in Extension settings." : {
 
     },
+    "Series Reader Settings" : {
+
+    },
     "Series you add from Browse appear here." : {
 
     },
@@ -908,9 +1029,6 @@
 
     },
     "Settings" : {
-
-    },
-    "Settings arrive with the features they control." : {
 
     },
     "Show adult extensions" : {
@@ -931,6 +1049,9 @@
     "Show Controls" : {
 
     },
+    "Show Page Number" : {
+
+    },
     "Show read chapters" : {
 
     },
@@ -947,6 +1068,9 @@
 
     },
     "Shūkan couldn't start its extension runtime. Restart the app and try again." : {
+
+    },
+    "Side Padding" : {
 
     },
     "Signing key" : {
@@ -976,6 +1100,9 @@
     "Smart Updates" : {
 
     },
+    "Some sources couldn’t load. Check Browse for details." : {
+
+    },
     "Something went wrong. Try again; if it keeps happening, reinstall the extension from Extensions." : {
 
     },
@@ -992,6 +1119,12 @@
 
     },
     "Source" : {
+
+    },
+    "Source Override" : {
+
+    },
+    "Source Overrides" : {
 
     },
     "Source Settings" : {
@@ -1025,6 +1158,9 @@
 
     },
     "Tap to cycle between Ignore, Include and Exclude" : {
+
+    },
+    "Tap to Navigate" : {
 
     },
     "That doesn't look like a web address." : {
@@ -1085,6 +1221,9 @@
 
     },
     "There's no previous chapter." : {
+
+    },
+    "These defaults apply unless a source or series has its own settings." : {
 
     },
     "This address doesn't point to an extension repository. Use the repository's address, which usually ends in index.pb, index.json or repo.json." : {
@@ -1213,6 +1352,9 @@
     "Updates Settings" : {
 
     },
+    "Using Default" : {
+
+    },
     "Version" : {
 
     },
@@ -1234,6 +1376,15 @@
     "When this is off, only extensions that their repository marks as safe are listed. Extensions marked as mixed or adult can show sexual content." : {
 
     },
+    "White" : {
+
+    },
+    "Wide" : {
+
+    },
+    "With tap navigation off, tap anywhere to show controls. Inversion swaps left and right in horizontal modes." : {
+
+    },
     "Yesterday" : {
 
     },
@@ -1253,6 +1404,9 @@
 
     },
     "Your library series and reading progress will stay." : {
+
+    },
+    "Your library, reading history and reader settings are stored on this device. iCloud sync is off." : {
 
     },
     "Your read chapters and bookmarks will stay." : {

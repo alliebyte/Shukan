@@ -4,8 +4,7 @@
 //
 //  The reader's state: one chapter at a time, in one of four reading modes (M10): right to left
 //  (the default), left to right, vertical paging, or webtoon (one continuous vertical scroll).
-//  The mode can be changed while reading and is kept when moving on to another chapter, but not
-//  after the reader closes (reader defaults and a mode per series are later milestones).
+//  Resolved preferences apply without reopening the chapter.
 //
 //  Opening a chapter asks the extension for its pages (`source.pages`), then a `PagePreloader`
 //  fetches the shown page and the ones around it through the `PageImageProvider` (for now always
@@ -75,7 +74,8 @@ final class ReaderModel {
     private(set) var chapters: [ChapterRow]
     /// Bumped when `chapters` updates asynchronously so the pager/strip refreshes neighbours.
     private(set) var chaptersRevision = 0
-    private(set) var mode: ReadingMode = .default
+    private(set) var settings = ReaderSettings()
+    var mode: ReadingMode { settings.mode }
     private(set) var phase: Phase = .loading
     private(set) var pageCount = 0
     /// What the reader shows: a page, or (paged modes) a transition past either end.
@@ -244,9 +244,13 @@ final class ReaderModel {
         load()
     }
 
-    func setMode(_ mode: ReadingMode) {
-        guard mode != self.mode else { return }
-        self.mode = mode
+    func apply(_ settings: ReaderSettings) {
+        let previous = self.settings
+        self.settings = settings
+        guard previous.mode != mode else {
+            if previous.preload != settings.preload, phase == .reading { focus(currentIndex) }
+            return
+        }
         startAtEnd = false
         visiblePages = nil
         onScreenPages = nil
@@ -430,7 +434,17 @@ final class ReaderModel {
         Self.removeLeftoversOnce()
         let refs = pages.map { PageRef(source: route.source.id, chapterURL: chapter.chapter.url, page: $0) }
         let folder = Self.root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let preloader = PagePreloader(pages: refs, provider: images, folder: folder,
+        var provider = images
+        #if DEBUG
+        decoder.timings = nil
+        if UserDefaults.standard.bool(forKey: ReaderTimings.key) {
+            let timings = ReaderTimings()
+            ReaderTimings.latest = timings
+            decoder.timings = timings
+            provider = TimedImages(provider: images, timings: timings)
+        }
+        #endif
+        let preloader = PagePreloader(pages: refs, provider: provider, folder: folder,
                                       describe: { SourceMessages.text(for: $0) })
         self.preloader = preloader
         pageCount = refs.count
@@ -470,10 +484,11 @@ final class ReaderModel {
         guard let preloader else { return }
         focusedIndex = index
         let visible = mode.isPaged ? nil : visiblePages
+        let preload = settings.preload
         let previous = focusTask
         focusTask = Task {
             await previous?.value
-            await preloader.focus(index, visible: visible)
+            await preloader.focus(index, visible: visible, preload: preload)
         }
     }
 

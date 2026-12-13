@@ -37,7 +37,7 @@ public actor PagePreloader {
     private let pages: [PageRef]
     private let provider: any PageImageProvider
     private let folder: URL
-    private let ahead: Int
+    private var ahead: Int
     private let behind: Int
     private let maxConcurrent: Int
     private let describe: @Sendable (any Error) -> String
@@ -84,10 +84,11 @@ public actor PagePreloader {
 
     /// The reader now shows page `index` (and, in the webtoon strip, the pages of `visible` with
     /// it): fetch them and the pages around, and drop fetches that left the window.
-    public func focus(_ index: Int, visible: ClosedRange<Int>? = nil) {
+    public func focus(_ index: Int, visible: ClosedRange<Int>? = nil, preload: ReaderPreload? = nil) {
         guard !closed, count > 0 else { return }
         current = min(max(index, 0), count - 1)
         self.visible = visible
+        if let preload { ahead = preload.rawValue }
         let wanted = Set(plan)
         for (page, task) in tasks where !wanted.contains(page) {
             task.cancel()

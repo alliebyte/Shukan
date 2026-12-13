@@ -30,7 +30,7 @@ struct ReaderPager: UIViewControllerRepresentable {
         let pager = UIPageViewController(transitionStyle: .scroll,
                                          navigationOrientation: mode == .vertical ? .vertical : .horizontal,
                                          options: [.interPageSpacing: 12])
-        pager.view.backgroundColor = .black
+        pager.view.backgroundColor = model.settings.background.color
         pager.dataSource = context.coordinator
         pager.delegate = context.coordinator
         context.coordinator.pager = pager
@@ -43,6 +43,7 @@ struct ReaderPager: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
+        pager.view.backgroundColor = model.settings.background.color
         context.coordinator.syncChaptersRevision(chaptersRevision)
         // A jump made outside the pager (the slider) moves it without animation.
         context.coordinator.show(model.position, animated: false)
@@ -225,7 +226,7 @@ struct ReaderPager: UIViewControllerRepresentable {
         }
 
         private func handle(_ zone: ReaderTapZone) {
-            switch zone {
+            switch model.settings.action(for: zone) {
             case .next: turn(forward: true)
             case .previous: turn(forward: false)
             case .menu: model.chromeVisible.toggle()
@@ -333,7 +334,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
 
         scrollView.frame = view.bounds
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -351,7 +352,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         imageView.accessibilityTraits = .image
         scrollView.addSubview(imageView)
 
-        spinner.color = .lightGray
+        spinner.color = .secondaryLabel
         spinner.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(spinner)
 
@@ -461,11 +462,20 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         let bounds = scrollView.bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return }
         if scrollView.zoomScale == 1 {
-            scrollView.contentOffset = .zero
-            let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+            let width = bounds.width / image.size.width
+            let height = bounds.height / image.size.height
+            let scale = switch model.settings.scaling {
+            case .screen: min(width, height)
+            case .width: width
+            case .height: height
+            }
             let fitted = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-            imageView.frame = CGRect(origin: .zero, size: fitted)
-            scrollView.contentSize = fitted
+            if scrollView.contentSize != fitted || imageView.frame.size != fitted {
+                imageView.frame = CGRect(origin: .zero, size: fitted)
+                scrollView.contentSize = fitted
+                let x = mode == .rightToLeft ? max(0, fitted.width - bounds.width) : 0
+                scrollView.contentOffset = CGPoint(x: x, y: 0)
+            }
         }
         centre()
     }
@@ -534,7 +544,7 @@ final class ReaderTransitionViewController: UIViewController, ReaderItemShowing 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
         let card = ReaderTransitionView(direction: direction, model: model)
         card.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(card)
@@ -571,9 +581,9 @@ final class ReaderChapterPlaceholderController: UIViewController, ReaderItemShow
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
         let spinner = UIActivityIndicatorView(style: .large)
-        spinner.color = .lightGray
+        spinner.color = .secondaryLabel
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.startAnimating()
         view.addSubview(spinner)
@@ -616,18 +626,18 @@ final class ReaderTransitionView: UIView {
         let other = model.neighbour(direction)
         switch direction {
         case .next:
-            stack.addArrangedSubview(label(String(localized: "Finished"), style: .subheadline, color: .lightGray))
-            stack.addArrangedSubview(label(current, style: .title3, color: .white))
+            stack.addArrangedSubview(label(String(localized: "Finished"), style: .subheadline, color: .secondaryLabel))
+            stack.addArrangedSubview(label(current, style: .title3, color: .label))
         case .previous:
-            stack.addArrangedSubview(label(String(localized: "Start of"), style: .subheadline, color: .lightGray))
-            stack.addArrangedSubview(label(current, style: .title3, color: .white))
+            stack.addArrangedSubview(label(String(localized: "Start of"), style: .subheadline, color: .secondaryLabel))
+            stack.addArrangedSubview(label(current, style: .title3, color: .label))
         }
         stack.setCustomSpacing(28, after: stack.arrangedSubviews.last!)
         if let other {
             let title = ReaderRoute.title(of: other)
             let heading = direction == .next ? String(localized: "Next") : String(localized: "Previous")
-            stack.addArrangedSubview(label(heading, style: .subheadline, color: .lightGray))
-            stack.addArrangedSubview(label(title, style: .title3, color: .white))
+            stack.addArrangedSubview(label(heading, style: .subheadline, color: .secondaryLabel))
+            stack.addArrangedSubview(label(title, style: .title3, color: .label))
             var configuration = UIButton.Configuration.borderedProminent()
             configuration.title = direction == .next
                 ? String(localized: "Read Next Chapter") : String(localized: "Read Previous Chapter")
@@ -639,7 +649,7 @@ final class ReaderTransitionView: UIView {
         } else {
             let text = direction == .next
                 ? String(localized: "There's no next chapter.") : String(localized: "There's no previous chapter.")
-            stack.addArrangedSubview(label(text, style: .body, color: .lightGray))
+            stack.addArrangedSubview(label(text, style: .body, color: .secondaryLabel))
         }
     }
 
@@ -653,7 +663,7 @@ enum ReaderPageError {
 
     @MainActor
     static func makeStack(label: UILabel, retry: @escaping () -> Void) -> UIStackView {
-        label.textColor = .lightGray
+        label.textColor = .secondaryLabel
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
@@ -662,7 +672,7 @@ enum ReaderPageError {
         configuration.title = String(localized: "Try Again")
         let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in retry() })
         let icon = UIImageView(image: UIImage(systemName: "exclamationmark.triangle"))
-        icon.tintColor = .lightGray
+        icon.tintColor = .secondaryLabel
         icon.preferredSymbolConfiguration = .init(textStyle: .title1)
         let stack = UIStackView(arrangedSubviews: [icon, label, button])
         stack.axis = .vertical

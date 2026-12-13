@@ -112,6 +112,7 @@ struct SeriesView: View {
     @Query private var chapterStates: [ChapterState]
     @State private var showingInfo: Bool
     @State private var showingAllGenres = false
+    @State private var readerSettings = false
     @State private var assigning = false
     @State private var removing = false
     @State private var sortOldestFirst = false
@@ -250,8 +251,10 @@ struct SeriesView: View {
             }
             ReaderView(route: readerRoute, backend: backend, store: library)
         }
+        .sheet(isPresented: $readerSettings) { SeriesReaderSettings(route) }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Reader Settings", systemImage: "book.pages") { readerSettings = true }
                 if let entry = matchingSavedEntry {
                     Button("Categories", systemImage: "folder") { assigning = true }
                         .sheet(isPresented: $assigning) { CategoryEditor(entry: entry) }

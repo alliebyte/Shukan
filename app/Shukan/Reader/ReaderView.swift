@@ -2,17 +2,41 @@
 //  ReaderView.swift
 //  Shukan
 //
-//  The reader screen (M9), opened over everything (tab bar included) from a chapter in the
-//  series screen. Pages fill the screen on black; the page indicator ("3 / 24") stays at the
-//  bottom. A tap in the middle shows the controls: Close, the chapter's name and the reading
-//  mode menu (M10) at the top, a page slider at the bottom that runs the way the pages do. The
-//  status bar and home indicator hide while the controls do.
-//
 
 import ShukanBridge
 import SwiftUI
 
+extension ReaderBackground {
+    var color: UIColor {
+        switch self {
+        case .black: .black
+        case .darkGray: .darkGray
+        case .white: .white
+        }
+    }
+}
+
+/// The idle timer is shared across windows. Only the last active reader restores it.
+@MainActor private enum ReaderWakeLock {
+    static var count = 0
+    static var original = false
+
+    static func update(_ enabled: Bool) {
+        if enabled {
+            if count == 0 { original = UIApplication.shared.isIdleTimerDisabled }
+            count += 1
+            UIApplication.shared.isIdleTimerDisabled = true
+        } else {
+            count -= 1
+            if count == 0 { UIApplication.shared.isIdleTimerDisabled = original }
+        }
+    }
+}
+
 struct ReaderView: View {
+    private var preferences: SeriesPreferences
+    @State private var editingSettings = false
+    @State private var keepingAwake = false
     @State private var model: ReaderModel
     /// The page under the slider's thumb while it is dragged; the reader jumps there on release.
     @State private var scrubIndex: Double?
@@ -22,6 +46,7 @@ struct ReaderView: View {
     init(route: ReaderRoute,
          backend: @escaping @Sendable () async throws -> ReaderBackend = ReaderBackend.live,
          store: LibraryStore? = nil) {
+        preferences = SeriesPreferences(route.series)
         _model = State(initialValue: ReaderModel(route: route, backend: backend, store: store))
     }
 
@@ -29,7 +54,7 @@ struct ReaderView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(uiColor: model.settings.background.color).ignoresSafeArea()
             content
         }
         .overlay(alignment: .top) {
@@ -41,12 +66,27 @@ struct ReaderView: View {
         .animation(.easeInOut(duration: 0.2), value: model.chromeVisible)
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(showsControls ? .automatic : .hidden)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, model.settings.background == .white ? .light : .dark)
+        .sheet(isPresented: $editingSettings) {
+            if let series = model.route.series { SeriesReaderSettings(series) }
+        }
+        .onChange(of: preferences.resolved, initial: true) { _, settings in model.apply(settings) }
         .task { model.start() }
+        .onChange(of: scenePhase == .active && model.phase == .reading && model.settings.keepAwake,
+                  initial: true) { _, enabled in setAwake(enabled) }
         .onChange(of: scenePhase) {
             if scenePhase != .active { model.flushProgress() }
         }
-        .onDisappear { model.close() }
+        .onDisappear {
+            setAwake(false)
+            model.close()
+        }
+    }
+
+    private func setAwake(_ enabled: Bool) {
+        guard enabled != keepingAwake else { return }
+        keepingAwake = enabled
+        ReaderWakeLock.update(enabled)
     }
 
     @ViewBuilder
@@ -54,8 +94,7 @@ struct ReaderView: View {
         switch model.phase {
         case .loading:
             ProgressView("Loading pages…")
-                .tint(.white)
-                .foregroundStyle(.white)
+                .tint(.primary)
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't open this chapter", systemImage: "exclamationmark.triangle")
@@ -88,7 +127,8 @@ struct ReaderView: View {
                 }
             }
             // A new pager or strip for each mode and chapter.
-            .id(ContentID(mode: model.mode, chapter: model.chapterGeneration))
+            .id(ContentID(mode: model.mode, chapter: model.chapterGeneration,
+                          scaling: model.mode.isPaged ? model.settings.scaling : .screen))
             .ignoresSafeArea()
                 .accessibilityAction(named: Text(model.chromeVisible ? "Hide Controls" : "Show Controls")) {
                     model.chromeVisible.toggle()
@@ -135,25 +175,22 @@ struct ReaderView: View {
                 .buttonBorderShape(.circle)
             }
 
-            Menu {
-                Picker("Reading Mode", selection: Binding(get: { model.mode }, set: { model.setMode($0) })) {
-                    ForEach(ReadingMode.allCases, id: \.self) { mode in
-                        Label(Self.title(of: mode), systemImage: Self.icon(of: mode))
-                    }
-                }
+            Button {
+                editingSettings = true
             } label: {
-                Label("Reading Mode", systemImage: Self.icon(of: model.mode))
+                Label("Reader Settings", systemImage: "slider.horizontal.3")
                     .labelStyle(.iconOnly)
                     .font(.title3)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .disabled(model.route.series == nil)
             .accessibilityValue(Text(Self.title(of: model.mode)))
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
     }
 
     private var bottomBar: some View {
@@ -179,13 +216,15 @@ struct ReaderView: View {
                 .padding(.horizontal)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            Text(verbatim: indicator)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.black.opacity(0.55), in: .capsule)
-                .accessibilityLabel(Text("Page \(shownIndex + 1) of \(model.pageCount)"))
+            if model.settings.pageNumber || model.chromeVisible {
+                Text(verbatim: indicator)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.55), in: .capsule)
+                    .accessibilityLabel(Text("Page \(shownIndex + 1) of \(model.pageCount)"))
+            }
         }
         .padding(.bottom, 6)
     }
@@ -193,23 +232,15 @@ struct ReaderView: View {
     private struct ContentID: Hashable {
         let mode: ReadingMode
         let chapter: Int
+        let scaling: PageScaling
     }
 
-    static func title(of mode: ReadingMode) -> LocalizedStringKey {
+    nonisolated static func title(of mode: ReadingMode) -> LocalizedStringKey {
         switch mode {
         case .rightToLeft: "Right to Left"
         case .leftToRight: "Left to Right"
         case .vertical: "Vertical"
         case .webtoon: "Webtoon"
-        }
-    }
-
-    static func icon(of mode: ReadingMode) -> String {
-        switch mode {
-        case .rightToLeft: "arrow.left.square"
-        case .leftToRight: "arrow.right.square"
-        case .vertical: "arrow.down.square"
-        case .webtoon: "scroll"
         }
     }
 

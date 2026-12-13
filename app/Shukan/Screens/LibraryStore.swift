@@ -298,6 +298,7 @@ import SwiftUI
             in: folder,
             library: [
                 LibraryEntry.self,
+                SeriesReaderChoice.self,
                 LibraryCategory.self,
                 CategoryMembership.self,
                 ChapterState.self,
