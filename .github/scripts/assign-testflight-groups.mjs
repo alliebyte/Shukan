@@ -1,5 +1,4 @@
 import { sign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const {
@@ -10,13 +9,13 @@ const {
   MARKETING_VERSION: version,
   BUILD_NUMBER: buildNumber,
 } = process.env;
-const keyPath = process.argv[2];
+const allocate = process.argv[2] === '--next-build';
+const privateKey = process.env.ASC_KEY;
 
-if (![appId, groupIds, keyId, issuerId, version, buildNumber, keyPath].every(Boolean)) {
+if (![appId, groupIds, keyId, issuerId, version, allocate || buildNumber, privateKey].every(Boolean)) {
   throw new Error('TestFlight group assignment requires an app ID, group IDs, credentials, and the uploaded version and build number.');
 }
 
-const privateKey = readFileSync(keyPath);
 const groups = [...new Set(groupIds.split(',').map((id) => id.trim()).filter(Boolean))];
 if (!groups.length) throw new Error('Configure at least one TestFlight group.');
 
@@ -35,7 +34,7 @@ function token() {
 
 class RetryableError extends Error {}
 
-async function request(path, body) {
+async function request(path, body, includeLinks = false) {
   const authorization = `Bearer ${token()}`;
   let response;
   let content;
@@ -58,17 +57,51 @@ async function request(path, body) {
     const detail = data?.errors?.map((error) => error.detail).join('; ');
     throw new Error(`App Store Connect returned ${response.status}${detail ? `: ${detail}` : ''}`);
   }
-  if (response.status !== 204) return JSON.parse(content).data;
+  if (response.status === 204) return;
+  const result = JSON.parse(content);
+  return includeLinks ? result : result.data;
 }
 
 const filter = new URLSearchParams({
   'filter[app]': appId,
   'filter[preReleaseVersion.version]': version,
   'filter[preReleaseVersion.platform]': 'IOS',
-  'filter[version]': buildNumber,
-  'filter[expired]': 'false',
-  limit: '2',
 });
+
+if (allocate) {
+  // Include expired builds and every page. Increment the leading component so
+  // the result also sorts above earlier dotted build numbers.
+  const uploads = new URLSearchParams({
+    'filter[cfBundleShortVersionString]': version,
+    'filter[platform]': 'IOS',
+  });
+  let highest = 0;
+  // An accepted upload can still be processing and absent from /builds.
+  for (const [endpoint, query, field, attribute] of [
+    ['builds', filter, 'fields[builds]', 'version'],
+    [`apps/${appId}/buildUploads`, uploads, 'fields[buildUploads]', 'cfBundleVersion'],
+  ]) {
+    query.set('limit', '200');
+    query.set(field, attribute);
+    let path = `${endpoint}?${query}`;
+    while (path) {
+      const { data, links } = await request(path, undefined, true);
+      for (const { attributes } of data) {
+        const number = attributes[attribute];
+        if (!/^\d+(?:\.\d+){0,2}$/.test(number)) throw new Error('Unexpected TestFlight build number.');
+        highest = Math.max(highest, Number(number.split('.')[0]));
+      }
+      path = links?.next ? `${endpoint}${new URL(links.next).search}` : null;
+    }
+  }
+  if (highest >= 9999) throw new Error('No four-digit build numbers remain on this beta train.');
+  console.log(highest + 1);
+  process.exit(0);
+}
+
+filter.set('filter[version]', buildNumber);
+filter.set('filter[expired]', 'false');
+filter.set('limit', '2');
 
 console.log(`Waiting for Shūkan ${version} (${buildNumber}) to finish processing.`);
 const deadline = Date.now() + 30 * 60_000;

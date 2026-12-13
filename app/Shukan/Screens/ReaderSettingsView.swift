@@ -7,38 +7,53 @@ import SwiftUI
 
 /// Independent of library membership, including after removal and re-adding.
 @Model final class SeriesReaderChoice {
+    var package = ""
     var sourceID = ""
     var seriesURL = ""
     var data = Data()
 
-    init(sourceID: String, seriesURL: String) {
+    init(package: String, sourceID: String, seriesURL: String) {
+        self.package = package
         self.sourceID = sourceID
         self.seriesURL = seriesURL
     }
 }
 
 private let globalKey = "reader.defaults"
-private func sourceKey(_ id: String) -> String { "reader.source.\(id)" }
+private struct ReaderSource: Hashable {
+    let package: String
+    let id: String
+
+    // The preview build used one shared value. Seed each package from it, never write it back.
+    var storage: AppStorage<Data> {
+        let seed = UserDefaults.standard.data(forKey: "reader.source.\(id)") ?? Data()
+        return AppStorage(wrappedValue: seed, "reader.package.\(package).source.\(id)")
+    }
+}
 
 /// Both the active reader and its sheet observe the same three backing stores.
 struct SeriesPreferences: DynamicProperty {
     @AppStorage(globalKey) private var global = Data()
     @AppStorage private var source: Data
     @Query private var choices: [SeriesReaderChoice]
-    private let id: String
+    private let identity: ReaderSource
     private let url: String
 
     init(_ route: SeriesRoute?) {
         let id = route?.source.id.rawValue ?? ""
         let url = route?.manga.url ?? ""
-        self.id = id
+        let package = route?.package ?? ""
+        identity = ReaderSource(package: package, id: id)
         self.url = url
-        _source = AppStorage(wrappedValue: Data(), sourceKey(id))
-        _choices = Query(filter: #Predicate { $0.sourceID == id && $0.seriesURL == url })
+        _source = identity.storage
+        _choices = Query(filter: #Predicate {
+            $0.sourceID == id && $0.seriesURL == url && ($0.package == package || $0.package == "")
+        })
     }
 
     var sourceValues: ReaderOverrides { ReaderOverrides(data: source) }
-    var values: ReaderOverrides { ReaderOverrides(data: choices.first?.data ?? Data()) }
+    private var scoped: [SeriesReaderChoice] { choices.filter { $0.package == identity.package } }
+    var values: ReaderOverrides { ReaderOverrides(data: (scoped.first ?? choices.first)?.data ?? Data()) }
     var inherited: ReaderSettings { ReaderSettings(global: ReaderOverrides(data: global), source: sourceValues) }
     var resolved: ReaderSettings {
         ReaderSettings(global: ReaderOverrides(data: global), source: sourceValues, series: values)
@@ -46,12 +61,14 @@ struct SeriesPreferences: DynamicProperty {
 
     func save(_ values: ReaderOverrides, in library: LibraryStore) -> Bool {
         library.write { context in
-            if values == ReaderOverrides() {
-                for choice in choices { context.delete(choice) }
+            let owned = scoped
+            // An explicit empty record masks an older, unscoped override after reset.
+            if values == ReaderOverrides(), owned.count == choices.count {
+                for choice in owned { context.delete(choice) }
             } else {
-                let choice = choices.first ?? SeriesReaderChoice(sourceID: id, seriesURL: url)
+                let choice = owned.first ?? SeriesReaderChoice(package: identity.package, sourceID: identity.id, seriesURL: url)
                 choice.data = try values.encoded
-                if choices.isEmpty { context.insert(choice) }
+                if owned.isEmpty { context.insert(choice) }
             }
         }
     }
@@ -126,18 +143,26 @@ private struct ReaderSources: View {
     @Query private var entries: [LibraryEntry]
     @State private var browse: BrowseModel?
 
-    private var sources: [(id: String, name: String)] {
+    private var sources: [(id: ReaderSource, name: String)] {
         let hidden = Set(extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        var names: [String: String] = [:]
+        var names: [ReaderSource: String] = [:]
         for entry in entries where showAdult || (!entry.adult && !hidden.contains(entry.package)) {
-            names[entry.sourceID] = entry.sourceName
+            names[ReaderSource(package: entry.package, id: entry.sourceID)] = entry.sourceName
         }
-        for section in browse?.sections ?? [] {
-            for row in section.rows where showAdult || (!row.adult && !hidden.contains(row.packageName)) {
-                names[row.source.id.rawValue] = "\(row.source.name) (\(section.title))"
+        // Browse intentionally deduplicates source IDs. Settings needs every package.
+        if let browse {
+            for record in browse.visible where showAdult || !record.contentWarning.isAdult {
+                guard case .loaded(let loaded) = browse.states[record.packageName] else { continue }
+                for source in loaded.sources {
+                    let key = ReaderSource(package: record.packageName, id: source.id.rawValue)
+                    names[key] = "\(source.name) (\(BrowseModel.title(source.lang)))"
+                }
             }
         }
-        return names.map { (id: $0.key, name: $0.value) }
+        let counts = Dictionary(grouping: names.keys, by: \.id)
+        return names.map { key, name in
+            (id: key, name: counts[key.id]?.count == 1 ? name : "\(name) · \(key.package)")
+        }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -175,9 +200,9 @@ private struct SourceReaderLink: View {
     @AppStorage(globalKey) private var global = Data()
     @AppStorage private var data: Data
 
-    init(id: String, name: String) {
+    init(id: ReaderSource, name: String) {
         self.name = name
-        _data = AppStorage(wrappedValue: Data(), sourceKey(id))
+        _data = id.storage
     }
 
     var body: some View {

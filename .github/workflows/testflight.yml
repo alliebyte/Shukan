@@ -9,9 +9,18 @@ on:
 permissions:
   contents: read
 
+# Serialize allocation through upload, including reruns of older tags.
+concurrency:
+  group: testflight-upload
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   testflight:
     name: Archive and upload Shūkan
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
     if: github.event.created
     runs-on: xcode-27
     timeout-minutes: 120
@@ -29,19 +38,25 @@ jobs:
           persist-credentials: false
 
       - name: Set version and build number
+        id: version
+        env:
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_TESTFLIGHT_GROUP_IDS: ${{ vars.ASC_TESTFLIGHT_GROUP_IDS }}
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          MARKETING_VERSION: '0.1.4'
         run: |
           version="${GITHUB_REF_NAME#v}"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
             echo "::error::Use a numeric version tag such as v0.1.2."
             exit 1
           fi
-          # TestFlight keeps one fixed internal version so new tags don't trigger beta app
-          # review again. The GitHub tag version goes in the build number slot instead.
-          # Bump TESTFLIGHT_VERSION only when a new beta review is wanted.
-          marketing_version="0.1.4"
-          build_number="$version"
+          # Keep the beta train fixed. Count above all builds Apple knows on this train.
+          build_number=$(node .github/scripts/assign-testflight-groups.mjs --next-build)
+          printf 'version=%s\nbuild=%s\n' "$MARKETING_VERSION" "$build_number" >> "$GITHUB_OUTPUT"
           echo "ARCHIVE_PATH=$RUNNER_TEMP/Shukan.xcarchive" >> "$GITHUB_ENV"
-          printf 'MARKETING_VERSION=%s\nBUILD_NUMBER=%s\n' "$marketing_version" "$build_number" >> "$GITHUB_ENV"
+          printf 'MARKETING_VERSION=%s\nBUILD_NUMBER=%s\n' "$MARKETING_VERSION" "$build_number" >> "$GITHUB_ENV"
 
       - name: Install runtime build tools
         run: |
@@ -97,7 +112,7 @@ jobs:
           tools/check-exported-symbols.sh "$ARCHIVE_PATH/Products/Applications/Shukan.app/Shukan"
           tools/check-bundled-extensions.sh "$ARCHIVE_PATH/Products/Applications/Shukan.app"
 
-      - name: Upload and assign TestFlight groups
+      - name: Upload to TestFlight
         env:
           ASC_APP_ID: ${{ vars.ASC_APP_ID }}
           ASC_TESTFLIGHT_GROUP_IDS: ${{ vars.ASC_TESTFLIGHT_GROUP_IDS }}
@@ -127,4 +142,25 @@ jobs:
             -exportPath "$RUNNER_TEMP/TestFlightUpload" -exportOptionsPlist "$options" \
             -allowProvisioningUpdates -authenticationKeyPath "$key" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-          node .github/scripts/assign-testflight-groups.mjs "$key"
+
+  # Re-run failed jobs to resume assignment for the exact successful upload.
+  assign-groups:
+    name: Assign TestFlight groups
+    needs: testflight
+    runs-on: xcode-27
+    environment: testflight
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify processing and assign missing groups
+        env:
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_TESTFLIGHT_GROUP_IDS: ${{ vars.ASC_TESTFLIGHT_GROUP_IDS }}
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          MARKETING_VERSION: ${{ needs.testflight.outputs.version }}
+          BUILD_NUMBER: ${{ needs.testflight.outputs.build }}
+        run: node .github/scripts/assign-testflight-groups.mjs

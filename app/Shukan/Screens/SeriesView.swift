@@ -381,6 +381,13 @@ struct SeriesView: View {
                       !Task.isCancelled {
                 // Details can arrive before the original cover finishes. Retry it if the
                 // replacement fails and there is no cover on screen yet.
+                // The updater may have saved the preferred image during the fallback request.
+                if let entry = matchingSavedEntry, entry.cachedCoverURL == preferredURL,
+                   let data = entry.coverData, let current = UIImage(data: data) {
+                    cover = current
+                    displayedCoverURL = preferredURL
+                    return
+                }
                 cover = image
                 displayedCoverURL = originalURL
                 if let entry = matchingSavedEntry, entry.cover == preferredURL,
