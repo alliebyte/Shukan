@@ -226,7 +226,15 @@ private struct ReaderFields: View {
         } footer: {
             Text("With tap navigation off, tap anywhere to show controls. Inversion swaps left and right in horizontal modes.")
         }
-        Section("Paged Modes") {
+        Section {
+            choice("Page Layout", $values.pageLayout, \.pageLayout, PageLayout.allCases) {
+                switch $0 {
+                case .single: "Single Page"
+                case .landscape: "Dual Page in Landscape"
+                case .dual: "Dual Page"
+                }
+            }
+            flag("First Page Alone", $values.firstPageAlone, \.firstPageAlone)
             choice("Image Scaling", $values.scaling, \.scaling, PageScaling.allCases) {
                 switch $0 {
                 case .screen: "Fit Screen"
@@ -234,6 +242,10 @@ private struct ReaderFields: View {
                 case .height: "Fit Height"
                 }
             }
+        } header: {
+            Text("Paged Modes")
+        } footer: {
+            Text("Dual pages apply to horizontal reading. First Page Alone pairs pages 2–3, 4–5 and so on. Turn it off to pair 1–2, 3–4 instead.")
         }
         Section("Webtoon") {
             choice("Side Padding", $values.padding, \.padding, StripPadding.allCases) {

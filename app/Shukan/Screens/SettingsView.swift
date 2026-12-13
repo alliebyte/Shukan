@@ -40,7 +40,7 @@ struct SettingsView: View {
                     LabeledContent("Build", value: build)
                     NavigationLink("Privacy & Storage") {
                         List {
-                            Text("Your library, reading history and reader settings are stored on this device. iCloud sync is off.")
+                            Text("Your library, including covers and chapter lists, reading history and reader settings are stored on this device. iCloud sync is off.")
                             Text("Browsing, updates and reading contact repositories and sources. Extensions can make network requests. Reader page files are temporary and removed when you leave a chapter.")
                         }
                         .navigationTitle("Privacy & Storage")

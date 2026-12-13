@@ -105,6 +105,22 @@ public enum ReaderItem: Sendable, Hashable {
         return nil
     }
 
+    /// Keep the exact selected page in the model. The pager groups it only for display.
+    public func spreadStart(_ pairing: PagePairing) -> Self {
+        guard case .page(let index) = self else { return self }
+        return .page(pairing.first(index))
+    }
+
+    public func turn(forward: Bool, pairing: PagePairing, pageCount: Int, hasNext: Bool, hasPrevious: Bool) -> Self? {
+        if !forward {
+            return spreadStart(pairing).previous(pageCount: pageCount, hasPrevious: hasPrevious)?.spreadStart(pairing)
+        }
+        if case .page(let index) = self, pageCount > 0 {
+            return Self.page(pairing.range(index, count: pageCount).upperBound).next(pageCount: pageCount, hasNext: hasNext)
+        }
+        return next(pageCount: pageCount, hasNext: hasNext)
+    }
+
     /// The item after this one in reading order, or `nil` at the end (or for an empty chapter).
     public func next(pageCount: Int, hasNext: Bool) -> ReaderItem? {
         guard pageCount > 0 else { return nil }
@@ -215,5 +231,22 @@ public enum PageIndicator {
     public static func text(index: Int, count: Int) -> String {
         guard count > 0 else { return "" }
         return "\(min(max(index, 0), count - 1) + 1) / \(count)"
+    }
+}
+
+/// Zero-based ranges in reading order, independent of the physical left/right layout.
+public enum PagePairing: Equatable, Sendable {
+    case single, firstAlone, fromFirst
+
+    fileprivate func first(_ index: Int) -> Int {
+        guard index > 0, self != .single else { return index }
+        return index - (index - (self == .firstAlone ? 1 : 0)) % 2
+    }
+
+    public func range(_ index: Int, count: Int) -> ClosedRange<Int> {
+        guard self != .single, index >= 0, index < count,
+              self != .firstAlone || index != 0 else { return index...index }
+        let start = first(index)
+        return start...min(start + 1, count - 1)
     }
 }

@@ -64,6 +64,7 @@ struct ReaderView: View {
             if model.phase == .reading { bottomBar }
         }
         .animation(.easeInOut(duration: 0.2), value: model.chromeVisible)
+        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { model.setLandscape($0) }
         .statusBarHidden(!showsControls)
         .persistentSystemOverlays(showsControls ? .automatic : .hidden)
         .environment(\.colorScheme, model.settings.background == .white ? .light : .dark)
@@ -121,13 +122,13 @@ struct ReaderView: View {
         case .reading:
             Group {
                 if model.mode.isPaged {
-                    ReaderPager(model: model, chaptersRevision: model.chaptersRevision, scaling: model.settings.scaling)
+                    ReaderPager(model: model, chaptersRevision: model.chaptersRevision, scaling: model.settings.scaling, pairing: model.pairing)
                 } else {
                     ReaderWebtoon(model: model, chaptersRevision: model.chaptersRevision)
                 }
             }
             // A new pager or strip for each mode and chapter.
-            .id(ContentID(mode: model.mode, chapter: model.chapterGeneration))
+            .id(ContentID(mode: model.mode, chapter: model.chapterGeneration, pairing: model.pairing))
             .ignoresSafeArea()
                 .accessibilityAction(named: Text(model.chromeVisible ? "Hide Controls" : "Show Controls")) {
                     model.chromeVisible.toggle()
@@ -190,6 +191,7 @@ struct ReaderView: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .foregroundStyle(.primary)
+        .background(.regularMaterial, ignoresSafeAreaEdges: .top)
     }
 
     private var bottomBar: some View {
@@ -231,6 +233,7 @@ struct ReaderView: View {
     private struct ContentID: Hashable {
         let mode: ReadingMode
         let chapter: Int
+        let pairing: PagePairing
     }
 
     nonisolated static func title(of mode: ReadingMode) -> LocalizedStringKey {
@@ -244,7 +247,11 @@ struct ReaderView: View {
 
     private var shownIndex: Int { scrubIndex.map { Int($0.rounded()) } ?? model.currentIndex }
 
-    private var indicator: String { PageIndicator.text(index: shownIndex, count: model.pageCount) }
+    private var indicator: String {
+        let pages = model.spread(at: shownIndex)
+        if pages.count == 2 { return "\(pages.lowerBound + 1)–\(pages.upperBound + 1) / \(model.pageCount)" }
+        return PageIndicator.text(index: shownIndex, count: model.pageCount)
+    }
 }
 
 #Preview {

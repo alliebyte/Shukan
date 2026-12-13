@@ -2,15 +2,8 @@
 //  SeriesView.swift
 //  Shukan
 //
-//  The series screen (M8), opened from a source's Popular, Latest or search grid. It shows at
-//  once what the grid row already had (title and cover), then asks the extension for the rest
-//  with one `source.mangaUpdate` call: details and chapter list together. The full `Manga` from
-//  the grid, memo included, is what is sent, every time (docs/bridge-contract.md section 4).
-//  Chapters are listed in the extension's order with its own text; blank fields are left out
-//  rather than filled. Covers use the grid's bounded, memory-only path (`CoverCache`).
-//  Tapping a chapter opens the reader (`ReaderView`, M9) over the whole app, with the whole
-//  chapter list so the reader can move on to the next or previous chapter (M10).
-//  Only saved series keep a metadata snapshot. Chapters are fetched on every open.
+//  Saved series open from the local display snapshot. Refreshes and cache misses
+//  send the original Manga (including memo) to the extension, never the snapshot.
 //
 
 import ShukanBridge
@@ -42,6 +35,7 @@ final class SeriesModel {
     /// The grid's value, sent unchanged (memo included) with every call.
     let initial: Manga
     private(set) var details: SeriesDetails
+    private(set) var fetchedDetails: SeriesDetails?
     private(set) var phase: Phase = .idle
     /// Whether an answer has arrived, so a failed refresh keeps the chapters already shown.
     private(set) var hasLoaded = false
@@ -58,8 +52,14 @@ final class SeriesModel {
     }
 
     /// Loads once; a model coming back after `cancelAll` mid-load starts again.
-    func start() {
+    func start(cached: SeriesDetails?) {
         guard phase == .idle else { return }
+        if let cached {
+            details = cached
+            hasLoaded = true
+            phase = .loaded
+            return
+        }
         load()
     }
 
@@ -93,7 +93,15 @@ final class SeriesModel {
                 let update = try await service.mangaUpdate(sourceID, manga: manga, chapters: [],
                                                            fetchDetails: true, fetchChapters: true)
                 guard gen == self.generation, !Task.isCancelled else { return }
-                self.details = SeriesDetails(initial: manga, update: update)
+                // A transient empty list must not hide a previously usable chapter list.
+                let fetched = SeriesDetails(initial: manga, update: update)
+                self.fetchedDetails = fetched
+                if update.chapters.isEmpty, !details.chapters.isEmpty {
+                    let display = MangaUpdate(manga: update.manga, chapters: details.chapters.map(\.chapter))
+                    self.details = SeriesDetails(initial: manga, update: display)
+                } else {
+                    self.details = fetched
+                }
                 self.hasLoaded = true
                 self.phase = .loaded
             } catch {
@@ -102,6 +110,34 @@ final class SeriesModel {
                 self.phase = .failed(SourceMessages.text(for: error))
             }
         }
+    }
+}
+
+/// Keep chapters within reach even when the source supplies a long synopsis.
+private struct SeriesSynopsis: View {
+    let text: String
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Description").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(text)
+                .lineLimit(expanded ? nil : 5)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+                .background {
+                    Text(text).fixedSize(horizontal: false, vertical: true).hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
+            if expanded || fullHeight > shownHeight + 1 {
+                Button(expanded ? "Show Less" : "Show More") { withAnimation { expanded.toggle() } }
+                    .buttonStyle(.borderless)
+            }
+        }
+        .font(.subheadline)
     }
 }
 
@@ -121,6 +157,7 @@ struct SeriesView: View {
     private let route: SeriesRoute
     @State private var model: SeriesModel
     @State private var cover: UIImage?
+    @State private var displayedCoverURL: String?
     @State private var reading: ReaderRoute?
     @State private var website: WebsiteRoute?
     @State private var pendingCommitTarget: (entryID: UUID?, revision: Int)?
@@ -173,32 +210,41 @@ struct SeriesView: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        List {
-            Section {
-                header
-                if !details.genres.isEmpty || details.description != nil {
-                    DisclosureGroup("More Info", isExpanded: $showingInfo) {
-                        if !details.genres.isEmpty {
-                            Button {
-                                withAnimation { showingAllGenres.toggle() }
-                            } label: {
-                                info("Genres", text: details.genres.joined(separator: ", "))
-                                    .lineLimit(showingAllGenres ? nil : 1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
+        GeometryReader { geometry in
+            let wide = UIDevice.current.userInterfaceIdiom == .pad
+                && geometry.size.width >= 720 && !typeSize.isAccessibilitySize
+            List {
+                Section {
+                    if wide && hasInfo {
+                        HStack(alignment: .top, spacing: 24) {
+                            header.frame(width: min(430, geometry.size.width * 0.43))
+                            Divider()
+                            VStack(alignment: .leading, spacing: 14) {
+                                genres
+                                if let description = details.description {
+                                    SeriesSynopsis(text: description)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityValue(showingAllGenres ? Text("Expanded") : Text("Collapsed"))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
                         }
-                        if let description = details.description {
-                            info("Description", text: description).textSelection(.enabled)
+                    } else {
+                        header
+                        if hasInfo {
+                            DisclosureGroup("More Info", isExpanded: $showingInfo) {
+                                genres
+                                if let description = details.description {
+                                    info("Description", text: description).textSelection(.enabled)
+                                }
+                            }
                         }
                     }
                 }
+                chapterSection
             }
-            chapterSection
         }
         .navigationTitle(details.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -210,8 +256,9 @@ struct SeriesView: View {
         }
         .task {
             if model.phase == .idle {
-                captureCommitTarget()
-                model.start()
+                let cached = matchingSavedEntry?.cachedDetails
+                if cached == nil { captureCommitTarget() }
+                model.start(cached: cached)
             }
         }
         .onChange(of: model.phase) { _, newPhase in
@@ -219,12 +266,12 @@ struct SeriesView: View {
             case .loaded:
                 let target = pendingCommitTarget
                 pendingCommitTarget = nil
-                if let targetID = target?.entryID,
+                if let fetched = model.fetchedDetails, let targetID = target?.entryID,
                    let entry = saved.first(where: { $0.uuid == targetID }) {
                     let outcome = library.applySeriesUpdate(
                         entry: entry,
                         route: route,
-                        details: details,
+                        details: fetched,
                         expectedRevision: target?.revision,
                         reconcileStale: true
                     )
@@ -277,12 +324,16 @@ struct SeriesView: View {
                             let entry = try LibraryEntry(
                                 route: route,
                                 details: details,
+                                chaptersLoaded: model.hasLoaded,
                                 chapterURLs: chapters.isEmpty ? nil : chapters.map(\.url)
                             )
                             if !chapters.isEmpty {
                                 let now = Date()
                                 let schedule = FetchInterval.calculate(chapters: chapters, now: now)
                                 entry.applyFetchSchedule(schedule)
+                            }
+                            if let url = displayedCoverURL, let data = cover?.pngData() {
+                                entry.saveCover(data, url: url)
                             }
                             context.insert(entry)
                             insertedID = entry.uuid
@@ -311,9 +362,19 @@ struct SeriesView: View {
             let source = model.source.id
             let package = route.package
 
+            if let entry = matchingSavedEntry, let data = entry.coverData, let local = UIImage(data: data) {
+                cover = local
+                displayedCoverURL = entry.cachedCoverURL
+                if displayedCoverURL == preferredURL { return }
+            }
             if let image = await CoverCache.load(source: source, package: package,
                                                  urlString: preferredURL, provider: provider) {
-                if !Task.isCancelled { cover = image }
+                guard !Task.isCancelled, let url = preferredURL else { return }
+                cover = image
+                displayedCoverURL = url
+                if let entry = matchingSavedEntry, entry.cover == url, let data = image.pngData() {
+                    library.write { _ in entry.saveCover(data, url: url) }
+                }
             } else if !Task.isCancelled, cover == nil, originalURL != preferredURL,
                       let image = await CoverCache.load(source: source, package: package,
                                                         urlString: originalURL, provider: provider),
@@ -321,6 +382,11 @@ struct SeriesView: View {
                 // Details can arrive before the original cover finishes. Retry it if the
                 // replacement fails and there is no cover on screen yet.
                 cover = image
+                displayedCoverURL = originalURL
+                if let entry = matchingSavedEntry, entry.cover == preferredURL,
+                   let url = originalURL, let data = image.pngData() {
+                    library.write { _ in entry.saveCover(data, url: url) }
+                }
             }
         }
     }
@@ -329,6 +395,24 @@ struct SeriesView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Text(text).font(.subheadline)
+        }
+    }
+
+    private var hasInfo: Bool { !details.genres.isEmpty || details.description != nil }
+
+    @ViewBuilder private var genres: some View {
+        if !details.genres.isEmpty {
+            Button {
+                withAnimation { showingAllGenres.toggle() }
+            } label: {
+                info("Genres", text: details.genres.joined(separator: ", "))
+                    .lineLimit(showingAllGenres ? nil : 1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showingAllGenres ? Text("Expanded") : Text("Collapsed"))
         }
     }
 
@@ -341,6 +425,7 @@ struct SeriesView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(details.title)
                     .font(.title3.bold())
+                    .foregroundStyle(Color.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if let author = details.author {

@@ -14,6 +14,10 @@ public enum StripPadding: Int, Codable, CaseIterable, Sendable {
     case none = 0, narrow = 8, wide = 24
 }
 
+public enum PageLayout: String, Codable, CaseIterable, Sendable {
+    case single, landscape, dual
+}
+
 public enum ReaderPreload: Int, Codable, CaseIterable, Sendable {
     case minimal = 1, standard = 4
 }
@@ -26,6 +30,8 @@ public struct ReaderOverrides: Codable, Equatable, Sendable {
     public var invertHorizontal: Bool?
     public var pageNumber: Bool?
     public var keepAwake: Bool?
+    public var pageLayout: PageLayout?
+    public var firstPageAlone: Bool?
     public var scaling: PageScaling?
     public var padding: StripPadding?
     public var preload: ReaderPreload?
@@ -47,6 +53,8 @@ public struct ReaderOverrides: Codable, Equatable, Sendable {
         invertHorizontal = try? fields.decode(Bool.self, forKey: .invertHorizontal)
         pageNumber = try? fields.decode(Bool.self, forKey: .pageNumber)
         keepAwake = try? fields.decode(Bool.self, forKey: .keepAwake)
+        pageLayout = try? fields.decode(PageLayout.self, forKey: .pageLayout)
+        firstPageAlone = try? fields.decode(Bool.self, forKey: .firstPageAlone)
         scaling = try? fields.decode(PageScaling.self, forKey: .scaling)
         padding = try? fields.decode(StripPadding.self, forKey: .padding)
         preload = try? fields.decode(ReaderPreload.self, forKey: .preload)
@@ -60,6 +68,8 @@ public struct ReaderSettings: Equatable, Sendable {
     public let invertHorizontal: Bool
     public let pageNumber: Bool
     public let keepAwake: Bool
+    public let pageLayout: PageLayout
+    public let firstPageAlone: Bool
     public let scaling: PageScaling
     public let padding: StripPadding
     public let preload: ReaderPreload
@@ -75,9 +85,16 @@ public struct ReaderSettings: Equatable, Sendable {
         invertHorizontal = value(\.invertHorizontal, false)
         pageNumber = value(\.pageNumber, true)
         keepAwake = value(\.keepAwake, false)
+        pageLayout = value(\.pageLayout, .landscape)
+        firstPageAlone = value(\.firstPageAlone, true)
         scaling = value(\.scaling, .screen)
         padding = value(\.padding, .none)
         preload = value(\.preload, .standard)
+    }
+
+    public func usesSpreads(landscape: Bool) -> Bool {
+        guard mode == .rightToLeft || mode == .leftToRight else { return false }
+        return pageLayout == .dual || (landscape && pageLayout == .landscape)
     }
 
     public func action(for zone: ReaderTapZone) -> ReaderTapZone {

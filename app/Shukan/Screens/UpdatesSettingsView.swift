@@ -109,7 +109,7 @@ struct UpdatesSettingsView: View {
             } header: {
                 Text("Smart Updates")
             } footer: {
-                Text("Smart filters apply to automatic and library-wide updates. Opening or refreshing an individual series always checks it.")
+                Text("Smart filters apply to automatic and library-wide updates. Pull down on a series to check it immediately.")
             }
         }
         .navigationTitle("Updates")

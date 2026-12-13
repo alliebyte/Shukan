@@ -13,6 +13,7 @@
 
 import ImageIO
 import ShukanBridge
+import SwiftData
 import SwiftUI
 import UIKit
 
@@ -216,7 +217,7 @@ struct SourceView: View {
     }
 }
 
-/// Decoded covers, held only in memory: at most 120 images and about 32 MB, no files kept.
+/// Bounded memory cache. Only saved Library entries retain a downsampled image on disk.
 /// The transient download file is removed as soon as the image is decoded (or the fetch fails
 /// or is cancelled), so cover browsing leaves nothing on disk.
 enum CoverCache {
@@ -302,10 +303,13 @@ struct MangaCell: View {
     let source: SourceID
     let package: String
     let provider: @Sendable () async throws -> any SourceServing
+    let entry: LibraryEntry?
+    @Environment(LibraryStore.self) private var library
     @State private var cover: UIImage?
 
-    init(manga: Manga, source: SourceID, package: String = "",
+    init(manga: Manga, source: SourceID, package: String = "", entry: LibraryEntry? = nil,
          provider: @escaping @Sendable () async throws -> any SourceServing) {
+        self.entry = entry
         self.manga = manga
         self.source = source
         self.package = package
@@ -323,8 +327,18 @@ struct MangaCell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(manga.title))
         .task(id: manga.thumbnailUrl) {
-            cover = await CoverCache.load(source: source, package: package,
-                                          urlString: manga.thumbnailUrl, provider: provider)
+            if let entry, let data = entry.coverData, let local = UIImage(data: data) {
+                cover = local
+                if entry.cachedCoverURL == manga.thumbnailUrl { return }
+            }
+            guard let url = manga.thumbnailUrl,
+                  let image = await CoverCache.load(source: source, package: package,
+                                                    urlString: url, provider: provider),
+                  !Task.isCancelled else { return }
+            cover = image
+            if let entry, entry.modelContext != nil, entry.cover == url, let data = image.pngData() {
+                library.write { _ in entry.saveCover(data, url: url) }
+            }
         }
     }
 }

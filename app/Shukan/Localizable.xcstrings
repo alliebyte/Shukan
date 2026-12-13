@@ -377,6 +377,15 @@
     "Downloads" : {
 
     },
+    "Dual Page" : {
+
+    },
+    "Dual Page in Landscape" : {
+
+    },
+    "Dual pages apply to horizontal reading. First Page Alone pairs pages 2–3, 4–5 and so on. Turn it off to pair 1–2, 3–4 instead." : {
+
+    },
     "Edit Category" : {
 
     },
@@ -429,6 +438,9 @@
 
     },
     "Finished" : {
+
+    },
+    "First Page Alone" : {
 
     },
     "Fit Height" : {
@@ -835,6 +847,9 @@
     "Page Image Timings" : {
 
     },
+    "Page Layout" : {
+
+    },
     "Paged Modes" : {
 
     },
@@ -1049,6 +1064,12 @@
     "Show Controls" : {
 
     },
+    "Show Less" : {
+
+    },
+    "Show More" : {
+
+    },
     "Show Page Number" : {
 
     },
@@ -1079,6 +1100,9 @@
     "Signing key fingerprint" : {
 
     },
+    "Single Page" : {
+
+    },
     "Skip Completed Series" : {
 
     },
@@ -1094,7 +1118,7 @@
     "Skips series where you haven't started reading any chapter." : {
 
     },
-    "Smart filters apply to automatic and library-wide updates. Opening or refreshing an individual series always checks it." : {
+    "Smart filters apply to automatic and library-wide updates. Pull down on a series to check it immediately." : {
 
     },
     "Smart Updates" : {
@@ -1346,9 +1370,6 @@
     "Updates" : {
 
     },
-    "Updates & Smart Filters" : {
-
-    },
     "Updates Settings" : {
 
     },
@@ -1406,7 +1427,7 @@
     "Your library series and reading progress will stay." : {
 
     },
-    "Your library, reading history and reader settings are stored on this device. iCloud sync is off." : {
+    "Your library, including covers and chapter lists, reading history and reader settings are stored on this device. iCloud sync is off." : {
 
     },
     "Your read chapters and bookmarks will stay." : {

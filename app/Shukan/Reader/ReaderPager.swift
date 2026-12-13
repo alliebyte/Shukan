@@ -2,7 +2,7 @@
 //  ReaderPager.swift
 //  Shukan
 //
-//  The paged reader modes, in UIKit: a `UIPageViewController` with one zoomable page per screen,
+//  The paged reader modes, in UIKit: a `UIPageViewController` with one or two zoomable pages per screen,
 //  turning right to left (M9: the next page comes in from the left, as in a printed manga), left
 //  to right, or upwards (vertical: the next page comes up from the bottom). A transition screen
 //  sits past each end of the chapter; going on past it opens the chapter further on (M10).
@@ -23,8 +23,9 @@ struct ReaderPager: UIViewControllerRepresentable {
     let model: ReaderModel
     let chaptersRevision: Int
     let scaling: PageScaling
+    let pairing: PagePairing
 
-    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, pairing: pairing) }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
         let mode = model.mode
@@ -66,7 +67,10 @@ struct ReaderPager: UIViewControllerRepresentable {
         private var dismantled = false
         private var observedChaptersRevision: Int
 
-        init(model: ReaderModel) {
+        let pairing: PagePairing
+
+        init(model: ReaderModel, pairing: PagePairing) {
+            self.pairing = pairing
             self.model = model
             self.mode = model.mode
             self.observedChaptersRevision = model.chaptersRevision
@@ -99,11 +103,17 @@ struct ReaderPager: UIViewControllerRepresentable {
 
         func controller(for item: ReaderItem) -> UIViewController {
             let controller: UIViewController & ReaderItemShowing
-            switch item {
+            switch item.spreadStart(pairing) {
             case .page(let index):
                 let page = ReaderPageViewController(index: index, model: model)
                 pages.add(page)
-                controller = page
+                if pairing.range(index, count: model.pageCount).count == 2 {
+                    let second = ReaderPageViewController(index: index + 1, model: model)
+                    pages.add(second)
+                    controller = SpreadController(first: page, second: second, rtl: mode == .rightToLeft)
+                } else {
+                    controller = page
+                }
             case .transition(let direction):
                 controller = ReaderTransitionViewController(direction: direction, model: model)
             case .chapter(let direction):
@@ -158,7 +168,7 @@ struct ReaderPager: UIViewControllerRepresentable {
                 return false
             }
             let shown = shownItem
-            guard item != shown else { return true }
+            guard item.spreadStart(pairing) != shown else { return true }
             let direction = navigation(to: item, from: shown)
             let controller = controller(for: item)
             guard animated else {
@@ -190,7 +200,7 @@ struct ReaderPager: UIViewControllerRepresentable {
             // Setting the page again without animation drops the neighbours the scroll-style pager
             // cached during the animation (a known way it shows stale pages otherwise), and brings
             // it to the model's position if a jump (the slider) came in while the turn ran.
-            let item = model.position
+            let item = model.position.spreadStart(pairing)
             if case .chapter = item { return }
             if let index = item.page, index < 0 || index >= model.pageCount { return }
             let shown = shownItem
@@ -209,9 +219,8 @@ struct ReaderPager: UIViewControllerRepresentable {
         func turn(forward: Bool) -> Bool {
             guard !dismantled, model.phase == .reading, !isTurning, !swipeInProgress else { return false }
             let position = model.position
-            let target = forward
-                ? position.next(pageCount: model.pageCount, hasNext: model.hasNext)
-                : position.previous(pageCount: model.pageCount, hasPrevious: model.hasPrevious)
+            let target = position.turn(forward: forward, pairing: pairing, pageCount: model.pageCount,
+                                       hasNext: model.hasNext, hasPrevious: model.hasPrevious)
             guard let target else { return false }
             if case .chapter = target {
                 // The chapter opens at once; this pager is replaced by the new chapter's.
@@ -248,9 +257,8 @@ struct ReaderPager: UIViewControllerRepresentable {
         private func neighbour(of controller: UIViewController, after: Bool) -> UIViewController? {
             guard !dismantled, let item = (controller as? ReaderItemShowing)?.item else { return nil }
             let forward = after == nextIsAfter
-            let target = forward
-                ? item.next(pageCount: model.pageCount, hasNext: model.hasNext)
-                : item.previous(pageCount: model.pageCount, hasPrevious: model.hasPrevious)
+            let target = item.turn(forward: forward, pairing: pairing, pageCount: model.pageCount,
+                                   hasNext: model.hasNext, hasPrevious: model.hasPrevious)
             return target.map(self.controller(for:))
         }
 
@@ -288,6 +296,10 @@ struct ReaderPager: UIViewControllerRepresentable {
             // transition (e.g., saving outgoing progress failed), snap back to the model's item.
             let previousGeneration = model.chapterGeneration
             model.arrive(at: item)
+            // A neighbour's outer page may have been outside the previous decode window.
+            if pairing != .single, let index = item.page, model.chapterGeneration == previousGeneration {
+                for page in model.spread(at: index) { refresh(page) }
+            }
             if model.chapterGeneration == previousGeneration, shownItem != model.position {
                 show(model.position, animated: true)
             } else if model.chapterGeneration == previousGeneration {
@@ -303,6 +315,32 @@ protocol ReaderItemShowing: AnyObject {
     var item: ReaderItem { get }
     var onTap: ((ReaderTapZone) -> Void)? { get set }
     var onAccessibilityTurn: ((Bool) -> Bool)? { get set }
+}
+
+/// Both children use the same tap zones across the spread and zoom independently.
+private final class SpreadController: UIViewController, ReaderItemShowing {
+    let item: ReaderItem
+    var onTap: ((ReaderTapZone) -> Void)?
+    var onAccessibilityTurn: ((Bool) -> Bool)?
+
+    init(first: ReaderPageViewController, second: ReaderPageViewController, rtl: Bool) {
+        item = first.item
+        super.init(nibName: nil, bundle: nil)
+        let stack = UIStackView()
+        stack.distribution = .fillEqually
+        stack.semanticContentAttribute = .forceLeftToRight
+        view = stack
+        for page in rtl ? [second, first] : [first, second] {
+            addChild(page)
+            page.onTap = { [weak self] in self?.onTap?($0) }
+            page.onAccessibilityTurn = { [weak self] in self?.onAccessibilityTurn?($0) ?? false }
+            stack.addArrangedSubview(page.view)
+            page.didMove(toParent: self)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
 /// One page: a zoomable image, or a spinner while it is fetched, or the error with Try Again.
@@ -511,7 +549,12 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         // so the frame stays meaningful).
         let bounds = scrollView.bounds.size
         var frame = imageView.frame
-        frame.origin.x = frame.width < bounds.width ? (bounds.width - frame.width) / 2 : 0
+        let extra = max(0, bounds.width - frame.width)
+        if let spread = parent as? SpreadController {
+            frame.origin.x = spread.children.first === self ? extra : 0
+        } else {
+            frame.origin.x = extra / 2
+        }
         frame.origin.y = frame.height < bounds.height ? (bounds.height - frame.height) / 2 : 0
         imageView.frame = frame
     }
@@ -521,9 +564,10 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centre() }
 
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-        let point = recognizer.location(in: view)
-        onTap?(ReaderTapZone.zone(atX: Double(point.x), y: Double(point.y), width: Double(view.bounds.width),
-                                  height: Double(view.bounds.height), mode: mode))
+        let surface = (parent as? SpreadController)?.view ?? view!
+        let point = recognizer.location(in: surface)
+        onTap?(ReaderTapZone.zone(atX: Double(point.x), y: Double(point.y), width: Double(surface.bounds.width),
+                                  height: Double(surface.bounds.height), mode: mode))
     }
 
     @objc private func doubleTapped(_ recognizer: UITapGestureRecognizer) {

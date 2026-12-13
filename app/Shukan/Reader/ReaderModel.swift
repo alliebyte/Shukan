@@ -172,8 +172,10 @@ final class ReaderModel {
     func pageDisplayed(_ index: Int) {
         guard !closed, phase == .reading, index >= 0, index < pageCount else { return }
         displayedPages.insert(index)
-        if !suppressProgressUntilMoved, index == pageCount - 1, isPageVisible(index) {
-            recordProgress(page: index)
+        let last = pageCount - 1
+        if !suppressProgressUntilMoved, isPageVisible(index), spread(at: index).contains(last),
+           spread(at: index).allSatisfy({ displayedPages.contains($0) }) {
+            recordProgress(page: last)
         }
     }
 
@@ -184,7 +186,7 @@ final class ReaderModel {
 
     private func isPageVisible(_ index: Int) -> Bool {
         if mode.isPaged {
-            return position == .page(index)
+            return position.page != nil && spread(at: currentIndex).contains(index)
         }
         return onScreenPages?.contains(index) ?? false
     }
@@ -244,11 +246,35 @@ final class ReaderModel {
         load()
     }
 
+    private var landscape = false
+    var pairing: PagePairing {
+        guard settings.usesSpreads(landscape: landscape) else { return .single }
+        return settings.firstPageAlone ? .firstAlone : .fromFirst
+    }
+    private var paired: Bool { pairing != .single }
+
+    func setLandscape(_ value: Bool) {
+        let wasPaired = paired
+        landscape = value
+        if paired != wasPaired, phase == .reading {
+            focus(currentIndex)
+            predecodeNeighbours()
+        }
+    }
+
+    func spread(at index: Int) -> ClosedRange<Int> {
+        pairing.range(index, count: pageCount)
+    }
+
     func apply(_ settings: ReaderSettings) {
+        let previousPairing = pairing
         let previous = self.settings
         self.settings = settings
         guard previous.mode != mode else {
-            if previous.preload != settings.preload, phase == .reading { focus(currentIndex) }
+            if phase == .reading, previous.preload != settings.preload || previousPairing != pairing {
+                focus(currentIndex)
+                predecodeNeighbours()
+            }
             return
         }
         startAtEnd = false
@@ -483,7 +509,7 @@ final class ReaderModel {
     private func focus(_ index: Int) {
         guard let preloader else { return }
         focusedIndex = index
-        let visible = mode.isPaged ? nil : visiblePages
+        let visible = paired ? spread(at: index) : (mode.isPaged ? nil : visiblePages)
         let preload = settings.preload
         let previous = focusTask
         focusTask = Task {
@@ -499,7 +525,8 @@ final class ReaderModel {
         if !mode.isPaged, let visiblePages {
             return max(visiblePages.lowerBound - 1, 0)...min(visiblePages.upperBound + 1, pageCount - 1)
         }
-        return max(currentIndex - 1, 0)...min(currentIndex + 1, pageCount - 1)
+        let range = spread(at: currentIndex)
+        return max(range.lowerBound - 1, 0)...min(range.upperBound + 1, pageCount - 1)
     }
 
     /// Limits decoding to the decode window and starts decoding it, shown page first.
@@ -525,9 +552,13 @@ final class ReaderModel {
     @discardableResult
     private func recordProgress(page: Int, forceComplete: Bool = false) -> Bool {
         guard let store, let series = route.series, pageCount > 0 else { return true }
-        let clamped = min(max(page, 0), pageCount - 1)
+        let last = pageCount - 1
+        let completedSpread = paired && spread(at: page).contains(last) && isPageVisible(last)
+            && spread(at: page).allSatisfy { displayedPages.contains($0) }
+        let clamped = completedSpread ? last : min(max(page, 0), last)
         let chapterURL = chapter.chapter.url
-        let canComplete = forceComplete || clamped < pageCount - 1 || (displayedPages.contains(clamped) && isPageVisible(clamped))
+        let canComplete = forceComplete || clamped < last ||
+            (paired ? completedSpread : displayedPages.contains(clamped) && isPageVisible(clamped))
         if let lastRecorded, lastRecorded.chapterURL == chapterURL,
            lastRecorded.page == clamped, lastRecorded.count == pageCount,
            lastRecorded.canComplete == canComplete {

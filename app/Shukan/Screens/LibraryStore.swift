@@ -15,6 +15,11 @@ import SwiftUI
     var sourceName = ""
     var title = ""
     var cover: String?
+    // Optional for upgrades. Store the small display image and full chapter payload
+    // separately from fields used to sort, filter and count unread chapters.
+    @Attribute(.externalStorage) var coverData: Data?
+    var cachedCoverURL: String?
+    @Attribute(.externalStorage) var chaptersData: Data?
     var status = ""
     /// Stored `UpdateStrategy.rawValue`, or `""` for legacy entries saved before M14 (falls back to `route`).
     var updateStrategy = ""
@@ -33,6 +38,7 @@ import SwiftUI
     init(
         route: SeriesRoute,
         details: SeriesDetails,
+        chaptersLoaded: Bool,
         chapterURLs: [String]? = nil,
         seenChapterURLs: [String]? = nil
     ) throws {
@@ -42,14 +48,23 @@ import SwiftUI
         package = route.package
         adult = route.adult
         routeData = try JSONEncoder().encode(route)
-        try update(details, chapterURLs: chapterURLs, seenChapterURLs: seenChapterURLs ?? chapterURLs)
+        try update(details, chaptersLoaded: chaptersLoaded, chapterURLs: chapterURLs, seenChapterURLs: seenChapterURLs ?? chapterURLs)
     }
 
     func update(
         _ details: SeriesDetails,
+        chaptersLoaded: Bool = true,
         chapterURLs: [String]? = nil,
         seenChapterURLs: [String]? = nil
     ) throws {
+        // Preserve a good list on a transient empty response, like ChapterDiff.
+        // A first successful empty result is distinct from a still-loading series.
+        if chaptersLoaded && (!details.chapters.isEmpty || chaptersData == nil) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            let encoded = try encoder.encode(details.chapters.map(\.chapter))
+            if encoded != chaptersData { chaptersData = encoded }
+        }
         if let chapterURLs {
             let encoded = try JSONEncoder().encode(chapterURLs)
             if encoded != chapterURLsData { chapterURLsData = encoded }
@@ -82,6 +97,17 @@ import SwiftUI
 
     var route: SeriesRoute? { try? JSONDecoder().decode(SeriesRoute.self, from: routeData) }
     var snapshot: Manga? { try? JSONDecoder().decode(Manga.self, from: metadata) }
+    var cachedDetails: SeriesDetails? {
+        guard let snapshot, let chaptersData,
+              let chapters = try? JSONDecoder().decode([Chapter].self, from: chaptersData) else { return nil }
+        return SeriesDetails(initial: snapshot, update: MangaUpdate(manga: snapshot, chapters: chapters))
+    }
+
+    func saveCover(_ data: Data, url: String) {
+        cachedCoverURL = url
+        coverData = data
+    }
+
     var knownChapterURLs: [String]? {
         chapterURLsData.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
     }

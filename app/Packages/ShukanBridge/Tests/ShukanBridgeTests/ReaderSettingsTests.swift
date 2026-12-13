@@ -16,6 +16,45 @@ import ShukanBridge
         #expect(settings.preload.rawValue == 4)
     }
 
+    @Test func landscapePairing() throws {
+        var source = ReaderOverrides()
+        source.pageLayout = .single
+        source.firstPageAlone = false
+        #expect(!ReaderSettings(source: try ReaderOverrides(data: source.encoded)).usesSpreads(landscape: true))
+        var series = ReaderOverrides()
+        series.pageLayout = .landscape
+        for mode in ReadingMode.allCases {
+            series.mode = mode
+            let settings = ReaderSettings(source: source, series: series)
+            #expect(!settings.usesSpreads(landscape: false))
+            #expect(settings.usesSpreads(landscape: true) == (mode == .leftToRight || mode == .rightToLeft))
+        }
+        #expect(ReaderSettings().usesSpreads(landscape: true))
+        #expect(ReaderSettings().firstPageAlone)
+        series.mode = .rightToLeft
+        series.pageLayout = .dual
+        #expect(ReaderSettings(series: series).usesSpreads(landscape: false))
+        #expect(!ReaderSettings(source: source, series: series).firstPageAlone)
+    }
+
+    @Test(arguments: [1, 2, 3, 4, 5, 20], [PagePairing.firstAlone, .fromFirst, .single])
+    func spreadTurns(count: Int, pairing: PagePairing) {
+        func turn(_ item: ReaderItem, _ forward: Bool) -> ReaderItem? {
+            item.turn(forward: forward, pairing: pairing, pageCount: count, hasNext: true, hasPrevious: true)
+        }
+        let items: [ReaderItem] = [.chapter(.previous), .transition(.previous)] +
+            (0..<count).filter { pairing == .single || $0 == 0 || $0 % 2 == (pairing == .firstAlone ? 1 : 0) }
+                .map(ReaderItem.page) + [.transition(.next), .chapter(.next)]
+        for (a, b) in zip(items, items.dropFirst()) {
+            #expect(turn(a, true) == b)
+            #expect(turn(b, false) == a)
+        }
+        for i in 0..<count where !items.contains(.page(i)) {
+            #expect(turn(.page(i), true) == turn(.page(i - 1), true))
+            #expect(turn(.page(i), false) == turn(.page(i - 1), false))
+        }
+    }
+
     @Test func eachFieldInheritsIndependently() throws {
         var global = ReaderOverrides()
         global.mode = .leftToRight

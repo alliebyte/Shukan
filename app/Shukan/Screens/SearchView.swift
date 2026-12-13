@@ -240,6 +240,10 @@ private struct LibrarySearchRow: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .task(id: entry.cover) {
+            if let data = entry.coverData, let image = UIImage(data: data) {
+                cover = image
+                return
+            }
             guard let route = entry.route else { return }
             cover = await CoverCache.load(source: route.source.id, package: route.package,
                                           urlString: entry.cover, provider: provider)
