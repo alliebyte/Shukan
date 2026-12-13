@@ -7,7 +7,7 @@
 //  message with a way forward and never blocks the others. The Languages button switches
 //  languages' sources on and off; English, Japanese, the device's languages and
 //  multi-language sources are on until changed. The Extensions button and the
-//  empty state's button open Extensions. Downloads is a disabled placeholder until M16.
+//  empty state's button open Extensions. The Downloads button opens the download queue.
 //
 
 import ShukanBridge
@@ -84,8 +84,11 @@ struct BrowseView: View {
                             Label("Languages", systemImage: "character.bubble")
                         }
                     }
-                    Button("Downloads", systemImage: "arrow.down.circle") {}
-                        .disabled(true)
+                    NavigationLink {
+                        DownloadsView()
+                    } label: {
+                        Label("Downloads", systemImage: "arrow.down.circle")
+                    }
                     Button("Extensions", systemImage: "puzzlepiece.extension") {
                         showingExtensions = true
                     }

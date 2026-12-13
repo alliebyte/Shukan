@@ -6,11 +6,8 @@
 //  (the default), left to right, vertical paging, or webtoon (one continuous vertical scroll).
 //  Resolved preferences apply without reopening the chapter.
 //
-//  Opening a chapter asks the extension for its pages (`source.pages`), then a `PagePreloader`
-//  fetches the shown page and the ones around it through the `PageImageProvider` (for now always
-//  the Java one, `JavaPageImageProvider`). Images live in a folder of the caches directory that
-//  is deleted when the chapter is left or the reader closes; nothing is saved (downloads, read
-//  progress and history are later milestones). Leaving the reader cancels every call at the host.
+//  Saved chapters use a local provider before resolving the host. The preloader owns
+//  only temporary files in Caches, including links to the persistent download.
 //
 //  Past either end of a chapter the paged modes show a transition screen naming the chapter
 //  further on; going on past it (or its button) opens that chapter, at its first page going
@@ -229,7 +226,7 @@ final class ReaderModel {
 
     func start() {
         guard !closed, loadTask == nil, phase != .reading else { return }
-        if chapters.count <= 1 && chaptersTask == nil {
+        if chapters.count <= 1 && chaptersTask == nil && offlineBackend == nil {
             loadChaptersInBackground()
         }
         load()
@@ -458,6 +455,10 @@ final class ReaderModel {
         position = .page(0)
     }
 
+    private var offlineBackend: ReaderBackend? {
+        store?.downloads.offlineBackend(series: route.series, chapter: chapter.chapter)
+    }
+
     private func load() {
         generation += 1
         let gen = generation
@@ -466,9 +467,11 @@ final class ReaderModel {
         let source = route.source.id
         let chapter = chapter.chapter
         let backend = backend
+        let offline = offlineBackend
         loadTask = Task { [weak self] in
             do {
-                let resolved = try await backend()
+                let resolved: ReaderBackend
+                if let offline { resolved = offline } else { resolved = try await backend() }
                 try Task.checkCancellation()
                 let pages = try await resolved.pages(source, chapter)
                 guard let self, gen == self.generation, !Task.isCancelled else { return }
@@ -525,6 +528,9 @@ final class ReaderModel {
             for await update in preloader.updates {
                 guard let self, gen == self.generation else { return }
                 self.states[update.index] = update.state
+                // An immediately available file can reach the view before the
+                // header probe returns. Register it before the view asks to decode.
+                if self.decodeWindow.contains(update.index) { self.predecodeNeighbours() }
                 self.onPageStateChange(update.index)
                 // A fetched page's header says whether it is a wide spread, before it is
                 // decoded or shown, so grouping can still change around the current page.
@@ -533,7 +539,6 @@ final class ReaderModel {
                    gen == self.generation, !self.closed {
                     self.notePageSize(update.index, width: size.width, height: size.height)
                 }
-                if self.decodeWindow.contains(update.index) { self.predecodeNeighbours() }
             }
         }
         focus(first)

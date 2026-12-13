@@ -6,10 +6,11 @@ import SwiftData
 /// Only the first configuration will participate in sync. Keep the two files independent
 /// even while both are offline, with no cross-store relationships or uniqueness constraints.
 public enum AppStores {
-    public static func open(in folder: URL, library: [any PersistentModel.Type] = []) throws -> ModelContainer {
+    public static func open(in folder: URL, library: [any PersistentModel.Type] = [],
+                            deviceOnly: [any PersistentModel.Type] = []) throws -> ModelContainer {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let shared = library + [RepositoryRecord.self, InstalledExtensionRecord.self, LegacyImport.self]
-        let local = [ExtensionFile.self] as [any PersistentModel.Type]
+        let local = deviceOnly + [ExtensionFile.self]
         let configurations = [
             ModelConfiguration("Shared", schema: Schema(shared), url: folder.appending(path: "Shared.store"),
                                cloudKitDatabase: .none),

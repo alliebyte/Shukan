@@ -18,8 +18,14 @@ See [../docs/verify.md](../docs/verify.md) for Swift package tests, Debug launch
 
 Library and extensions share a SwiftData container in `Application Support` (CloudKit disabled):
 - **`Shared.store`**: saved series, categories, memberships, repositories, installed versions, and a one-time JSON migration receipt.
-- **`Local.store`**: jar filenames, sizes, hashes, and APK conversion flags (`Extensions/jars` stays on disk).
-- Series identity is `(sourceID, originalURL)` with original bridge input/memo preserved; opening a series refetches chapters. Category membership is many-to-many; deleting a category keeps its series.
+- **`Local.store`**: jar filenames, sizes, hashes, APK conversion flags and the manual download queue.
+- Series identity is `(sourceID, originalURL)` with original bridge input/memo preserved; saved series can open from a chapter snapshot. Category membership is many-to-many; deleting a category keeps its series.
+
+## Downloads
+
+Tap the download icon in a chapter list. Browse → Downloads shows queued, active, failed and completed chapters. Swipe or long-press for actions. Tapping a completed chapter opens the reader without loading the source. Deleting pages keeps reading progress.
+
+The queue runs one chapter at a time. Interrupted work starts over on launch. Failed chapters wait for manual retry. Pages live in backup-excluded `Application Support/Downloads/<UUID>/` and become readable only after every image passes validation. The reader links them into its temporary cache. Removing a series from the library leaves its downloads intact.
 
 ## Code Layout
 

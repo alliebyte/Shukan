@@ -523,15 +523,20 @@ struct SeriesView: View {
                     let allPreviousRead = !previousURLs.isEmpty
                         && previousURLs.allSatisfy { progressMap[$0]?.isRead == true }
 
-                    Button {
-                        openChapter(row)
-                    } label: {
-                        ChapterRowView(row: row, progress: progress)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
+                    let download = downloads.item(series: route, chapter: row.chapter)
+
+                    HStack(spacing: 8) {
+                        Button {
+                            openChapter(row)
+                        } label: {
+                            ChapterRowView(row: row, progress: progress)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(Text("Opens the reader"))
+                        ChapterDownloadButton(item: download) { enqueueDownload(row) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(Text("Opens the reader"))
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button {
                             library.setRead(!isRead, sourceID: sourceID, seriesURL: seriesURL,
@@ -567,6 +572,8 @@ struct SeriesView: View {
                             Label(isBookmarked ? "Remove Bookmark" : "Bookmark",
                                   systemImage: isBookmarked ? "bookmark.slash" : "bookmark")
                         }
+                        Divider()
+                        downloadMenuItems(row: row, item: download)
                         if !previousURLs.isEmpty {
                             Divider()
                             Button {
@@ -598,6 +605,36 @@ struct SeriesView: View {
             entryID: currentEntry?.uuid,
             revision: currentEntry.map { library.entryRevision(for: $0.uuid) } ?? 0
         )
+    }
+
+    private var downloads: DownloadManager { library.downloads }
+
+    private func enqueueDownload(_ row: ChapterRow) {
+        downloads.enqueue(series: route, title: details.title, chapter: row.chapter)
+    }
+
+    /// Download actions for a chapter's menu, matching its download state.
+    @ViewBuilder
+    private func downloadMenuItems(row: ChapterRow, item: DownloadItem?) -> some View {
+        if let item {
+            switch item.state {
+            case .queued, .downloading:
+                Button("Cancel Download", systemImage: "xmark.circle", role: .destructive) {
+                    downloads.cancel(item)
+                }
+            case .failed:
+                Button("Try Download Again", systemImage: "arrow.clockwise") { downloads.retry(item) }
+                Button("Delete Download", systemImage: "trash", role: .destructive) {
+                    downloads.delete(item)
+                }
+            case .complete:
+                Button("Delete Download", systemImage: "trash", role: .destructive) {
+                    downloads.delete(item)
+                }
+            }
+        } else {
+            Button("Download", systemImage: "arrow.down.circle") { enqueueDownload(row) }
+        }
     }
 
     private func openChapter(_ row: ChapterRow) {

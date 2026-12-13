@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "" : {
+
+    },
     "“%@” did not accept that value." : {
 
     },
@@ -208,6 +211,9 @@
     "Cancel" : {
 
     },
+    "Cancel Download" : {
+
+    },
     "Cancel Update" : {
 
     },
@@ -215,6 +221,9 @@
 
     },
     "Cancelled." : {
+
+    },
+    "Cancels the download" : {
 
     },
     "Categories" : {
@@ -296,6 +305,9 @@
     "Couldn't load filters" : {
 
     },
+    "Couldn’t load readable pages." : {
+
+    },
     "Couldn't load settings" : {
 
     },
@@ -320,6 +332,9 @@
     "Couldn't remove %@" : {
 
     },
+    "Couldn’t remove download" : {
+
+    },
     "Couldn't remove the repository" : {
 
     },
@@ -330,6 +345,9 @@
 
     },
     "Couldn't update %@" : {
+
+    },
+    "Couldn’t update downloads. Check available storage and try again." : {
 
     },
     "Crescent" : {
@@ -365,6 +383,12 @@
     "Delete category?" : {
 
     },
+    "Delete Download" : {
+
+    },
+    "Delete download?" : {
+
+    },
     "Description" : {
 
     },
@@ -381,6 +405,24 @@
 
     },
     "Done" : {
+
+    },
+    "Download" : {
+
+    },
+    "Download chapters from a series' chapter list to read them offline." : {
+
+    },
+    "Download failed" : {
+
+    },
+    "Downloaded" : {
+
+    },
+    "Downloading" : {
+
+    },
+    "Downloading…" : {
 
     },
     "Downloads" : {
@@ -676,6 +718,9 @@
 
     },
     "No chapters" : {
+
+    },
+    "No downloads" : {
 
     },
     "No extensions to show" : {
@@ -1130,6 +1175,9 @@
     "Smart Updates" : {
 
     },
+    "Some pages are missing. Try downloading again." : {
+
+    },
     "Some sources couldn’t load. Check Browse for details." : {
 
     },
@@ -1200,6 +1248,9 @@
 
     },
     "That doesn't look like a web address." : {
+
+    },
+    "The chapter's downloaded pages are removed. Reading progress is kept." : {
 
     },
     "The downloaded file is damaged or doesn't match its signature, so it wasn't installed. Try again; if it keeps happening, the repository's copy is broken." : {
@@ -1349,10 +1400,16 @@
     "Top" : {
 
     },
+    "Tries the download again" : {
+
+    },
     "Try %@ again" : {
 
     },
     "Try Again" : {
+
+    },
+    "Try Download Again" : {
 
     },
     "Uncategorized" : {
@@ -1392,6 +1449,12 @@
 
     },
     "Vertical" : {
+
+    },
+    "Waiting" : {
+
+    },
+    "Waiting to download" : {
 
     },
     "Waits until you catch up on existing chapters." : {

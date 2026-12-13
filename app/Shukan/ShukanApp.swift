@@ -33,6 +33,7 @@ struct ShukanApp: App {
                     .task {
                         installNotificationDelegate(updater: updater)
                         await library.extensions.loadSaved()
+                        library.downloads.start()
                         await updater.refreshNotificationStatus()
                         await updater.refreshOnOpenIfDue()
                     }
@@ -50,6 +51,14 @@ struct ShukanApp: App {
                         if !isShown {
                             updater.clearDeliveredUpdateNotifications()
                         }
+                    }
+                    .alert("Downloads", isPresented: Binding(
+                        get: { library.downloads.errorMessage != nil },
+                        set: { if !$0 { library.downloads.errorMessage = nil } }
+                    )) {
+                        Button("OK") {}
+                    } message: {
+                        Text(library.downloads.errorMessage ?? "")
                     }
                     .alert("Couldn’t save library changes", isPresented: $library.saveFailed) {
                         Button("OK") {}

@@ -300,6 +300,7 @@ import SwiftUI
 
 @MainActor @Observable final class LibraryStore {
     let database: ModelContainer
+    let downloads: DownloadManager
     let extensions: ExtensionsModel
     var grouping: Grouping {
         didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "library.lastGrouping") }
@@ -330,9 +331,10 @@ import SwiftUI
                 ChapterState.self,
                 ReadingHistoryEntry.self,
                 UpdateEntry.self,
-            ]
+            ], deviceOnly: [DownloadRecord.self]
         )
         extensions = .live(database: database)
+        downloads = DownloadManager(database: database, folder: folder, extensions: extensions)
         let defaults = UserDefaults.standard
         grouping = Grouping(rawValue: defaults.string(forKey: Grouping.launchKey) ?? "")
             ?? Grouping(rawValue: defaults.string(forKey: "library.lastGrouping") ?? "") ?? .none
