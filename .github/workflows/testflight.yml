@@ -35,10 +35,13 @@ jobs:
             echo "::error::Use a numeric version tag such as v0.1.2."
             exit 1
           fi
-          # Each version tag starts at build 1; re-running its workflow counts up (2, 3, ...).
-          build_number="${GITHUB_RUN_ATTEMPT}"
+          # TestFlight keeps one fixed internal version so new tags don't trigger beta app
+          # review again. The GitHub tag version goes in the build number slot instead.
+          # Bump TESTFLIGHT_VERSION only when a new beta review is wanted.
+          marketing_version="0.1.4"
+          build_number="$version"
           echo "ARCHIVE_PATH=$RUNNER_TEMP/Shukan.xcarchive" >> "$GITHUB_ENV"
-          printf 'MARKETING_VERSION=%s\nBUILD_NUMBER=%s\n' "$version" "$build_number" >> "$GITHUB_ENV"
+          printf 'MARKETING_VERSION=%s\nBUILD_NUMBER=%s\n' "$marketing_version" "$build_number" >> "$GITHUB_ENV"
 
       - name: Install runtime build tools
         run: |
