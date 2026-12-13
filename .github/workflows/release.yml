@@ -193,31 +193,42 @@ jobs:
             echo "No commit subjects found; keeping generated notes."
             exit 0
           fi
-          prompt="$(jq -n --arg v "$VERSION" --arg commits "$commits" '
+          # Pull request titles and descriptions for the PRs in this range (best effort, capped).
+          prs=""
+          for n in $(printf '%s\n' "$commits" | sed -nE 's/^Merge pull request #([0-9]+) .*/\1/p; s/.*\(#([0-9]+)\)$/\1/p' | sort -un | head -n 15); do
+            body="$(gh pr view "$n" --json title,body --jq '"PR #\(.number // ""): \(.title)\n\(.body // "" | .[0:1500])"' 2>/dev/null || true)"
+            [ -n "$body" ] && prs="$prs$body"$'\n\n---\n\n'
+          done
+          prompt="$(jq -n --arg v "$VERSION" --arg commits "$commits" --arg prs "$prs" '
             ($commits | split("\n") | map(select(length > 0)) | .[:60] | join("\n")) as $subjects |
+            ($prs | .[:12000]) as $prtext |
             {
-              model: "deepseek-v4.1-flash",
-              max_tokens: 500,
+              model: "glm-5.3",
+              reasoning_effort: "high",
+              max_tokens: 20000,
               temperature: 0.2,
               messages: [
                 {
                   role: "system",
-                  content: "Write concise, factual GitHub Markdown release notes for Shūkan (iOS manga reader) using only the commit subjects provided. Invent nothing. Never use emojis. Use this exact layout:\n\n## Shūkan <version>\n\n<One-sentence highlight.>\n\n### New\n- ...\n\n### Improvements\n- ...\n\n### Fixes\n- ...\n\nAt most 5 bullets per section. Omit empty sections. Output only the Markdown starting with the heading."
+                  content: "Write release notes in GitHub Markdown for Shūkan, an iOS manga reader, from the commit subjects and pull request descriptions provided. Rules: (1) Use only what the subjects and descriptions say; invent nothing and do not guess at details. (2) Write for end users: rewrite each change as plain, user-facing language in the present tense, instead of copying the subject verbatim. (3) Skip internal-only work (CI, release workflow, docs, tests, refactors, code-review or lint fixes, dependency or version bumps) unless it clearly changes what users see. (4) Merge related commits into a single bullet and cover every important user-facing change. (5) Never mention milestone numbers or internal codes (such as M12, M14, M15), class or file names, or commit prefixes; describe the feature itself. (6) Never use emojis. (7) Classify carefully: New is a brand-new capability, screen or setting; Improvements is a refinement, polish or performance gain to something that already existed; Fixes is a bug fix or a crash, data or reliability correction. Put each item in exactly one section, and order each section with the most important item first. (8) The highlight is one sentence naming the two or three most notable changes. (9) Keep every bullet short: aim for about 20 words at most, and go longer only when absolutely necessary. Do not list every minor option or setting; be concise, not verbose. Use this exact layout:\n\n## Shūkan <version>\n\n<One-sentence highlight.>\n\n### New\n- ...\n\n### Improvements\n- ...\n\n### Fixes\n- ...\n\nAt most 5 bullets per section. Omit empty sections. Output only the Markdown starting with the heading."
                 },
                 {
                   role: "user",
-                  content: ("Version " + $v + "\n\n" + $subjects)
+                  content: ("Version " + $v + "\n\nCommit subjects:\n" + $subjects + (if $prtext == "" then "" else "\n\nPull request titles and descriptions:\n" + $prtext end))
                 }
               ]
             }')"
-          reply="$(curl -sSf --max-time 120 https://opencode.ai/zen/v1/chat/completions \
+          raw="$(curl -sSf --max-time 120 https://opencode.ai/zen/v1/chat/completions \
             -H "Authorization: Bearer $OPENCODE_API_KEY" -H 'Content-Type: application/json' \
-            -d "$prompt" | jq -r '.choices[0].message.content // empty')" || {
+            -d "$prompt")" || {
             echo "::warning::OpenCode request failed; keeping generated notes."
             exit 0
           }
+          reply="$(printf '%s' "$raw" | jq -r '.choices[0].message.content // empty' 2>/dev/null || true)"
           if [ -z "$reply" ]; then
             echo "::warning::OpenCode returned no notes; keeping generated notes."
+            printf '%s' "$raw" | head -c 1500 || true
+            echo
             exit 0
           fi
           existing="$(cat "$RUNNER_TEMP/notes.md")"
