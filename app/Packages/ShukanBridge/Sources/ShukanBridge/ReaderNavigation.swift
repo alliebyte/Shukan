@@ -106,17 +106,24 @@ public enum ReaderItem: Sendable, Hashable {
     }
 
     /// Keep the exact selected page in the model. The pager groups it only for display.
-    public func spreadStart(_ pairing: PagePairing) -> Self {
-        guard case .page(let index) = self else { return self }
-        return .page(pairing.first(index))
+    /// `widePages` are the pages already known to be wide (landscape) images; `pageCount`
+    /// may be 0 when it is not known, in which case only the pages up to this one matter.
+    public func spreadStart(_ pairing: PagePairing, widePages: Set<Int> = [], pageCount: Int = 0) -> Self {
+        guard case .page(let index) = self, index >= 0 else { return self }
+        let count = max(pageCount, index + 1)
+        return .page(pairing.range(index, count: count, widePages: widePages).lowerBound)
     }
 
-    public func turn(forward: Bool, pairing: PagePairing, pageCount: Int, hasNext: Bool, hasPrevious: Bool) -> Self? {
+    public func turn(forward: Bool, pairing: PagePairing, pageCount: Int, hasNext: Bool, hasPrevious: Bool,
+                     widePages: Set<Int> = []) -> Self? {
         if !forward {
-            return spreadStart(pairing).previous(pageCount: pageCount, hasPrevious: hasPrevious)?.spreadStart(pairing)
+            return spreadStart(pairing, widePages: widePages, pageCount: pageCount)
+                .previous(pageCount: pageCount, hasPrevious: hasPrevious)?
+                .spreadStart(pairing, widePages: widePages, pageCount: pageCount)
         }
         if case .page(let index) = self, pageCount > 0 {
-            return Self.page(pairing.range(index, count: pageCount).upperBound).next(pageCount: pageCount, hasNext: hasNext)
+            return Self.page(pairing.range(index, count: pageCount, widePages: widePages).upperBound)
+                .next(pageCount: pageCount, hasNext: hasNext)
         }
         return next(pageCount: pageCount, hasNext: hasNext)
     }
@@ -238,15 +245,101 @@ public enum PageIndicator {
 public enum PagePairing: Equatable, Sendable {
     case single, firstAlone, fromFirst
 
-    fileprivate func first(_ index: Int) -> Int {
-        guard index > 0, self != .single else { return index }
-        return index - (index - (self == .firstAlone ? 1 : 0)) % 2
+    /// Whether an image of `width` by `height` pixels is a wide page: wider than it is
+    /// tall, the shape of two portrait pages merged into one spread. A square or portrait
+    /// image, and any size with a side missing, is not wide.
+    public static func isWidePage(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width > height
     }
 
-    public func range(_ index: Int, count: Int) -> ClosedRange<Int> {
-        guard self != .single, index >= 0, index < count,
-              self != .firstAlone || index != 0 else { return index...index }
-        let start = first(index)
-        return start...min(start + 1, count - 1)
+    /// The chapter's spreads in reading order: a partition of `0..<count`, each spread
+    /// holding one page or, in `.firstAlone`/`.fromFirst`, two consecutive portrait pages.
+    ///
+    /// A page in `widePages` is already a whole spread baked into one image, so it always
+    /// stands alone, and pairing starts fresh after it: the portrait pages that follow
+    /// pair up among themselves instead of staying shifted by the wide page. In
+    /// `.firstAlone` page 0 is alone first, exactly as without wide pages. Wide indices
+    /// outside the chapter are ignored, and pages not yet known to be wide count as
+    /// portrait, so discovering a wide page later regroups what follows it.
+    public func spreads(count: Int, widePages: Set<Int> = []) -> [ClosedRange<Int>] {
+        guard count > 0 else { return [] }
+        if self == .single { return (0..<count).map { $0...$0 } }
+        var spreads: [ClosedRange<Int>] = []
+        var index = 0
+        if self == .firstAlone {
+            spreads.append(0...0)
+            index = 1
+        }
+        while index < count {
+            if widePages.contains(index) {
+                spreads.append(index...index)
+                index += 1
+            } else if index + 1 < count, !widePages.contains(index + 1) {
+                spreads.append(index...(index + 1))
+                index += 2
+            } else {
+                spreads.append(index...index)
+                index += 1
+            }
+        }
+        return spreads
+    }
+
+    /// The spread holding page `index`; an index outside `0..<count` is its own singleton.
+    public func range(_ index: Int, count: Int, widePages: Set<Int> = []) -> ClosedRange<Int> {
+        guard index >= 0, index < count else { return index...index }
+        return spreads(count: count, widePages: widePages).first { $0.contains(index) } ?? index...index
+    }
+}
+
+/// The pager decisions that depend on wide-page grouping and on a swipe being in flight,
+/// as pure functions so they can be tested without UIKit. `shownIsSpread` is whether the
+/// shown controller is a two-page spread controller.
+public enum SpreadSync {
+    /// What to do when wide-page regrouping lands while something is shown.
+    public enum Action: Equatable, Sendable {
+        /// Nothing is shown; nothing to do.
+        case none
+        /// The shown spread's start or one-page/two-page shape changed: build a new
+        /// controller for the model's position.
+        case rebuildShown
+        /// The shown screen is still correct, but controllers cached under the old
+        /// grouping may be stale: set the current controller again to drop them.
+        case dropNeighbours
+    }
+
+    /// Whether what is shown already displays `item` under the current grouping: the same
+    /// spread start, and the same one-page/two-page shape. A transition or chapter item
+    /// matches only itself.
+    public static func matchesShown(item: ReaderItem, shown: ReaderItem?, shownIsSpread: Bool,
+                                    pairing: PagePairing, pageCount: Int, widePages: Set<Int>) -> Bool {
+        guard let shown else { return false }
+        guard case .page(let index) = item else { return shown == item }
+        guard shown == item.spreadStart(pairing, widePages: widePages, pageCount: pageCount) else { return false }
+        return shownIsSpread == (pairing.range(index, count: pageCount, widePages: widePages).count == 2)
+    }
+
+    /// The action for regrouping landing while `position` is the model's item. A
+    /// transition or chapter screen has no spread to rebuild, but its cached neighbours
+    /// were built under the old grouping and must still be dropped, or swiping back to a
+    /// page could show a stale spread.
+    public static func action(position: ReaderItem, shown: ReaderItem?, shownIsSpread: Bool,
+                              pairing: PagePairing, pageCount: Int, widePages: Set<Int>) -> Action {
+        guard shown != nil else { return .none }
+        guard case .page = position else { return .dropNeighbours }
+        return matchesShown(item: position, shown: shown, shownIsSpread: shownIsSpread,
+                            pairing: pairing, pageCount: pageCount, widePages: widePages)
+            ? .dropNeighbours : .rebuildShown
+    }
+
+    /// Whether a jump requested while a swipe is running is an external change of the
+    /// model's position (the slider moved it), to be made when the swipe ends — as
+    /// opposed to the position the swipe started from being requested again, e.g. by an
+    /// unrelated update or a regrouping, which must not discard the swipe: regrouping
+    /// instead applies around the swipe's destination when it completes. With no recorded
+    /// swipe start there is nothing to defer against.
+    public static func shouldDeferJump(requested: ReaderItem, swipeStart: ReaderItem?) -> Bool {
+        guard let swipeStart else { return false }
+        return requested != swipeStart
     }
 }

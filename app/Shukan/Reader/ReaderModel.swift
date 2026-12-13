@@ -81,6 +81,14 @@ final class ReaderModel {
     /// What the reader shows: a page, or (paged modes) a transition past either end.
     private(set) var position: ReaderItem = .page(0)
     private(set) var states: [PagePreloader.State] = []
+    /// Pages of the open chapter known to be wide (landscape) images: one image that is
+    /// already a whole spread, so it is shown alone and pairing starts fresh after it.
+    /// Learned from each fetched page's header (and, failing that, its decoded size);
+    /// pages not yet fetched count as portrait.
+    private(set) var widePages: Set<Int> = []
+    /// Bumped when `widePages` changes how the chapter groups into spreads, so the pager
+    /// can rebuild the shown spread around the page being read.
+    private(set) var spreadsRevision = 0
     /// Bumped whenever another chapter is opened; the page views of the old one are rebuilt.
     private(set) var chapterGeneration = 0
     private(set) var isBookmarked = false
@@ -169,9 +177,14 @@ final class ReaderModel {
     }
 
     /// Called by the pager or webtoon view once a page's image has been decoded and displayed.
-    func pageDisplayed(_ index: Int) {
+    /// The decoded size is a fallback for learning a page is wide when its header could not
+    /// be read as it arrived.
+    func pageDisplayed(_ index: Int, width: Double = 0, height: Double = 0) {
         guard !closed, phase == .reading, index >= 0, index < pageCount else { return }
         displayedPages.insert(index)
+        if width > 0, height > 0, width.isFinite, height.isFinite {
+            notePageSize(index, width: Int(width.rounded()), height: Int(height.rounded()))
+        }
         let last = pageCount - 1
         if !suppressProgressUntilMoved, isPageVisible(index), spread(at: index).contains(last),
            spread(at: index).allSatisfy({ displayedPages.contains($0) }) {
@@ -263,7 +276,24 @@ final class ReaderModel {
     }
 
     func spread(at index: Int) -> ClosedRange<Int> {
-        pairing.range(index, count: pageCount)
+        pairing.range(index, count: pageCount, widePages: widePages)
+    }
+
+    /// Records a page's pixel size. A wide page stands alone as a spread from then on, so
+    /// when learning one regroups the chapter, the pager is told (via `spreadsRevision`)
+    /// to rebuild around the current page — which keeps its exact index — and fetching and
+    /// decoding refocus on the new spread. In single-page layouts the size is only
+    /// remembered, for if spreads are turned on.
+    private func notePageSize(_ index: Int, width: Int, height: Int) {
+        guard phase == .reading, index >= 0, index < pageCount,
+              PagePairing.isWidePage(width: width, height: height),
+              !widePages.contains(index) else { return }
+        let before = paired ? pairing.spreads(count: pageCount, widePages: widePages) : nil
+        widePages.insert(index)
+        guard paired, pairing.spreads(count: pageCount, widePages: widePages) != before else { return }
+        spreadsRevision += 1
+        focus(currentIndex)
+        predecodeNeighbours()
     }
 
     func apply(_ settings: ReaderSettings) {
@@ -424,6 +454,7 @@ final class ReaderModel {
         saveFailed = false
         pageCount = 0
         states = []
+        widePages.removeAll()
         position = .page(0)
     }
 
@@ -475,6 +506,7 @@ final class ReaderModel {
         self.preloader = preloader
         pageCount = refs.count
         states = Array(repeating: .waiting, count: refs.count)
+        widePages.removeAll()
         displayedPages.removeAll()
         let saved = Self.savedProgress(store: store, route: route, chapter: chapter)
         isBookmarked = saved?.isBookmarked ?? false
@@ -494,6 +526,13 @@ final class ReaderModel {
                 guard let self, gen == self.generation else { return }
                 self.states[update.index] = update.state
                 self.onPageStateChange(update.index)
+                // A fetched page's header says whether it is a wide spread, before it is
+                // decoded or shown, so grouping can still change around the current page.
+                if case .ready(let file) = update.state,
+                   let size = await Task.detached(priority: .utility, operation: { PageDecoder.dimensions(of: file) }).value,
+                   gen == self.generation, !self.closed {
+                    self.notePageSize(update.index, width: size.width, height: size.height)
+                }
                 if self.decodeWindow.contains(update.index) { self.predecodeNeighbours() }
             }
         }

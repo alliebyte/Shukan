@@ -576,7 +576,7 @@ final class WebtoonPageView: UIView {
         shownFile = file
         imageView.image = image
         if image.size.width > 0 { onSize?(index, image.size.height / image.size.width) }
-        model.pageDisplayed(index)
+        model.pageDisplayed(index, width: Double(image.size.width), height: Double(image.size.height))
     }
 
     /// The image's height for its width, from the file's header (no decoding), turned upright.

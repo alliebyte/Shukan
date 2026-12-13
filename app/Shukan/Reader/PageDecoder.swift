@@ -121,6 +121,18 @@ final class PageDecoder {
         return .image(image)
     }
 
+    /// The image's pixel size from its file header (no decoding), turned upright the way
+    /// `decode` shows it: orientations 5 to 8 turn the image a quarter, swapping its sides.
+    nonisolated static func dimensions(of file: URL) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else { return nil }
+        let orientation = properties[kCGImagePropertyOrientation] as? UInt32 ?? 1
+        return orientation >= 5 ? (width: height, height: width) : (width: width, height: height)
+    }
+
     /// Decodes the whole file now (not lazily at first draw), honouring its orientation.
     nonisolated static func decode(_ file: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
