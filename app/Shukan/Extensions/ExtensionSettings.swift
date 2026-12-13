@@ -2,8 +2,9 @@
 //  ExtensionSettings.swift
 //  Shukan
 //
-//  The two extension settings, saved on the device with @AppStorage (they move into the synced
-//  settings in M21): whether extensions with adult content are shown, and which languages are.
+//  The extension settings, saved on the device with @AppStorage (they move into the synced
+//  settings in M21): whether extensions with adult content are shown, and which languages the
+//  catalogue lists and Browse shows sources in.
 //
 
 import Foundation
@@ -17,9 +18,25 @@ enum ExtensionSettings {
     /// which means the device's languages plus multi-language extensions.
     static let languagesKey = "extensionLanguages"
 
+    /// The languages whose installed sources Browse shows, stored like `languagesKey` but with
+    /// its own list: a multi-language extension's sources are switched on and off here without
+    /// changing which extensions the catalogue lists. Empty until changed, which means English,
+    /// Japanese, the device's languages and multi-language sources (see `Languages`).
+    static let sourceLanguagesKey = "installedSourceLanguages"
+
     static func languages(from stored: String) -> Set<String> {
+        storedLanguages(stored) ?? Languages.defaults()
+    }
+
+    static func sourceLanguages(from stored: String, preferred: [String] = Locale.preferredLanguages) -> Set<String> {
+        // Canonical, so the toggles and the filter agree whatever spelling was stored.
+        storedLanguages(stored).map { Set($0.map(Languages.normalized)) } ?? Languages.sourceDefaults(preferred: preferred)
+    }
+
+    /// The codes the user chose, or `nil` while they never did (or the stored list is unreadable).
+    private static func storedLanguages(_ stored: String) -> Set<String>? {
         guard !stored.isEmpty, let codes = try? JSONDecoder().decode([String].self, from: Data(stored.utf8)) else {
-            return Languages.defaults()
+            return nil
         }
         return Set(codes)
     }

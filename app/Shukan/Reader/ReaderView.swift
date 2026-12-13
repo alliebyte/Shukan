@@ -122,7 +122,7 @@ struct ReaderView: View {
         case .reading:
             Group {
                 if model.mode.isPaged {
-                    ReaderPager(model: model, chaptersRevision: model.chaptersRevision, scaling: model.settings.scaling, pairing: model.pairing)
+                    ReaderPager(model: model, chaptersRevision: model.chaptersRevision, scaling: model.settings.scaling, pairing: model.pairing, spreadsRevision: model.spreadsRevision)
                 } else {
                     ReaderWebtoon(model: model, chaptersRevision: model.chaptersRevision)
                 }

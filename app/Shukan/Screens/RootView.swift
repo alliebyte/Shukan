@@ -2,8 +2,7 @@
 //  RootView.swift
 //  Shukan
 //
-//  The app shell: the stock tab bar with Library, Updates, Browse and Search (the tab with the
-//  search role; on iOS 27 it sits in the bar and opens its own page, on iPad it is a sidebar row).
+//  The app shell: the stock tab bar with Library, Updates, and Browse.
 //  Settings opens as a sheet from the gear button of every main screen.
 //
 
@@ -11,7 +10,7 @@ import SwiftUI
 import SwiftData
 
 enum AppTab: Hashable {
-    case library, updates, browse, search
+    case library, updates, browse
 }
 
 struct RootView: View {
@@ -35,9 +34,6 @@ struct RootView: View {
             .badge(updater.visibleUnseenCount(showAdult: showAdult))
             Tab("Browse", systemImage: "globe", value: AppTab.browse) {
                 BrowseView()
-            }
-            Tab("Search", systemImage: "magnifyingglass", value: AppTab.search, role: .search) {
-                SearchView()
             }
         }
         .tabViewStyle(.sidebarAdaptable)

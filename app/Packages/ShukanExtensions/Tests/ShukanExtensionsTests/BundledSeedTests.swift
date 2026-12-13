@@ -229,4 +229,55 @@ final class FakeSettingsHost: SourceSettingsHost {
         // Without the bundled files (a Debug build made without them) nothing is seeded.
         #expect(try BundledCatalog.load(seed: seed, folder: root.appending(path: "missing")) == nil)
     }
+
+    func repo(_ url: URL, indexURL: URL? = nil) -> Repo {
+        Repo(url: url, indexURL: indexURL, name: "R", badgeLabel: nil, signingKey: trustedKey, website: nil,
+             addedAt: .distantPast)
+    }
+
+    func installed(_ package: String, from repo: URL? = nil) -> InstalledExtension {
+        InstalledExtension(packageName: package, name: "E", versionCode: 1, versionName: "1", language: "en",
+                           contentWarning: .safe, iconURL: nil, repo: repo ?? repoURL, signingKey: trustedKey,
+                           jarFile: "e.jar", sha256: "00", size: 1, installedAt: .distantPast)
+    }
+
+    @Test func bundledRepositoryMatchesSavedAndFolderAddresses() throws {
+        let catalog = try catalog()
+        let otherURL = URL(string: "https://other.example/index.pb")!
+        // As the seeder saves it, as the user adding the same address leaves it, and as a folder
+        // address that resolved to the same index leaves it.
+        #expect(catalog.isBundledRepository(repo(repoURL, indexURL: repoURL)))
+        #expect(catalog.isBundledRepository(repo(repoURL)))
+        #expect(catalog.isBundledRepository(repo(URL(string: "https://bundled.example/")!, indexURL: repoURL)))
+        #expect(!catalog.isBundledRepository(repo(otherURL)))
+        #expect(!catalog.isBundledRepository(repo(otherURL, indexURL: repoURL.appending(path: "other"))))
+        #expect(catalog.isBundledExtension(packageName: package))
+        #expect(!catalog.isBundledExtension(packageName: "example.other"))
+    }
+
+    @Test func userAddedCountsOnlyWhatIsNotBundled() throws {
+        let catalog = try catalog()
+        let bundled = repo(repoURL, indexURL: repoURL)
+        let other = repo(URL(string: "https://other.example/index.pb")!)
+        #expect(!UserAdded.hasRepository([], bundled: catalog))
+        #expect(!UserAdded.hasRepository([bundled], bundled: catalog))
+        #expect(!UserAdded.hasRepository([repo(URL(string: "https://bundled.example/")!, indexURL: repoURL)], bundled: catalog))
+        #expect(UserAdded.hasRepository([bundled, other], bundled: catalog))
+
+        // The bundled extension counts as built-in even installed from another repository, and
+        // another extension from the bundled repository counts as the user's own.
+        let otherPackage = "example.other"
+        #expect(!UserAdded.hasInstalledExtension([], bundled: catalog))
+        #expect(!UserAdded.hasInstalledExtension([installed(package)], bundled: catalog))
+        #expect(!UserAdded.hasInstalledExtension([installed(package, from: other.url)], bundled: catalog))
+        #expect(UserAdded.hasInstalledExtension([installed(package), installed(otherPackage)], bundled: catalog))
+    }
+
+    @Test func withoutACatalogEverythingCountsAsUserAdded() {
+        let any = repo(URL(string: "https://other.example/index.pb")!)
+        #expect(!UserAdded.hasRepository([], bundled: nil))
+        #expect(UserAdded.hasRepository([any], bundled: nil))
+        #expect(!UserAdded.hasInstalledExtension([], bundled: nil))
+        #expect(UserAdded.hasInstalledExtension([installed("example.other")], bundled: nil))
+    }
 }

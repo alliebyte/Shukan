@@ -97,6 +97,9 @@
     "Add" : {
 
     },
+    "Add a repository" : {
+
+    },
     "Add a repository to see the languages its extensions are in." : {
 
     },
@@ -131,6 +134,9 @@
 
     },
     "All Statuses" : {
+
+    },
+    "All your installed sources are in languages that are switched off. Choose more in Languages." : {
 
     },
     "Allow notifications for Shūkan in iOS Settings to get alerts for new chapters." : {
@@ -243,6 +249,9 @@
 
     },
     "Clear" : {
+
+    },
+    "Clear filter" : {
 
     },
     "Clear Filters" : {
@@ -410,6 +419,9 @@
     "Extensions" : {
 
     },
+    "Extensions come from repositories. Add a repository's address to see the extensions it offers, then install the ones you want." : {
+
+    },
     "Extensions from this repository will be accepted only if they're signed with this key. Add it only if you trust the people who run it." : {
 
     },
@@ -489,9 +501,6 @@
 
     },
     "Install %@" : {
-
-    },
-    "Install extensions from Browse first." : {
 
     },
     "Install extensions to get sources." : {
@@ -627,6 +636,9 @@
     "More Info" : {
 
     },
+    "More sources" : {
+
+    },
     "Multiple languages" : {
 
     },
@@ -721,9 +733,6 @@
 
     },
     "No settings" : {
-
-    },
-    "No sources installed" : {
 
     },
     "No sources to show" : {
@@ -1010,10 +1019,7 @@
     "Search filters" : {
 
     },
-    "Search in" : {
-
-    },
-    "Search sources" : {
+    "Search library" : {
 
     },
     "Search this source" : {
@@ -1157,7 +1163,10 @@
     "Source: %@" : {
 
     },
-    "Sources" : {
+    "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories." : {
+
+    },
+    "Sources in languages that are switched off aren't shown in Browse." : {
 
     },
     "Start of" : {
@@ -1179,6 +1188,9 @@
 
     },
     "Sunrise" : {
+
+    },
+    "Tap above" : {
 
     },
     "Tap to cycle between Ignore, Include and Exclude" : {
@@ -1343,9 +1355,6 @@
     "Try Again" : {
 
     },
-    "Type a title and press Search to look in every installed source." : {
-
-    },
     "Uncategorized" : {
 
     },
@@ -1419,6 +1428,9 @@
 
     },
     "Your installed extensions have adult content, which is hidden. You can show it in Settings › Extensions." : {
+
+    },
+    "Your installed extensions offer no sources yet." : {
 
     },
     "Your library is empty" : {

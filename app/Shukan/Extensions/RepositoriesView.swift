@@ -12,9 +12,14 @@ import SwiftUI
 
 struct RepositoriesView: View {
     @Environment(ExtensionsModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var addingRepo = false
     @State private var removing: Repo?
     @State private var removeFailure: String?
+
+    private var isPadRegular: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
 
     var body: some View {
         List {
@@ -26,13 +31,38 @@ struct RepositoriesView: View {
                     }
             }
         }
+        .listSectionSpacing(.compact)
+        .contentMargins(.top, 4, for: .scrollContent)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // At the top, directly under the + toolbar button, until the user adds one of their
+            // own. (With none at all the empty state covers the same workflow.)
+            if !model.repos.isEmpty, !model.hasUserRepository, !model.isPreparingBundled {
+                AddRepositoryGuide()
+                    .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 16)
+                    .padding(.top, isPadRegular ? -48 : 4)
+                    .padding(.bottom, 8)
+                    .background(Color(uiColor: .systemGroupedBackground))
+            }
+        }
         .overlay {
             if model.repos.isEmpty {
                 NoRepositoriesView { addingRepo = true }
             }
         }
         .navigationTitle("Repositories")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Text("Repositories")
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityHidden(true)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Add Repository", systemImage: "plus") { addingRepo = true }
             }

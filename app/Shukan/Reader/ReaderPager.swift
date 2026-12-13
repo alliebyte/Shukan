@@ -24,6 +24,9 @@ struct ReaderPager: UIViewControllerRepresentable {
     let chaptersRevision: Int
     let scaling: PageScaling
     let pairing: PagePairing
+    /// Bumped when a newly fetched page turns out wide and regroups the spreads; the
+    /// coordinator then rebuilds the shown spread (the pager itself is not recreated).
+    let spreadsRevision: Int
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, pairing: pairing) }
 
@@ -48,6 +51,7 @@ struct ReaderPager: UIViewControllerRepresentable {
         pager.view.backgroundColor = model.settings.background.color
         context.coordinator.applyScaling(scaling)
         context.coordinator.syncChaptersRevision(chaptersRevision)
+        context.coordinator.syncSpreads(spreadsRevision)
         // A jump made outside the pager (the slider) moves it without animation.
         context.coordinator.show(model.position, animated: false)
     }
@@ -74,6 +78,7 @@ struct ReaderPager: UIViewControllerRepresentable {
             self.model = model
             self.mode = model.mode
             self.observedChaptersRevision = model.chaptersRevision
+            self.observedSpreadsRevision = model.spreadsRevision
         }
 
         func syncChaptersRevision(_ revision: Int) {
@@ -101,13 +106,20 @@ struct ReaderPager: UIViewControllerRepresentable {
         /// one in `UIPageViewController`'s terms; in the other modes it is the one after.
         private var nextIsAfter: Bool { mode != .rightToLeft }
 
+        /// The shown item regrouped under the pairing and the wide pages known so far; the
+        /// pairing is the snapshot this pager was made for, the wide pages are the model's,
+        /// read live so a page found wide while reading regroups at once.
+        private func spreadStart(_ item: ReaderItem) -> ReaderItem {
+            item.spreadStart(pairing, widePages: model.widePages, pageCount: model.pageCount)
+        }
+
         func controller(for item: ReaderItem) -> UIViewController {
             let controller: UIViewController & ReaderItemShowing
-            switch item.spreadStart(pairing) {
+            switch spreadStart(item) {
             case .page(let index):
                 let page = ReaderPageViewController(index: index, model: model)
                 pages.add(page)
-                if pairing.range(index, count: model.pageCount).count == 2 {
+                if pairing.range(index, count: model.pageCount, widePages: model.widePages).count == 2 {
                     let second = ReaderPageViewController(index: index + 1, model: model)
                     pages.add(second)
                     controller = SpreadController(first: page, second: second, rtl: mode == .rightToLeft)
@@ -131,13 +143,64 @@ struct ReaderPager: UIViewControllerRepresentable {
             (pager?.viewControllers?.first as? ReaderItemShowing)?.item
         }
 
+        /// A wide page was learned while a turn or swipe was running; the regrouping is
+        /// applied when it ends (see `endTurn` and `didFinishAnimating`).
+        private var spreadsSyncPending = false
+        private var observedSpreadsRevision: Int
+
+        /// A page fetched since this pager was laid out turned out wide, regrouping the
+        /// spreads. While a turn or swipe runs, the request is remembered and applied
+        /// when it ends.
+        func syncSpreads(_ revision: Int) {
+            guard revision != observedSpreadsRevision else { return }
+            observedSpreadsRevision = revision
+            applySpreadsSync()
+        }
+
+        private func applySpreadsSync() {
+            guard !dismantled, model.phase == .reading, let pager else { return }
+            guard !isTurning, !swipeInProgress else {
+                spreadsSyncPending = true
+                return
+            }
+            spreadsSyncPending = false
+            guard let current = pager.viewControllers?.first else { return }
+            // On a transition screen there is no spread to rebuild, but the neighbours
+            // cached under the old grouping must still be dropped (`.dropNeighbours`),
+            // or swiping back could show a stale spread. Do not advance
+            // `observedChaptersRevision` here: neither `.dropNeighbours` nor `.rebuildShown`
+            // recreates a transition controller, so any pending chapter update must remain
+            // for `syncChaptersRevision` to apply.
+            switch SpreadSync.action(position: model.position, shown: shownItem,
+                                     shownIsSpread: current is SpreadController,
+                                     pairing: pairing, pageCount: model.pageCount,
+                                     widePages: model.widePages) {
+            case .none:
+                return
+            case .dropNeighbours:
+                pager.setViewControllers([current], direction: .forward, animated: false)
+            case .rebuildShown:
+                pager.setViewControllers([controller(for: model.position)], direction: .forward, animated: false)
+            }
+        }
+
+        private func flushSpreadsSync() {
+            guard spreadsSyncPending else { return }
+            spreadsSyncPending = false
+            applySpreadsSync()
+        }
+
         /// Whether an animated turn is running. `UIPageViewController` loses track of its pages if
         /// it is asked to turn again before an animated turn has finished, so further turns wait.
         private var isTurning = false
         /// Whether the reader's finger is turning the page (from `willTransitionTo` until
         /// `didFinishAnimating`). Programmatic turns wait for it too.
         private var isSwiping = false
-        /// A jump to the model's position (the slider) arrived during a swipe; made when it ends.
+        /// The model's position when the current swipe began, so a jump requested during
+        /// the swipe can tell an external move (the slider) from the starting position
+        /// being re-requested by an unrelated update, which must not discard the swipe.
+        private var swipeStartPosition: ReaderItem?
+        /// A jump to a changed model position (the slider) arrived during a swipe; made when it ends.
         private var jumpAfterSwipe = false
 
         /// A swipe in progress. If the pager never reported the end of one (it is not dragging or
@@ -163,12 +226,24 @@ struct ReaderPager: UIViewControllerRepresentable {
             guard !dismantled, let pager, !isTurning, model.phase == .reading else { return false }
             if case .chapter = item { return false }
             if let index = item.page, index < 0 || index >= model.pageCount { return false }
+            let shown = shownItem
             guard !swipeInProgress else {
-                if !animated { jumpAfterSwipe = true }
+                // Only an external change of the model's position (the slider) is deferred
+                // to the swipe's end. Re-requesting the position the swipe started from —
+                // as every update does, regrouping ones included — must not discard a
+                // swipe that is about to complete; regrouping then applies around its
+                // destination instead (see `flushSpreadsSync` in `didFinishAnimating`).
+                if !animated, SpreadSync.shouldDeferJump(requested: item, swipeStart: swipeStartPosition) {
+                    jumpAfterSwipe = true
+                }
                 return false
             }
-            let shown = shownItem
-            guard item.spreadStart(pairing) != shown else { return true }
+            // A shown controller whose spread start matches but whose one-page/two-page
+            // shape regrouping changed is stale too, and is rebuilt below.
+            guard !SpreadSync.matchesShown(item: item, shown: shown,
+                                           shownIsSpread: pager.viewControllers?.first is SpreadController,
+                                           pairing: pairing, pageCount: model.pageCount,
+                                           widePages: model.widePages) else { return true }
             let direction = navigation(to: item, from: shown)
             let controller = controller(for: item)
             guard animated else {
@@ -200,17 +275,24 @@ struct ReaderPager: UIViewControllerRepresentable {
             // Setting the page again without animation drops the neighbours the scroll-style pager
             // cached during the animation (a known way it shows stale pages otherwise), and brings
             // it to the model's position if a jump (the slider) came in while the turn ran.
-            let item = model.position.spreadStart(pairing)
+            let item = spreadStart(model.position)
             if case .chapter = item { return }
             if let index = item.page, index < 0 || index >= model.pageCount { return }
             let shown = shownItem
             let hasPendingChapters = observedChaptersRevision != model.chaptersRevision
             let isTransition: Bool
             if case .transition = item { isTransition = true } else { isTransition = false }
-            let current = (shown == item && !(hasPendingChapters && isTransition)) ? pager.viewControllers?.first : nil
+            // Keep the shown controller only if it still displays the model's position
+            // under the current grouping, shape included, not merely at the same start.
+            let matches = SpreadSync.matchesShown(item: model.position, shown: shown,
+                                                  shownIsSpread: pager.viewControllers?.first is SpreadController,
+                                                  pairing: pairing, pageCount: model.pageCount,
+                                                  widePages: model.widePages)
+            let current = (matches && !(hasPendingChapters && isTransition)) ? pager.viewControllers?.first : nil
             pager.setViewControllers([current ?? controller(for: item)], direction: navigation(to: item, from: shown),
                                      animated: false)
             observedChaptersRevision = model.chaptersRevision
+            flushSpreadsSync()
         }
 
         /// Turns one step in reading order; returns whether it turned (not past either end, nor
@@ -220,7 +302,8 @@ struct ReaderPager: UIViewControllerRepresentable {
             guard !dismantled, model.phase == .reading, !isTurning, !swipeInProgress else { return false }
             let position = model.position
             let target = position.turn(forward: forward, pairing: pairing, pageCount: model.pageCount,
-                                       hasNext: model.hasNext, hasPrevious: model.hasPrevious)
+                                       hasNext: model.hasNext, hasPrevious: model.hasPrevious,
+                                       widePages: model.widePages)
             guard let target else { return false }
             if case .chapter = target {
                 // The chapter opens at once; this pager is replaced by the new chapter's.
@@ -258,7 +341,8 @@ struct ReaderPager: UIViewControllerRepresentable {
             guard !dismantled, let item = (controller as? ReaderItemShowing)?.item else { return nil }
             let forward = after == nextIsAfter
             let target = item.turn(forward: forward, pairing: pairing, pageCount: model.pageCount,
-                                   hasNext: model.hasNext, hasPrevious: model.hasPrevious)
+                                   hasNext: model.hasNext, hasPrevious: model.hasPrevious,
+                                   widePages: model.widePages)
             return target.map(self.controller(for:))
         }
 
@@ -275,20 +359,24 @@ struct ReaderPager: UIViewControllerRepresentable {
         func pageViewController(_ pageViewController: UIPageViewController,
                                 willTransitionTo pendingViewControllers: [UIViewController]) {
             isSwiping = true
+            swipeStartPosition = model.position
         }
 
         func pageViewController(_ pageViewController: UIPageViewController, didFinishAnimating finished: Bool,
                                 previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
             isSwiping = false
+            swipeStartPosition = nil
             guard !dismantled else { return }
             if jumpAfterSwipe {
                 // The slider moved the model on during the swipe; that newer choice wins.
                 jumpAfterSwipe = false
                 show(model.position, animated: false)
+                flushSpreadsSync()
                 syncChaptersRevision(model.chaptersRevision)
                 return
             }
             guard completed, let item = shownItem else {
+                flushSpreadsSync()
                 syncChaptersRevision(model.chaptersRevision)
                 return
             }
@@ -305,6 +393,7 @@ struct ReaderPager: UIViewControllerRepresentable {
             } else if model.chapterGeneration == previousGeneration {
                 syncChaptersRevision(model.chaptersRevision)
             }
+            flushSpreadsSync()
         }
     }
 }
@@ -499,7 +588,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         imageView.image = image
         scrollView.setZoomScale(1, animated: false)
         layoutImage()
-        model.pageDisplayed(index)
+        model.pageDisplayed(index, width: Double(image.size.width), height: Double(image.size.height))
     }
 
     func applyScaling(_ scaling: PageScaling) {

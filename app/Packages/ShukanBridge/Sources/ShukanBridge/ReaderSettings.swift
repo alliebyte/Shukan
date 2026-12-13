@@ -81,7 +81,7 @@ public struct ReaderSettings: Equatable, Sendable {
         }
         mode = value(\.mode, .default)
         background = value(\.background, .black)
-        tapNavigation = value(\.tapNavigation, true)
+        tapNavigation = value(\.tapNavigation, false)
         invertHorizontal = value(\.invertHorizontal, false)
         pageNumber = value(\.pageNumber, true)
         keepAwake = value(\.keepAwake, false)

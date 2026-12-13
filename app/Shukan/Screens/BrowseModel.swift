@@ -136,6 +136,10 @@ final class BrowseModel {
     private(set) var states: [String: ExtensionState] = [:]
     /// The installed extensions Browse may show, in install order.
     private(set) var visible: [InstalledExtension] = []
+    /// The languages whose sources `sections` lists. Display only: every extension still loads,
+    /// so a hidden source is one switch away rather than a reload. Browse keeps this in line
+    /// with the stored setting; until it does, the source defaults apply.
+    var shownLanguages: Set<String> = Languages.sourceDefaults()
     private var tasks: [String: Task<Void, Never>] = [:]
     /// What an extension's sources were loaded for: the whole installed record (version, jar
     /// file and checksum included), whether its jar is on the device, and whether the installer
@@ -227,19 +231,39 @@ final class BrowseModel {
         }
     }
 
-    /// Sources grouped by language, as the architecture describes: multi-language first, then
-    /// by the language's name; sources by name inside a group. A source offered by two
-    /// extensions is listed once (its first extension wins).
-    var sections: [(language: String, title: String, rows: [SourceRow])] {
+    /// Every loaded source, once per source ID (its first extension wins), before the language
+    /// filter: what the Languages page counts, so switched-off languages stay listed there.
+    private func loadedSourceRows() -> [SourceRow] {
         var seen: Set<SourceID> = []
-        var byLanguage: [String: [SourceRow]] = [:]
+        var rows: [SourceRow] = []
         for record in visible {
             guard case .loaded(let loaded) = states[record.packageName] else { continue }
             for source in loaded.sources where seen.insert(source.id).inserted {
-                byLanguage[source.lang, default: []].append(
-                    SourceRow(source: source, extensionName: record.name, packageName: record.packageName,
-                              adult: record.contentWarning.isAdult))
+                rows.append(SourceRow(source: source, extensionName: record.name, packageName: record.packageName,
+                                      adult: record.contentWarning.isAdult))
             }
+        }
+        return rows
+    }
+
+    /// Every language the loaded sources are in, with how many sources: for the Languages page.
+    var sourceLanguages: [(code: String, count: Int)] {
+        Languages.sourceLanguages(from: loadedSourceRows().map(\.source.lang))
+    }
+
+    /// How many loaded sources the language filter hides. Browse says so when that is all that
+    /// is left, rather than claiming the extensions offer no sources.
+    var hiddenByLanguageCount: Int {
+        loadedSourceRows().count { !Languages.allowsSource(language: $0.source.lang, enabled: shownLanguages) }
+    }
+
+    /// Sources in switched-on languages grouped by canonical language (the code the toggles
+    /// and counts use, so `all` and `multi` are one section), as the architecture describes:
+    /// multi-language first, then by the language's name; sources by name inside a group.
+    var sections: [(language: String, title: String, rows: [SourceRow])] {
+        var byLanguage: [String: [SourceRow]] = [:]
+        for row in loadedSourceRows() where Languages.allowsSource(language: row.source.lang, enabled: shownLanguages) {
+            byLanguage[Languages.normalized(row.source.lang), default: []].append(row)
         }
         return byLanguage
             .map { language, rows in
@@ -260,7 +284,7 @@ final class BrowseModel {
     }
 
     static func title(_ language: String) -> String {
-        if language == Languages.multiple || language == "multi" { return String(localized: "Multiple languages") }
+        if Languages.isMultiple(language) { return String(localized: "Multiple languages") }
         return Languages.displayName(language) ?? language
     }
 
