@@ -71,9 +71,9 @@ struct ReaderPager: UIViewControllerRepresentable {
 
         func syncChaptersRevision(_ revision: Int) {
             guard revision != observedChaptersRevision else { return }
-            observedChaptersRevision = revision
             guard !dismantled, !isTurning, !swipeInProgress, let pager,
                   let current = pager.viewControllers?.first else { return }
+            observedChaptersRevision = revision
             // Recreate a displayed transition controller so its text and chapter button reflect
             // newly loaded neighbours; keep an existing page controller intact and drop cached nil neighbours.
             let replacement: UIViewController
@@ -160,6 +160,7 @@ struct ReaderPager: UIViewControllerRepresentable {
             let controller = controller(for: item)
             guard animated else {
                 pager.setViewControllers([controller], direction: direction, animated: false)
+                observedChaptersRevision = model.chaptersRevision
                 return true
             }
             isTurning = true
@@ -190,9 +191,13 @@ struct ReaderPager: UIViewControllerRepresentable {
             if case .chapter = item { return }
             if let index = item.page, index < 0 || index >= model.pageCount { return }
             let shown = shownItem
-            let current = shown == item ? pager.viewControllers?.first : nil
+            let hasPendingChapters = observedChaptersRevision != model.chaptersRevision
+            let isTransition: Bool
+            if case .transition = item { isTransition = true } else { isTransition = false }
+            let current = (shown == item && !(hasPendingChapters && isTransition)) ? pager.viewControllers?.first : nil
             pager.setViewControllers([current ?? controller(for: item)], direction: navigation(to: item, from: shown),
                                      animated: false)
+            observedChaptersRevision = model.chaptersRevision
         }
 
         /// Turns one step in reading order; returns whether it turned (not past either end, nor
@@ -265,15 +270,21 @@ struct ReaderPager: UIViewControllerRepresentable {
                 // The slider moved the model on during the swipe; that newer choice wins.
                 jumpAfterSwipe = false
                 show(model.position, animated: false)
+                syncChaptersRevision(model.chaptersRevision)
                 return
             }
-            guard completed, let item = shownItem else { return }
+            guard completed, let item = shownItem else {
+                syncChaptersRevision(model.chaptersRevision)
+                return
+            }
             // Swiping onto the next or previous chapter opens it. If the model refuses the
             // transition (e.g., saving outgoing progress failed), snap back to the model's item.
             let previousGeneration = model.chapterGeneration
             model.arrive(at: item)
             if model.chapterGeneration == previousGeneration, shownItem != model.position {
                 show(model.position, animated: true)
+            } else if model.chapterGeneration == previousGeneration {
+                syncChaptersRevision(model.chaptersRevision)
             }
         }
     }

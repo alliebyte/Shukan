@@ -11,14 +11,22 @@ extension ExtensionsModel {
     /// A cold launch can open a series before Browse has loaded any sources.
     func libraryService(package: String, source: SourceID) async throws -> ExtensionService {
         await loadSaved()
-        guard let item = installed.first(where: { $0.packageName == package }),
-              !item.contentWarning.isAdult || UserDefaults.standard.bool(forKey: ExtensionSettings.showAdultKey),
-              !missingJars.contains(package), !working.contains(package) else { throw LibrarySourceUnavailable() }
+        func currentVisibleItem() throws -> InstalledExtension {
+            guard let item = installed.first(where: { $0.packageName == package }),
+                  !item.contentWarning.isAdult || UserDefaults.standard.bool(forKey: ExtensionSettings.showAdultKey),
+                  !missingJars.contains(package), !working.contains(package) else {
+                throw LibrarySourceUnavailable()
+            }
+            return item
+        }
+        let item = try currentVisibleItem()
         let service = try await HostRuntime.shared.start().task.value.service
         try Task.checkCancellation()
-        guard installed.contains(item), !working.contains(package) else { throw LibrarySourceUnavailable() }
+        guard try currentVisibleItem() == item else { throw LibrarySourceUnavailable() }
         let loaded = try await service.load(jar: jar(of: item), sha256: item.convertedFromAPK == true ? item.sha256 : nil)
-        guard loaded.sources.contains(where: { $0.id == source }) else { throw LibrarySourceUnavailable() }
+        try Task.checkCancellation()
+        guard try currentVisibleItem() == item,
+              loaded.sources.contains(where: { $0.id == source }) else { throw LibrarySourceUnavailable() }
         return service
     }
 

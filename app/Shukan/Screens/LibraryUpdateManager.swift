@@ -138,7 +138,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
     }
 
     private enum ItemOutcome: Sendable {
-        case loaded(SeriesDetails)
+        case loaded(SeriesDetails, expectedRevision: Int)
         case removed
         case failed(cancelled: Bool)
     }
@@ -149,7 +149,6 @@ private nonisolated final class OneShotWaitGate: Sendable {
         let sourceID: SourceID
         let package: String
         let title: String
-        let expectedRevision: Int
     }
 
     private let library: LibraryStore
@@ -521,8 +520,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
                     route: route,
                     sourceID: route.source.id,
                     package: route.package,
-                    title: entry.title,
-                    expectedRevision: library.entryRevision(for: entry.uuid)
+                    title: entry.title
                 )
             }
             if !items.isEmpty {
@@ -551,22 +549,21 @@ private nonisolated final class OneShotWaitGate: Sendable {
         }
 
         let extensions = library.extensions
-        let store = library
 
         _ = await SourcePoliteExecutor.run(
             batches: workBatches,
             maxConcurrentSources: Self.maxConcurrentSources,
-            operation: { item -> ItemOutcome in
+            operation: { [weak self] item -> ItemOutcome in
                 if Task.isCancelled { return .failed(cancelled: true) }
-                let stillSaved = await MainActor.run {
-                    let entryID = item.entryID
-                    let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
-                    return ((try? store.database.mainContext.fetchCount(fetch)) ?? 0) > 0
-                }
-                guard stillSaved else { return .removed }
+                guard let self else { return .failed(cancelled: true) }
+                guard await self.preFetchRevision(for: item) != nil else { return .removed }
                 do {
                     let service = try await extensions.libraryService(package: item.package, source: item.sourceID)
                     try Task.checkCancellation()
+                    // Capture the revision immediately before starting this series' fetch so an earlier
+                    // SeriesView refresh while queued does not invalidate our result, while any commit
+                    // occurring during the fetch still rejects this response as stale.
+                    guard let expectedRevision = await self.preFetchRevision(for: item) else { return .removed }
                     // Fetch details and chapters sequentially so the host's default getMangaUpdate
                     // does not issue two concurrent HTTP requests to the same source.
                     let detailsUpdate = try await service.mangaUpdate(
@@ -577,6 +574,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
                         fetchChapters: false
                     )
                     try Task.checkCancellation()
+                    guard await self.preFetchRevision(for: item) != nil else { return .removed }
                     var chapterInput = detailsUpdate.manga
                     chapterInput.url = item.route.manga.url
                     chapterInput.memo = item.route.manga.memo
@@ -590,8 +588,11 @@ private nonisolated final class OneShotWaitGate: Sendable {
                     try Task.checkCancellation()
                     let merged = MangaUpdate(manga: detailsUpdate.manga, chapters: chaptersUpdate.chapters)
                     let details = SeriesDetails(initial: item.route.manga, update: merged)
-                    return .loaded(details)
+                    return .loaded(details, expectedRevision: expectedRevision)
                 } catch {
+                    if error is LibrarySourceUnavailable, await self.preFetchRevision(for: item) == nil {
+                        return .removed
+                    }
                     let cancelled = Task.isCancelled || Self.isCancelled(error)
                     return .failed(cancelled: cancelled)
                 }
@@ -631,9 +632,26 @@ private nonisolated final class OneShotWaitGate: Sendable {
         scheduleBackgroundRefresh()
     }
 
+    /// Returns the entry's current revision if it is still saved and allowed under the live
+    /// adult-visibility setting, or `nil` if removed or hidden.
+    private func preFetchRevision(for item: WorkItem) -> Int? {
+        let entryID = item.entryID
+        let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
+        guard let entry = (try? library.database.mainContext.fetch(fetch))?.first else { return nil }
+        let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
+        if !showAdult {
+            if entry.adult { return nil }
+            if let installed = library.extensions.installed.first(where: { $0.packageName == item.package }),
+               installed.contentWarning.isAdult {
+                return nil
+            }
+        }
+        return library.entryRevision(for: entryID)
+    }
+
     private func recordCompletedItem(_ item: WorkItem, outcome: ItemOutcome) {
         switch outcome {
-        case .loaded(let details):
+        case .loaded(let details, let expectedRevision):
             currentSeriesTitle = item.title
             completedCount += 1
             let entryID = item.entryID
@@ -646,7 +664,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
                 entry: entry,
                 route: item.route,
                 details: details,
-                expectedRevision: item.expectedRevision,
+                expectedRevision: expectedRevision,
                 now: Date()
             ) {
             case .saved(let added):
