@@ -8,6 +8,7 @@
 #    into the app as BundledExtensions/. Release builds fail if any is missing; Debug builds
 #    warn and build without them (no extension is then preinstalled).
 # 3. Writes the branch being built (or the tag, or the commit) into the app as Branch.txt, for Settings.
+#    The build phase lists that file as its output, or Xcode would not sign the app again after it changes.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 configuration="${CONFIGURATION:-Release}"
