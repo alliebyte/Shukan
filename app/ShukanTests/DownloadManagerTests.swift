@@ -266,8 +266,9 @@ struct DownloadManagerTests {
 
     // MARK: Delete After Reading
 
-    @Test(arguments: [(true, false), (true, true), (false, false)])
-    func finishedChapterIsDeletedOnlyWhenChosenAndNotBookmarked(enabled: Bool, bookmarked: Bool) async throws {
+    @Test(arguments: [(true, false, true), (true, true, true), (false, false, true), (true, false, false)])
+    func finishedChapterIsDeletedOnlyWhenChosenAndNotBookmarked(enabled: Bool, bookmarked: Bool,
+                                                                lastPageShown: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let queue = manager(try LibraryStore(folder: folder).database)
         enqueue("/1", in: queue)
@@ -282,8 +283,10 @@ struct DownloadManagerTests {
         let reader = ReaderModel(route: route, backend: { throw URLError(.notConnectedToInternet) }, store: library)
         reader.start()
         try await waitUntilReading(reader)
+        // Skipping ahead marks the chapter read, but keeps a download whose last page was not shown.
+        if lastPageShown { reader.pageDisplayed(0) }
         reader.open(.next)
-        let deleted = enabled && !bookmarked
+        let deleted = enabled && !bookmarked && lastPageShown
         #expect(library.downloads.items.map(\.chapter.url) == (deleted ? ["/2"] : ["/1", "/2"]))
         #expect(library.chapterProgress(sourceID: "test", seriesURL: "/series", chapterURL: "/1")?.isRead == true)
 

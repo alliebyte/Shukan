@@ -101,7 +101,7 @@ final class ReaderModel {
     private let backend: @Sendable () async throws -> ReaderBackend
     @ObservationIgnored private let store: LibraryStore?
     @ObservationIgnored private var lastRecorded: (chapterURL: String, page: Int, count: Int, canComplete: Bool)?
-    /// True once the open chapter has been read to its end during this visit.
+    /// True once the open chapter's last page has been shown during this visit; skipping ahead does not count.
     @ObservationIgnored private var finishedChapter = false
     /// True when the latest progress save failed and must be retried on the next flush or move.
     @ObservationIgnored private var saveFailed = false
@@ -617,7 +617,7 @@ final class ReaderModel {
         if let lastRecorded, lastRecorded.chapterURL == chapterURL,
            lastRecorded.page == clamped, lastRecorded.count == pageCount,
            lastRecorded.canComplete == canComplete {
-            if canComplete, clamped == last { finishedChapter = true }
+            if !forceComplete, canComplete, clamped == last { finishedChapter = true }
             return true
         }
         if store.recordReadingProgress(route: series,
@@ -628,7 +628,7 @@ final class ReaderModel {
                                        pageCount: pageCount,
                                        canComplete: canComplete) {
             lastRecorded = (chapterURL, clamped, pageCount, canComplete)
-            if canComplete, clamped == last { finishedChapter = true }
+            if !forceComplete, canComplete, clamped == last { finishedChapter = true }
             saveFailed = false
             return true
         }
