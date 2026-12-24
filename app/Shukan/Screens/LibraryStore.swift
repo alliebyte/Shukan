@@ -302,6 +302,7 @@ import SwiftUI
     let database: ModelContainer
     let downloads: DownloadManager
     let extensions: ExtensionsModel
+    private let downloadSettings: () -> DownloadSettings
     var grouping: Grouping {
         didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "library.lastGrouping") }
     }
@@ -320,7 +321,9 @@ import SwiftUI
         entryRevisions[id] ?? 0
     }
 
-    init(folder: URL = .applicationSupportDirectory) throws {
+    init(folder: URL = .applicationSupportDirectory,
+         downloadSettings: @escaping () -> DownloadSettings = { .current() }) throws {
+        self.downloadSettings = downloadSettings
         database = try AppStores.open(
             in: folder,
             library: [
@@ -334,7 +337,7 @@ import SwiftUI
             ], deviceOnly: [DownloadRecord.self]
         )
         extensions = .live(database: database)
-        downloads = DownloadManager(database: database, folder: folder) { [extensions] series in
+        downloads = DownloadManager(database: database, folder: folder, settings: downloadSettings) { [extensions] series in
             try await extensions.libraryReaderBackend(package: series.package, source: series.source.id)
         }
         let defaults = UserDefaults.standard
@@ -608,6 +611,7 @@ import SwiftUI
         let entryPackage = entry.package
 
         var recorded: [DiscoveredChapter] = []
+        var newChapters: [Chapter] = []
         let saved = write { context in
             if isRevisionStale {
                 // Reconcile a manual refresh against a newer concurrent commit without overwriting
@@ -653,6 +657,7 @@ import SwiftUI
                     batchPosition: index
                 )
                 context.insert(updateEntry)
+                newChapters.append(chapter)
                 recorded.append(DiscoveredChapter(
                     entryID: entryID,
                     packageName: entryPackage,
@@ -668,7 +673,25 @@ import SwiftUI
         }
         guard saved else { return .failed }
         entryRevisions[entryID, default: 0] += 1
+        if downloadSettings().downloadNew {
+            // Sources list the newest first; download in reading order.
+            for chapter in newChapters.reversed() where chapterProgress(
+                sourceID: entry.sourceID, seriesURL: entry.seriesURL, chapterURL: chapter.url
+            )?.isRead != true {
+                downloads.enqueue(series: route, title: entry.title, chapter: chapter, automatic: true)
+            }
+        }
         return .saved(recorded)
+    }
+
+    /// Called when the reader leaves a chapter that was read to its end: deletes its download if
+    /// the user chose that, unless the chapter is bookmarked.
+    func finishedReading(series: SeriesRoute, chapter: Chapter) {
+        guard downloadSettings().deleteFinished,
+              let item = downloads.item(series: series, chapter: chapter), case .complete = item.state,
+              chapterProgress(sourceID: series.source.id.rawValue, seriesURL: series.manga.url,
+                              chapterURL: chapter.url)?.isBookmarked != true else { return }
+        downloads.delete(item)
     }
 
     func removeUpdateEntry(_ entry: UpdateEntry) {

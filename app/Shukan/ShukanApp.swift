@@ -37,6 +37,10 @@ struct ShukanApp: App {
                         await updater.refreshNotificationStatus()
                         await updater.refreshOnOpenIfDue()
                     }
+                    .task { await library.downloads.watchNetwork() }
+                    .onChange(of: scenePhase, initial: true) { _, newPhase in
+                        library.downloads.conditions.isAppOpen = newPhase != .background
+                    }
                     .onChange(of: scenePhase) { _, newPhase in
                         switch newPhase {
                         case .active:

@@ -2,8 +2,8 @@
 //  DownloadsView.swift
 //  Shukan
 //
-//  The download queue, opened from Browse: every chapter the user chose to download, in queue
-//  order, with its state. Waiting and running downloads can be cancelled, failed ones retried,
+//  The download queue, opened from Browse: every chapter the user or a library update queued, in
+//  queue order, with its state. Waiting and running downloads can be cancelled, failed ones retried,
 //  and finished or failed ones deleted. A finished chapter opens in the normal reader, which
 //  keeps reading progress and history in the library as usual.
 //
@@ -61,7 +61,7 @@ struct DownloadsView: View {
         Button {
             if isComplete { reading = item.readerRoute }
         } label: {
-            DownloadRowView(item: item)
+            DownloadRowView(item: item, waiting: waitingText(item))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }
@@ -73,6 +73,11 @@ struct DownloadsView: View {
         .contextMenu {
             actions(for: item, swipe: false)
         }
+    }
+
+    private func waitingText(_ item: DownloadItem) -> LocalizedStringKey {
+        guard manager.isHeld(item) else { return "Waiting" }
+        return manager.waitsForWiFi ? "Waiting for Wi-Fi" : "Waiting for a connection"
     }
 
     private static func isComplete(_ state: DownloadState) -> Bool {
@@ -91,6 +96,10 @@ struct DownloadsView: View {
                 manager.cancel(item)
             }
             .tint(.red)
+            if manager.isHeld(item), manager.waitsForWiFi {
+                Button("Download Now", systemImage: "arrow.down.circle") { manager.downloadNow(item) }
+                    .tint(.blue)
+            }
         case .failed:
             Button("Delete Download", systemImage: "trash", role: role) {
                 manager.delete(item)
@@ -114,6 +123,7 @@ struct DownloadsView: View {
 /// One download: series title, chapter title, and its state.
 private struct DownloadRowView: View {
     let item: DownloadItem
+    let waiting: LocalizedStringKey
 
     var body: some View {
         HStack(spacing: 12) {
@@ -138,7 +148,7 @@ private struct DownloadRowView: View {
     @ViewBuilder private var status: some View {
         switch item.state {
         case .queued:
-            Text("Waiting").foregroundStyle(.secondary)
+            Text(waiting).foregroundStyle(.secondary)
         case .downloading(let completed, let total):
             if total > 0 {
                 VStack(alignment: .leading, spacing: 3) {

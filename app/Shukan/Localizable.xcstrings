@@ -416,6 +416,9 @@
     "Delete ^[%lld Chapter](inflect: true)" : {
 
     },
+    "Delete After Reading" : {
+
+    },
     "Delete All Downloads" : {
 
     },
@@ -441,6 +444,9 @@
 
     },
     "Delete read downloads?" : {
+
+    },
+    "Deletes a chapter's download when you finish it and leave it. Bookmarked chapters are kept, and so is your reading progress." : {
 
     },
     "Description" : {
@@ -470,6 +476,12 @@
     "Download failed" : {
 
     },
+    "Download New Chapters" : {
+
+    },
+    "Download Now" : {
+
+    },
     "Download Queue" : {
 
     },
@@ -479,7 +491,7 @@
     "Downloaded chapters marked as read are removed." : {
 
     },
-    "Downloaded chapters stay on this device until you delete them in Settings > Storage or remove their series from your library." : {
+    "Downloaded chapters stay on this device until you delete them in Settings > Storage, remove their series from your library, or finish reading them with Delete After Reading turned on." : {
 
     },
     "Downloading" : {
@@ -913,6 +925,9 @@
 
     },
     "Ongoing" : {
+
+    },
+    "Only on Wi-Fi" : {
 
     },
     "Only secure addresses (starting with https://) can be added." : {
@@ -1529,6 +1544,12 @@
     "Waiting" : {
 
     },
+    "Waiting for a connection" : {
+
+    },
+    "Waiting for Wi-Fi" : {
+
+    },
     "Waiting to download" : {
 
     },
@@ -1539,6 +1560,9 @@
 
     },
     "Webtoon" : {
+
+    },
+    "When an update finds new chapters of a series in your library, they download while Shūkan is open. Chapters you download yourself use any connection." : {
 
     },
     "When this is off, only extensions that their repository marks as safe are listed. Extensions marked as mixed or adult can show sexual content." : {

@@ -18,12 +18,14 @@ See [../docs/verify.md](../docs/verify.md) for Swift package tests, Debug launch
 
 Library and extensions share a SwiftData container in `Application Support` (CloudKit disabled):
 - **`Shared.store`**: saved series, categories, memberships, repositories, installed versions, and a one-time JSON migration receipt.
-- **`Local.store`**: jar filenames, sizes, hashes, APK conversion flags and the manual download queue.
+- **`Local.store`**: jar filenames, sizes, hashes, APK conversion flags and the download queue.
 - Series identity is `(sourceID, originalURL)` with original bridge input/memo preserved; saved series can open from a chapter snapshot. Category membership is many-to-many; deleting a category keeps its series.
 
 ## Downloads
 
 Only series in the library can be downloaded: tap the download icon in a chapter list. Browse → Downloads shows queued, active, failed and completed chapters. Swipe or long-press for actions. Tapping a completed chapter opens the reader without loading the source. Deleting pages keeps reading progress.
+
+Settings → Downloads has two switches, both off at first. **Download New Chapters** queues the chapters an update finds in library series (never the existing ones). Those wait until the app is open and, unless Only on Wi-Fi is off, for a connection that is not cellular or a hotspot; losing either puts a running one back in the queue. **Delete After Reading** deletes a download once its last page has been read and the chapter is left; bookmarked chapters and ones only marked as read are kept.
 
 The queue runs one chapter at a time. Interrupted work starts over on launch. Failed chapters wait for manual retry. Pages live in backup-excluded `Application Support/Downloads/<UUID>/` and become readable only after every image passes validation. The reader links them into its temporary cache. Removing a series from the library deletes its downloads. Settings → Storage lists downloads by series and chapter (largest first) with swipe and bulk deletion, and clears `Library/Caches`.
 

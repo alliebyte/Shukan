@@ -167,4 +167,137 @@ struct DownloadManagerTests {
         #expect(manager(database).items.isEmpty)
         #expect(StorageUsage.size(of: queue.root) == 0)
     }
+
+    // MARK: Automatic downloads
+
+    private let wifi = DownloadManager.Conditions(isOnline: true, isMetered: false, isAppOpen: true)
+    private let cellular = DownloadManager.Conditions(isOnline: true, isMetered: true, isAppOpen: true)
+
+    private func finish(_ queue: DownloadManager) async {
+        while let worker = queue.worker { await worker.value }
+    }
+
+    @Test func automaticDownloadsWaitForWiFiWithoutBlockingManualOnes() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try LibraryStore(folder: folder).database
+        let queue = manager(database)
+        queue.enqueue(series: series, title: "Fixture", chapter: Chapter(url: "/auto", name: "Auto"), automatic: true)
+        enqueue("/manual", in: queue)
+        await finish(queue)
+        #expect(await images.requests == ["/manual"])
+
+        queue.conditions = cellular
+        await finish(queue)
+        #expect(await images.requests == ["/manual"])
+        #expect(queue.isHeld(queue.items[0]) && queue.waitsForWiFi)
+
+        // The choice to wait survives a relaunch, and Wi-Fi starts the download.
+        let reopened = manager(database)
+        reopened.conditions = cellular
+        #expect(reopened.worker == nil)
+        reopened.conditions = wifi
+        await finish(reopened)
+        #expect(await images.requests == ["/manual", "/auto"])
+    }
+
+    @Test func downloadNowRunsAHeldDownloadOnCellular() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let queue = manager(try LibraryStore(folder: folder).database)
+        queue.conditions = cellular
+        queue.enqueue(series: series, title: "Fixture", chapter: Chapter(url: "/auto", name: "Auto"), automatic: true)
+        #expect(queue.worker == nil)
+        queue.downloadNow(queue.items[0])
+        await finish(queue)
+        #expect(await images.requests == ["/auto"])
+    }
+
+    @Test func losingWiFiRequeuesARunningAutomaticDownload() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let queue = manager(try LibraryStore(folder: folder).database)
+        queue.conditions = wifi
+        queue.enqueue(series: series, title: "Fixture", chapter: Chapter(url: "/blocked", name: "Blocked"),
+                      automatic: true)
+        var starts = images.started.stream.makeAsyncIterator()
+        await starts.next()
+        queue.conditions = cellular
+        await images.finish()
+        await finish(queue)
+        let item = try #require(queue.items.first)
+        #expect(queue.isHeld(item))
+        #expect(!FileManager.default.fileExists(atPath: item.files.folder.path))
+
+        queue.conditions = wifi
+        await starts.next()
+        await images.finish()
+        await finish(queue)
+        #expect(await images.requests == ["/blocked", "/blocked"])
+        guard case .complete = item.state else {
+            Issue.record("The requeued download did not finish")
+            return
+        }
+    }
+
+    private func details(_ urls: [String]) -> SeriesDetails {
+        SeriesDetails(initial: series.manga, update: MangaUpdate(
+            manga: series.manga, chapters: urls.map { Chapter(url: $0, name: $0) }))
+    }
+
+    @Test(arguments: [true, false])
+    func updatesQueueOnlyNewUnreadChaptersInReadingOrder(enabled: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try LibraryStore(folder: folder) { DownloadSettings(downloadNew: enabled) }
+        let entry = try LibraryEntry(route: series, details: details([]), chaptersLoaded: false)
+        library.write { $0.insert(entry) }
+
+        // The first list is the baseline, however long.
+        _ = library.applySeriesUpdate(entry: entry, route: series, details: details(["/2", "/1"]))
+        #expect(library.downloads.items.isEmpty)
+
+        library.setRead(true, sourceID: "test", seriesURL: "/series", chapterURLs: ["/4"])
+        _ = library.applySeriesUpdate(entry: entry, route: series, details: details(["/5", "/4", "/3", "/2", "/1"]))
+        #expect(library.downloads.items.map(\.chapter.url) == (enabled ? ["/3", "/5"] : []))
+        #expect(library.downloads.items.allSatisfy { $0.record.automatic })
+
+        // A download the user removed does not come back with the next update.
+        library.downloads.discardAll()
+        _ = library.applySeriesUpdate(entry: entry, route: series, details: details(["/5", "/4", "/3", "/2", "/1"]))
+        #expect(library.downloads.items.isEmpty)
+    }
+
+    // MARK: Delete After Reading
+
+    @Test(arguments: [(true, false), (true, true), (false, false)])
+    func finishedChapterIsDeletedOnlyWhenChosenAndNotBookmarked(enabled: Bool, bookmarked: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let queue = manager(try LibraryStore(folder: folder).database)
+        enqueue("/1", in: queue)
+        enqueue("/2", in: queue)
+        await finish(queue)
+        let library = try LibraryStore(folder: folder) { DownloadSettings(deleteFinished: enabled) }
+        if bookmarked { library.toggleBookmark(sourceID: "test", seriesURL: "/series", chapterURL: "/1") }
+        // Sources list the newest first.
+        let rows = [ChapterRow(position: 0, chapter: Chapter(url: "/2", name: "2")),
+                    ChapterRow(position: 1, chapter: Chapter(url: "/1", name: "1"))]
+        let route = ReaderRoute(source: series.source, seriesTitle: "Fixture", row: rows[1], chapters: rows, series: series)
+        let reader = ReaderModel(route: route, backend: { throw URLError(.notConnectedToInternet) }, store: library)
+        reader.start()
+        try await waitUntilReading(reader)
+        reader.open(.next)
+        let deleted = enabled && !bookmarked
+        #expect(library.downloads.items.map(\.chapter.url) == (deleted ? ["/2"] : ["/1", "/2"]))
+        #expect(library.chapterProgress(sourceID: "test", seriesURL: "/series", chapterURL: "/1")?.isRead == true)
+
+        // Leaving the next chapter without reaching its end keeps it.
+        try await waitUntilReading(reader)
+        reader.close()
+        #expect(library.downloads.items.contains { $0.chapter.url == "/2" })
+    }
+
+    private func waitUntilReading(_ reader: ReaderModel) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while reader.phase != .reading && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(reader.phase == .reading)
+    }
 }

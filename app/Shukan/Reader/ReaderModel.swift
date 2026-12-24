@@ -101,6 +101,8 @@ final class ReaderModel {
     private let backend: @Sendable () async throws -> ReaderBackend
     @ObservationIgnored private let store: LibraryStore?
     @ObservationIgnored private var lastRecorded: (chapterURL: String, page: Int, count: Int, canComplete: Bool)?
+    /// True once the open chapter has been read to its end during this visit.
+    @ObservationIgnored private var finishedChapter = false
     /// True when the latest progress save failed and must be retried on the next flush or move.
     @ObservationIgnored private var saveFailed = false
     /// True after navigating backward to an older chapter until the user actually turns a page,
@@ -431,6 +433,14 @@ final class ReaderModel {
         decoder.close()
         if let preloader { Task { await preloader.close() } }
         preloader = nil
+        reportFinished()
+    }
+
+    /// Tells the library about a finished chapter once nothing here needs its pages any more.
+    private func reportFinished() {
+        guard finishedChapter else { return }
+        finishedChapter = false
+        if let store, let series = route.series { store.finishedReading(series: series, chapter: chapter.chapter) }
     }
 
     /// Ends the open chapter's fetches and forgets its pages, before another chapter opens.
@@ -453,6 +463,7 @@ final class ReaderModel {
         states = []
         widePages.removeAll()
         position = .page(0)
+        reportFinished()
     }
 
     private var offlineBackend: ReaderBackend? {
@@ -606,6 +617,7 @@ final class ReaderModel {
         if let lastRecorded, lastRecorded.chapterURL == chapterURL,
            lastRecorded.page == clamped, lastRecorded.count == pageCount,
            lastRecorded.canComplete == canComplete {
+            if canComplete, clamped == last { finishedChapter = true }
             return true
         }
         if store.recordReadingProgress(route: series,
@@ -616,6 +628,7 @@ final class ReaderModel {
                                        pageCount: pageCount,
                                        canComplete: canComplete) {
             lastRecorded = (chapterURL, clamped, pageCount, canComplete)
+            if canComplete, clamped == last { finishedChapter = true }
             saveFailed = false
             return true
         }

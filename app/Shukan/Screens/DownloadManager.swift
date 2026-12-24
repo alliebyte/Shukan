@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import Network
 import ShukanBridge
 import ShukanExtensions
 import SwiftData
@@ -13,8 +14,13 @@ import SwiftUI
     var payload = Data()
     var pageCount = 0
     var failed = false
+    /// Queued by a library update rather than by the user, so it waits for Wi-Fi and an open app.
+    var automatic = false
 
-    init(payload: Data) { self.payload = payload }
+    init(payload: Data, automatic: Bool = false) {
+        self.payload = payload
+        self.automatic = automatic
+    }
 }
 
 enum DownloadState {
@@ -59,6 +65,19 @@ enum DownloadState {
 @MainActor @Observable final class DownloadManager {
     private let context: ModelContext
     private let backend: (SeriesRoute) async throws -> ReaderBackend
+    private let settings: () -> DownloadSettings
+
+    /// What decides whether automatic downloads may run. Nothing is assumed until it is known.
+    struct Conditions: Equatable {
+        var isOnline = false
+        /// Cellular data or a personal hotspot.
+        var isMetered = true
+        var isAppOpen = false
+    }
+
+    var conditions = Conditions() {
+        didSet { if conditions != oldValue { conditionsChanged() } }
+    }
     /// The folder holding one subfolder per download.
     let root: URL
     private(set) var items: [DownloadItem] = []
@@ -66,8 +85,10 @@ enum DownloadState {
     private var active: DownloadItem?
     private(set) var worker: Task<Void, Never>?
 
-    init(database: ModelContainer, folder: URL, backend: @escaping (SeriesRoute) async throws -> ReaderBackend) {
+    init(database: ModelContainer, folder: URL, settings: @escaping () -> DownloadSettings = { .current() },
+         backend: @escaping (SeriesRoute) async throws -> ReaderBackend) {
         self.backend = backend
+        self.settings = settings
         context = ModelContext(database)
         context.autosaveEnabled = false
         root = folder.appending(path: "Downloads", directoryHint: .isDirectory)
@@ -96,11 +117,11 @@ enum DownloadState {
         return ReaderBackend(pages: { _, _ in (0..<count).map { Page(index: $0) } }, images: item.files)
     }
 
-    func enqueue(series: SeriesRoute, title: String, chapter: Chapter) {
+    func enqueue(series: SeriesRoute, title: String, chapter: Chapter, automatic: Bool = false) {
         guard item(series: series, chapter: chapter) == nil else { return }
         do {
             let snapshot = DownloadItem.Snapshot(series: series, title: title, chapter: chapter)
-            let record = DownloadRecord(payload: try JSONEncoder().encode(snapshot))
+            let record = DownloadRecord(payload: try JSONEncoder().encode(snapshot), automatic: automatic)
             context.insert(record)
             try context.save()
             items.append(DownloadItem(record: record, snapshot: snapshot, root: root))
@@ -113,10 +134,50 @@ enum DownloadState {
         do {
             item.record.pageCount = 0
             item.record.failed = false
+            item.record.automatic = false
             try context.save()
             item.state = .queued
             start()
         } catch { reportError() }
+    }
+
+    /// Follows the network until cancelled, so waiting automatic downloads start by themselves.
+    func watchNetwork() async {
+        for await path in NWPathMonitor() {
+            var next = conditions
+            next.isOnline = path.status == .satisfied
+            next.isMetered = path.isExpensive
+            conditions = next
+        }
+    }
+
+    private var holdsAutomatic: Bool {
+        !conditions.isOnline || !conditions.isAppOpen || (conditions.isMetered && settings().wifiOnly)
+    }
+
+    /// True while an automatic download waits for conditions rather than for its turn.
+    func isHeld(_ item: DownloadItem) -> Bool {
+        guard case .queued = item.state else { return false }
+        return item.record.automatic && holdsAutomatic
+    }
+
+    /// True when a held download waits only because the connection is metered.
+    var waitsForWiFi: Bool { conditions.isOnline && conditions.isMetered && settings().wifiOnly }
+
+    /// Runs a held download on the current connection, as if the user had queued it.
+    func downloadNow(_ item: DownloadItem) {
+        guard isHeld(item) else { return }
+        do {
+            item.record.automatic = false
+            try context.save()
+            start()
+        } catch { reportError() }
+    }
+
+    /// Starts what may now run, and puts a running automatic download back in the queue when it may not.
+    func conditionsChanged() {
+        if let active, active.record.automatic, holdsAutomatic { worker?.cancel() }
+        start()
     }
 
     func cancel(_ item: DownloadItem) {
@@ -177,7 +238,7 @@ enum DownloadState {
     /// enqueue gets a fresh folder, so a late response cannot overwrite it.
     func start() {
         guard worker == nil, let item = items.first(where: {
-            if case .queued = $0.state { return true }
+            if case .queued = $0.state { return !isHeld($0) }
             return false
         }) else { return }
         active = item
@@ -214,7 +275,11 @@ enum DownloadState {
                 item.state = .complete
             } catch {
                 try? item.files.remove()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    // Still listed and running: it was interrupted, not removed.
+                    if case .downloading = item.state { item.state = .queued }
+                    return
+                }
                 item.record.pageCount = 0
                 item.record.failed = true
                 do { try context.save() } catch { reportError() }
