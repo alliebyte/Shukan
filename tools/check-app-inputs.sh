@@ -7,6 +7,7 @@
 # 2. Verifies the pinned bundled extension files (app/BundledExtensions.lock) and copies them
 #    into the app as BundledExtensions/. Release builds fail if any is missing; Debug builds
 #    warn and build without them (no extension is then preinstalled).
+# 3. Writes the branch being built (or the tag, or the commit) into the app as Branch.txt, for Settings.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 configuration="${CONFIGURATION:-Release}"
@@ -49,6 +50,15 @@ if [ -n "${TARGET_BUILD_DIR:-}" ] && [ -n "${UNLOCALIZED_RESOURCES_FOLDER_PATH:-
   destination="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/BundledExtensions"
 else
   destination=""
+fi
+
+# 3. Branch name. Release builds check out a tag, which is on no branch.
+if [ -n "$destination" ]; then
+  branch="$(git -C "$root" branch --show-current 2>/dev/null || true)"
+  [ -n "$branch" ] || branch="$(git -C "$root" describe --tags --exact-match 2>/dev/null || true)"
+  [ -n "$branch" ] || branch="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || true)"
+  mkdir -p "$(dirname "$destination")"
+  printf '%s' "${branch:-?}" > "$(dirname "$destination")/Branch.txt"
 fi
 
 if [ "${#missing[@]}" -gt 0 ]; then

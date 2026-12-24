@@ -39,7 +39,7 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     LabeledContent("Version", value: version)
-                    LabeledContent("Build", value: build)
+                    LabeledContent("Branch", value: Self.branch)
                     NavigationLink("Privacy & Storage") {
                         List {
                             Text("Your library, including covers and chapter lists, reading history and reader settings are stored on this device. iCloud sync is off.")
@@ -65,8 +65,11 @@ struct SettingsView: View {
     }
 
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
-    private var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
-    private var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?" }
+    /// The version being worked on. TestFlight builds keep an older `CFBundleShortVersionString`.
+    private var version: String { Bundle.main.infoDictionary?["ShukanVersion"] as? String ?? "?" }
+    /// Written by `tools/check-app-inputs.sh`: the branch this build came from, or its release tag.
+    private static let branch = Bundle.main.url(forResource: "Branch", withExtension: "txt")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "?"
 }
 
 private struct LicenseNoticesView: View {

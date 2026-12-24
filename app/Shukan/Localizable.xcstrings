@@ -217,6 +217,9 @@
     "Bottom" : {
 
     },
+    "Branch" : {
+
+    },
     "Bridge diagnostics" : {
 
     },
@@ -224,9 +227,6 @@
 
     },
     "Browsing, updates and reading contact repositories and sources. Extensions can make network requests. Reader page files are temporary and removed when you leave a chapter." : {
-
-    },
-    "Build" : {
 
     },
     "Cache" : {

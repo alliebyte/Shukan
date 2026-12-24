@@ -12,6 +12,8 @@ xcodebuild -project Shukan.xcodeproj -scheme Shukan -configuration Debug \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
 ```
 
+Settings → About shows `SHUKAN_VERSION` (a build setting of the app target, both configurations: the version being worked on, so raise it after each release) and the branch the build came from. Release builds take the version from their tag and show the tag as the branch.
+
 See [../docs/verify.md](../docs/verify.md) for Swift package tests, Debug launch args (`--open diagnostics`, `--open extensions`, `--sweep`, `--http-transport urlsession`), `127.0.0.1` local repos, and Simulator sweeps.
 
 ## Storage

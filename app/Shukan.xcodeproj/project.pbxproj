@@ -340,7 +340,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator";
-				MARKETING_VERSION = 0.1.4;
+				MARKETING_VERSION = "$(SHUKAN_VERSION)";
 				OTHER_LDFLAGS = (
 					"-lopenj9-runtime",
 					"-Wl,-export_dynamic",
@@ -362,6 +362,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.shukanreader.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SHUKAN_VERSION = 0.2.2;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -403,7 +404,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator";
-				MARKETING_VERSION = 0.1.4;
+				MARKETING_VERSION = "$(SHUKAN_VERSION)";
 				OTHER_LDFLAGS = (
 					"-lopenj9-runtime",
 					"-Wl,-export_dynamic",
@@ -425,6 +426,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.shukanreader.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SHUKAN_VERSION = 0.2.2;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;

@@ -112,7 +112,7 @@ jobs:
           xcodebuild archive -project app/Shukan.xcodeproj -scheme Shukan -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
-            "MARKETING_VERSION=$VERSION" "CURRENT_PROJECT_VERSION=$GITHUB_RUN_ATTEMPT"
+            "MARKETING_VERSION=$VERSION" "SHUKAN_VERSION=$VERSION" "CURRENT_PROJECT_VERSION=$GITHUB_RUN_ATTEMPT"
           app="$ARCHIVE_PATH/Products/Applications/Shukan.app"
           tools/check-exported-symbols.sh "$app/Shukan"
           # Older tags predate the bundled extensions and have no such check.
