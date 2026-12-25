@@ -232,6 +232,7 @@ import SwiftUI
         self.readAt = readAt
     }
 
+    var seriesKey: LibraryStore.SeriesKey { .init(sourceID: sourceID, seriesURL: seriesURL) }
     var route: SeriesRoute? { try? JSONDecoder().decode(SeriesRoute.self, from: routeData) }
 }
 
@@ -306,6 +307,7 @@ import SwiftUI
     let downloads: DownloadManager
     let extensions: ExtensionsModel
     let progress: ReadingProgress
+    let contents: LibraryContents
     private let downloadSettings: () -> DownloadSettings
     var grouping: Grouping {
         didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "library.lastGrouping") }
@@ -343,6 +345,7 @@ import SwiftUI
             ], deviceOnly: [DownloadRecord.self]
         )
         progress = ReadingProgress(database: database)
+        contents = LibraryContents(context: database.mainContext)
         extensions = .live(database: database)
         downloads = DownloadManager(database: database, folder: folder, settings: downloadSettings) { [extensions] series in
             try await extensions.libraryReaderBackend(package: series.package, source: series.source.id)
@@ -373,7 +376,9 @@ import SwiftUI
         let context = database.mainContext
         do {
             try action(context)
+            let changes = LibraryContents.Changes(in: context)
             try context.save()
+            contents.saved(changes)
             return true
         } catch {
             context.rollback()
@@ -737,17 +742,20 @@ import SwiftUI
     }
 
     /// Builds `UpdateCandidate` snapshots for all saved library entries to feed `SmartUpdatePlanner`.
-    func updateCandidates() -> [(entry: LibraryEntry, candidate: UpdateCandidate)] {
-        let context = database.mainContext
-        let entries = (try? context.fetch(FetchDescriptor<LibraryEntry>(sortBy: [SortDescriptor(\.added, order: .reverse)]))) ?? []
-        progress.loadAll()
+    /// Chapter lists and progress are only read for the rules that `settings` turns on.
+    func updateCandidates(for settings: SmartUpdateSettings) -> [(entry: LibraryEntry, candidate: UpdateCandidate)] {
+        let readsProgress = settings.skipNotStarted || settings.skipWithUnread
+        if readsProgress { progress.loadAll() }
         let adultPackages = Set(extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
 
-        return entries.map { entry in
-            let latestByChapter = progress.series(entry.seriesKey).marked
-            let nonEmptyKnownURLs = entry.knownChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
-            let nonEmptySeenURLs = entry.seenChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
-            let knownSet = nonEmptyKnownURLs.map(Set.init)
+        return contents.items.map { item in
+            let entry = item.entry
+            let strategy = entry.effectiveUpdateStrategy
+            // The only strategy that asks whether chapters are known.
+            let readsChapters = readsProgress || strategy == .onlyFetchOnce
+            let latestByChapter = readsProgress ? progress.series(item.key).marked : [:]
+            let knownSet = !readsChapters ? nil : contents.knownChapters(of: item).flatMap { $0.isEmpty ? nil : $0 }
+            let nonEmptySeenURLs = !readsChapters ? nil : entry.seenChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
             let relevantStates = latestByChapter.filter { knownSet?.contains($0.key) ?? true }.values
 
             let readCount = relevantStates.count { $0.isRead }
@@ -768,9 +776,9 @@ import SwiftUI
                 seriesURL: entry.seriesURL,
                 title: entry.title,
                 status: MangaStatus(rawValue: entry.status) ?? .unknown,
-                updateStrategy: entry.effectiveUpdateStrategy,
+                updateStrategy: strategy,
                 isAdult: entry.adult || adultPackages.contains(entry.package),
-                hasKnownChapters: nonEmptyKnownURLs != nil || nonEmptySeenURLs != nil,
+                hasKnownChapters: knownSet != nil || nonEmptySeenURLs != nil,
                 hasUnreadChapters: hasUnread,
                 isStarted: isStarted,
                 fetchIntervalDays: isLocal ? 0 : entry.fetchIntervalDays,
@@ -788,48 +796,40 @@ import SwiftUI
     }
 
     /// - Parameters:
-    ///   - progress: `nil` skips each entry's chapter list and leaves the chapter fields at their defaults.
+    ///   - readsProgress: Whether to fill the chapter fields, which needs every series' chapter list.
     ///   - includesDetails: Whether to decode the author, artist and genres, which only search reads.
-    static func descriptors(
-        for entries: [LibraryEntry],
-        categories: [LibraryCategory],
-        memberships: [CategoryMembership],
-        progress: ReadingProgress?,
-        history: [ReadingHistoryEntry],
+    func descriptors(
+        for items: [LibraryContents.Item],
+        readsProgress: Bool,
+        lastRead: [SeriesKey: Date],
         includesDetails: Bool = true
     ) -> [LibraryItemDescriptor] {
-        let categoryNamesByID = Dictionary(uniqueKeysWithValues: categories.map { ($0.uuid, $0.name) })
-        let membershipsByEntry = Dictionary(grouping: memberships, by: \.entryID)
-        progress?.load(entries.map(\.seriesKey))
-        let lastReadBySeries: [SeriesKey: Date] = history.reduce(into: [:]) { result, item in
-            let key = SeriesKey(sourceID: item.sourceID, seriesURL: item.seriesURL)
-            if let existing = result[key], existing >= item.readAt { return }
-            result[key] = item.readAt
-        }
+        let categoryNamesByID = Dictionary(uniqueKeysWithValues: contents.categories.map { ($0.uuid, $0.name) })
+        let membershipsByEntry = Dictionary(grouping: contents.memberships, by: \.entryID)
+        if readsProgress { progress.load(items.map(\.key)) }
 
-        return entries.map { entry in
-            let key = entry.seriesKey
-            let latestByChapter = progress?.series(key).marked ?? [:]
-            let knownURLs = progress == nil ? nil : entry.knownChapterURLs.map(Set.init)
+        return items.map { item in
+            let latestByChapter = readsProgress ? progress.series(item.key).marked : [:]
+            let knownURLs = readsProgress ? contents.knownChapters(of: item) : nil
             let relevantStates = latestByChapter.filter { knownURLs?.contains($0.key) ?? true }.values
             let readCount = relevantStates.count { $0.isRead }
             let hasStarted = relevantStates.contains { $0.hasStarted }
             let hasBookmarked = relevantStates.contains { $0.isBookmarked }
-            let entryLinks = membershipsByEntry[entry.uuid] ?? []
+            let entryLinks = membershipsByEntry[item.id] ?? []
             let catIDs = Set(entryLinks.map(\.categoryID))
             let catNames = entryLinks.compactMap { categoryNamesByID[$0.categoryID] }
-            let snapshot = includesDetails ? entry.snapshot : nil
+            let snapshot = includesDetails ? item.entry.snapshot : nil
 
             return LibraryItemDescriptor(
-                id: entry.uuid,
-                title: entry.title,
+                id: item.id,
+                title: item.title,
                 author: snapshot?.author,
                 artist: snapshot?.artist,
                 genres: snapshot?.genres ?? [],
-                sourceName: entry.sourceName,
-                status: MangaStatus(rawValue: entry.status) ?? .unknown,
-                added: entry.added,
-                lastReadAt: lastReadBySeries[key],
+                sourceName: item.sourceName,
+                status: MangaStatus(rawValue: item.status) ?? .unknown,
+                added: item.added,
+                lastReadAt: lastRead[item.key],
                 chapterCount: knownURLs?.count ?? -1,
                 readChapterCount: readCount,
                 hasStartedChapter: hasStarted,

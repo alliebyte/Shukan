@@ -23,7 +23,6 @@ struct UpdatesView: View {
         SortDescriptor(\UpdateEntry.discoveredAt, order: .reverse),
         SortDescriptor(\UpdateEntry.batchPosition, order: .forward),
     ]) private var updates: [UpdateEntry]
-    @Query private var libraryEntries: [LibraryEntry]
 
     @State private var reading: ReaderRoute?
     @State private var selectedSeries: SeriesRoute?
@@ -36,9 +35,9 @@ struct UpdatesView: View {
         var id: Date { day }
     }
 
-    private var visibleLibraryEntries: [LibraryEntry] {
+    private var visibleLibraryEntries: [LibraryContents.Item] {
         let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        return libraryEntries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+        return library.contents.items.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
     }
 
     private var visibleUpdates: [UpdateEntry] {
@@ -396,10 +395,10 @@ struct UpdatesView: View {
 
     private func libraryEntry(for series: SeriesRoute) -> LibraryEntry? {
         visibleLibraryEntries.first {
-            $0.sourceID == series.source.id.rawValue
-                && $0.seriesURL == series.manga.url
+            $0.key.sourceID == series.source.id.rawValue
+                && $0.key.seriesURL == series.manga.url
                 && (series.package.isEmpty || $0.package == series.package)
-        }
+        }?.entry
     }
 
     private func chapterRequestManga(for series: SeriesRoute) -> Manga {

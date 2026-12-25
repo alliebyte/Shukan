@@ -85,52 +85,40 @@ private struct AuthorizedPageImageProvider: PageImageProvider {
     }
 }
 
-struct LibraryView: View {
-    @Environment(LibraryStore.self) private var library
-
-    var body: some View {
-        LibraryContent(readsHistory: library.sort == .lastRead)
+private extension LibraryStore {
+    func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
+        { [extensions] in try await extensions.libraryService(package: route.package, source: route.source.id) }
     }
 }
 
-/// The series themselves. Every save anywhere refreshes the queries in `LibraryContent`, so this compares what
-/// they return: sorting and filtering run again only for a change to what is shown here.
-private struct LibraryGrid: View, Equatable {
+/// The series themselves, apart from `LibraryView` so that nothing there sorts and filters them again.
+private struct LibraryGrid: View {
     @Environment(LibraryStore.self) private var library
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @State private var collapsed: Set<String> = []
-    let entries: [LibraryEntry]
-    let categories: [LibraryCategory]
-    let memberships: [CategoryMembership]
-    let history: [ReadingHistoryEntry]
-    let provider: (SeriesRoute) -> @Sendable () async throws -> any SourceServing
 
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.entries.elementsEqual(rhs.entries, by: ===) && lhs.categories.elementsEqual(rhs.categories, by: ===)
-            && lhs.memberships.elementsEqual(rhs.memberships, by: ===) && lhs.history.elementsEqual(rhs.history, by: ===)
-    }
+    private var categories: [LibraryCategory] { library.contents.categories }
+    private var memberships: [CategoryMembership] { library.contents.memberships }
 
     private struct Group: Identifiable {
         let id: String
         let title: String
-        let items: [LibraryEntry]
+        let items: [LibraryContents.Item]
     }
 
-    private var visibleEntries: [LibraryEntry] {
+    private var visibleEntries: [LibraryContents.Item] {
         let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        return entries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+        return library.contents.items.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
     }
 
-    private var filteredAndSorted: [LibraryEntry] {
+    private var filteredAndSorted: [LibraryContents.Item] {
         let visible = visibleEntries
         guard !visible.isEmpty else { return [] }
-        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.uuid, $0) })
-        let descriptors = LibraryStore.descriptors(
+        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
+        let descriptors = library.descriptors(
             for: visible,
-            categories: categories,
-            memberships: memberships,
-            progress: library.filter.readsProgress ? library.progress : nil,
-            history: history,
+            readsProgress: library.filter.readsProgress,
+            lastRead: library.sort == .lastRead ? library.contents.lastRead : [:],
             includesDetails: false
         )
         let filtered = LibraryOrganization.filter(descriptors, with: library.filter)
@@ -146,7 +134,7 @@ private struct LibraryGrid: View, Equatable {
             return [Group(id: "", title: "", items: items)]
         case .source, .status:
             let source = library.grouping == .source
-            return Dictionary(grouping: items, by: { source ? $0.sourceID : $0.status }).map { key, groupItems in
+            return Dictionary(grouping: items, by: { source ? $0.key.sourceID : $0.status }).map { key, groupItems in
                 let title = source ? groupItems[0].sourceName : SeriesView.statusText(MangaStatus(rawValue: key) ?? .unknown)
                 return Group(id: key, title: title, items: groupItems)
             }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -160,7 +148,7 @@ private struct LibraryGrid: View, Equatable {
                 }
                 let ids = Set(links[category.uuid, default: []].map(\.entryID))
                 assigned.formUnion(ids)
-                let groupItems = items.filter { ids.contains($0.uuid) }
+                let groupItems = items.filter { ids.contains($0.id) }
                 if !groupItems.isEmpty {
                     result.append(Group(id: category.uuid.uuidString, title: category.name, items: groupItems))
                 }
@@ -168,7 +156,7 @@ private struct LibraryGrid: View, Equatable {
             if case .category = library.filter.category {
                 return result
             }
-            let rest = items.filter { !assigned.contains($0.uuid) }
+            let rest = items.filter { !assigned.contains($0.id) }
             if !rest.isEmpty {
                 result.append(Group(id: "", title: String(localized: "Uncategorized"), items: rest))
             }
@@ -271,14 +259,15 @@ private struct LibraryGrid: View, Equatable {
         .onChange(of: library.grouping) { collapsed.removeAll() }
     }
 
-    private func grid(_ items: [LibraryEntry]) -> some View {
+    private func grid(_ items: [LibraryContents.Item]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 12, alignment: .top)], spacing: 16) {
-            ForEach(items) { entry in
+            ForEach(items, id: \.entry.id) { item in
+                let entry = item.entry
                 if let route = entry.route {
                     NavigationLink(value: route) {
                         MangaCell(manga: Manga(url: entry.seriesURL, title: entry.title, thumbnailUrl: entry.cover),
                                   source: route.source.id, package: route.package, entry: entry,
-                                  provider: provider(route))
+                                  provider: library.provider(for: route))
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -289,27 +278,18 @@ private struct LibraryGrid: View, Equatable {
     }
 }
 
-/// The reader saves history on every page turn, so it is only observed while the sort order needs it.
-private struct LibraryContent: View {
+struct LibraryView: View {
     @Environment(LibraryStore.self) private var library
-    @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
-    @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
-    @Query private var memberships: [CategoryMembership]
-    @Query private var history: [ReadingHistoryEntry]
     @State private var managing = false
     @State private var showingSearch = false
     @State private var showingHistory = false
 
-    init(readsHistory: Bool) {
-        _history = Query(filter: readsHistory ? nil : #Predicate { _ in false })
-    }
+    private var categories: [LibraryCategory] { library.contents.categories }
 
     var body: some View {
         @Bindable var library = library
         NavigationStack {
-            LibraryGrid(entries: entries, categories: categories, memberships: memberships, history: history,
-                        provider: provider(for:))
-            .equatable()
+            LibraryGrid()
             .mainScreen("Library")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -337,10 +317,11 @@ private struct LibraryContent: View {
                 HistoryView()
             }
             .navigationDestination(for: SeriesRoute.self) { route in
-                let entry = entries.first {
+                let entry = library.contents.entries.first {
                     $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
                 }
-                SeriesView(route: route, snapshot: entry?.snapshot, fromLibrary: entry != nil, provider: provider(for: route))
+                SeriesView(route: route, snapshot: entry?.snapshot, fromLibrary: entry != nil,
+                           provider: library.provider(for: route))
             }
         }
     }
@@ -417,9 +398,4 @@ private struct LibraryContent: View {
     private static let filterStatuses: [MangaStatus] = [
         .ongoing, .completed, .onHiatus, .publishingFinished, .cancelled, .licensed, .unknown
     ]
-
-    private func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
-        let extensions = library.extensions
-        return { try await extensions.libraryService(package: route.package, source: route.source.id) }
-    }
 }

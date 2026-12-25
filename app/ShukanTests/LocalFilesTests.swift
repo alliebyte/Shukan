@@ -76,7 +76,7 @@ struct LocalFilesTests {
         #expect(added.map(\.item.chapterURL) == ["Example/Chapter 2"])
         #expect(library.downloads.items.isEmpty)
         // Always due: a file can be added at any time.
-        #expect(library.updateCandidates().map(\.candidate.nextUpdate) == [nil])
+        #expect(library.updateCandidates(for: SmartUpdateSettings()).map(\.candidate.nextUpdate) == [nil])
     }
 
     @Test func everyFileProblemHasItsOwnMessage() {

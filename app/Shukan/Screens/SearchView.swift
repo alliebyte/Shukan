@@ -26,15 +26,12 @@ struct SearchView: View {
     @Environment(LibraryStore.self) private var library
     @AppStorage(SearchBarPosition.storageKey) private var position = SearchBarPosition.bottom
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
-    @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
-    @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
-    @Query private var memberships: [CategoryMembership]
     @State private var query = ""
     @FocusState private var fieldFocused: Bool
 
-    private var visibleEntries: [LibraryEntry] {
+    private var visibleEntries: [LibraryContents.Item] {
         let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        return entries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+        return library.contents.items.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
     }
 
     private var trimmedQuery: String {
@@ -45,14 +42,8 @@ struct SearchView: View {
         guard !trimmedQuery.isEmpty else { return [] }
         let visible = visibleEntries
         guard !visible.isEmpty else { return [] }
-        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.uuid, $0) })
-        let descriptors = LibraryStore.descriptors(
-            for: visible,
-            categories: categories,
-            memberships: memberships,
-            progress: nil,
-            history: []
-        )
+        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0.entry) })
+        let descriptors = library.descriptors(for: visible, readsProgress: false, lastRead: [:])
         return LibraryOrganization.search(descriptors, query: trimmedQuery).compactMap { byID[$0.id] }
     }
 
@@ -76,7 +67,7 @@ struct SearchView: View {
         .navigationTitle("Search")
         .pushedScreen()
         .navigationDestination(for: SeriesRoute.self) { route in
-            let snapshot = entries.first {
+            let snapshot = library.contents.entries.first {
                 $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
             }?.snapshot
             SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
