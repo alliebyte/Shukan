@@ -36,6 +36,9 @@ import uy.kohesive.injekt.api.get
 const val CONTRACT_VERSION = 1
 const val HOST_VERSION = "0.1.3"
 
+/** How much of a page image goes to its file at a time. */
+private const val WRITE_BYTES = 64 * 1024
+
 /** Everything the host keeps between calls: the loaded extensions and the calls in flight. */
 internal object HostState {
     @Volatile
@@ -382,7 +385,7 @@ internal object Dispatcher {
         try {
             response.use { r ->
                 HttpTransport.observeImageRoute(destination.name, r)
-                temporary.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+                temporary.outputStream().buffered(WRITE_BYTES).use { out -> r.body.byteStream().copyTo(out, WRITE_BYTES) }
             }
             if (temporary.length() == 0L) {
                 throw BridgeException("network", "The site sent an empty file.", buildJsonObject { put("kind", "other") })

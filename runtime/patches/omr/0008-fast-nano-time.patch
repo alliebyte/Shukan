@@ -1,0 +1,20 @@
+System.nanoTime asked the kernel for the time with a message (450 ns). The same clock can be read
+without one (10 ns). OkHttp reads it for every piece of an answer.
+
+diff --git a/port/unix/omrtime.c b/port/unix/omrtime.c
+index 7ddabdb..7142cf0 100644
+--- a/port/unix/omrtime.c
++++ b/port/unix/omrtime.c
+@@ -114,10 +114,8 @@ omrtime_nano_time(struct OMRPortLibrary *portLibrary)
+ {
+ 	int64_t hiresTime = 0;
+ #if defined(OSX)
+-	mach_timespec_t mt;
+-	if (KERN_SUCCESS == clock_get_time(cs_t, &mt)) {
+-		hiresTime = ((int64_t)mt.tv_sec * OMRPORT_TIME_DELTA_IN_NANOSECONDS) + (int64_t)mt.tv_nsec;
+-	}
++	/* The clock behind SYSTEM_CLOCK, without a message to the kernel for each reading. */
++	hiresTime = (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+ #else /* defined(OSX) */
+ 	struct timespec ts;
+ 
