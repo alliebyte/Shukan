@@ -457,8 +457,11 @@ private fun text() {
             val paint = Paint().apply { textSize = 40f }.apply(look)
             val sheet = Bitmap.createBitmap(300, 160, Bitmap.Config.ARGB_8888)
             Canvas(sheet).drawText(sample, 80f, 80f, paint)
-            val ink = pixels(sheet).withIndex().filter { it.value != 0 }.map { it.index }
-            val drawn = Rect(ink.minOf { it % 300 } - 80, ink.minOf { it / 300 } - 80, ink.maxOf { it % 300 } + 1 - 80, ink.maxOf { it / 300 } + 1 - 80)
+            val drawn = Rect(300, 160, 0, 0)
+            pixels(sheet).forEachIndexed { i, pixel ->
+                if (pixel != 0) drawn.set(minOf(drawn.left, i % 300), minOf(drawn.top, i / 300), maxOf(drawn.right, i % 300 + 1), maxOf(drawn.bottom, i / 300 + 1))
+            }
+            drawn.offset(-80, -80)
             val told = Rect().also { paint.getTextBounds(sample, 0, sample.length, it) }
             val off = maxOf(Math.abs(told.left - drawn.left), Math.abs(told.top - drawn.top), Math.abs(told.right - drawn.right), Math.abs(told.bottom - drawn.bottom))
             // CoreText's box is a little loose around slanted letters.
