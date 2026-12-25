@@ -21,6 +21,9 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import eu.kanade.tachiyomi.source.online.HttpSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -157,6 +160,10 @@ open class ContractSource(
 
     override fun mangaDetailsParse(response: Response): SManga {
         val o = json.parseToJsonElement(response.body.string()).jsonObject
+        // An extension's own time limit, which has nothing to do with the bridge call's.
+        if ("ownTimeout" in o) runBlocking { withTimeout(50) { delay(10_000) } }
+        // Code of the extension that is first needed after the site has answered.
+        if ("late" in o) return SManga.create().apply { title = NeededLate.title() }
         return SManga.create().apply {
             // `url` is left unset on purpose, and so is `title` when the server leaves it out.
             o["title"]?.let { title = it.jsonPrimitive.content }
@@ -210,6 +217,10 @@ open class ContractSource(
     override fun imageUrlRequest(page: Page): Request = GET(page.url, headers)
 
     override fun imageUrlParse(response: Response): String = baseUrl + json.parseToJsonElement(response.body.string()).jsonObject["image"]!!.jsonPrimitive.content
+}
+
+private object NeededLate {
+    fun title() = "Late"
 }
 
 /** A second source, in another language, with no latest list and a settings screen. */

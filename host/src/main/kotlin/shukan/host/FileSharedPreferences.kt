@@ -208,6 +208,9 @@ class FileSharedPreferences(
                     if (value == null) values.remove(key) else values[key] = value
                     changed += key
                 }
+                // As on Android: an editor that is used again starts without its earlier changes.
+                pending.clear()
+                clearFirst = false
                 written = saveToDiskLocked()
                 toNotify = listeners.toList()
             }

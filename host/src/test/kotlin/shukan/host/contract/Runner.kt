@@ -53,7 +53,7 @@ private val png = TestServer.PNG
 private var failures = 0
 private var checks = 0
 
-private fun check(
+internal fun check(
     name: String,
     ok: Boolean,
     detail: () -> String = { "" },
@@ -211,13 +211,13 @@ private fun request(
     put("args", args)
 }.toString()
 
-private fun call(
+internal fun call(
     method: String,
     args: JsonObject,
     id: String = "x-${nextId++}",
 ): JsonObject = Json.parseToJsonElement(Bridge.call(request(method, args, id))).jsonObject
 
-private fun errorCode(response: JsonObject): String? = response["error"]?.jsonObject?.get("code")?.jsonPrimitive?.content
+internal fun errorCode(response: JsonObject): String? = response["error"]?.jsonObject?.get("code")?.jsonPrimitive?.content
 
 private fun extraChecks(
     server: TestServer,
@@ -352,6 +352,7 @@ private fun extraChecks(
     val alteredLoad = call("extension.load", buildJsonObject { put("jar", File(dataDirectory, "altered.jar").path) })
     check("extension.load refuses an altered jar", errorCode(alteredLoad) == "extensionInvalid") { alteredLoad.toString() }
 
+    edgeChecks(server, jar, dataDirectory, destination)
     retirementChecks(jar, dataDirectory)
     realJarChecks(File(fixtures, "../../build/extensions").canonicalFile)
     shimChecks()

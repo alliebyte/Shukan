@@ -11,7 +11,8 @@ import java.util.concurrent.Executors
 /**
  * The website the test extension (src/testExtension) reads. It is the JDK's own HTTP server on
  * 127.0.0.1, so the contract tests touch no outside site. The series ids `err503`, `err404`,
- * `cloudflare`, `malformed`, `slow` and `delay` make it misbehave on purpose.
+ * `cloudflare`, `malformed`, `slow`, `delay`, `late` and `owntimeout` make it
+ * misbehave on purpose.
  */
 class TestServer(
     /** Added to every answer, to look like a real site (the sweep's self-test and benchmark). */
@@ -108,6 +109,17 @@ class TestServer(
                     // The timeout test closes the connection while the response is streaming.
                 }
             }
+            path == "/img/dribble.png" -> {
+                exchange.responseHeaders.add("Content-Type", "image/png")
+                exchange.sendResponseHeaders(200, DRIBBLE.toLong())
+                exchange.responseBody.use { body ->
+                    repeat(4) {
+                        body.write(ByteArray(DRIBBLE / 4) { 1 })
+                        body.flush()
+                        Thread.sleep(40)
+                    }
+                }
+            }
             // Never stops sending (/img/endless.png), or announces a terabyte (/img/huge.png).
             path == "/img/endless.png" || path == "/img/huge.png" -> {
                 exchange.responseHeaders.add("Content-Type", "image/png")
@@ -165,6 +177,11 @@ class TestServer(
                 Thread.sleep(5000)
                 json(exchange, series.getValue("echo"))
             }
+            "owntimeout" -> json(exchange, """{"ownTimeout":true}""")
+            "late" -> {
+                Thread.sleep(600)
+                json(exchange, """{"late":true}""")
+            }
             "delay" -> {
                 Thread.sleep(600)
                 json(exchange, series.getValue("echo"))
@@ -214,6 +231,9 @@ class TestServer(
     }
 
     companion object {
+        /** Size of /img/dribble.png, which arrives in four pieces. */
+        const val DRIBBLE = 64 * 1024
+
         /** A valid 1x1 PNG. */
         val PNG: ByteArray =
             Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
