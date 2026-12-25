@@ -188,6 +188,18 @@ internal fun edgeChecks(
     locked.edit().putString("language", "ja").apply()
     val later = FileSharedPreferences(stored).all
     check("and are complete once they can be read", later == mapOf("server" to "https://example.org", "quality" to "high", "language" to "ja")) { "$later" }
+
+    // Signing out while the file cannot be read must not be undone when it can.
+    for (clear in listOf(false, true)) {
+        stored.setReadable(false)
+        val signingOut = FileSharedPreferences(stored)
+        signingOut.edit().run { if (clear) clear() else remove("server") }.apply()
+        stored.setReadable(true)
+        signingOut.edit().putString("theme", "dark").apply()
+        val after = FileSharedPreferences(stored).all
+        check("a ${if (clear) "clear" else "removal"} made while unreadable holds", "server" !in after && "theme" in after) { "$after" }
+        FileSharedPreferences(stored).edit().putString("server", "https://example.org").apply()
+    }
 }
 
 /** Answers as broken servers and proxies send them: each must fail (or not) soon, with a cause, and leave no file. */

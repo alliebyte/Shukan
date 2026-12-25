@@ -33,6 +33,10 @@ class FileSharedPreferences(
     /** The file is there but could not be read, so [values] lacks what it holds. */
     private var unread = false
 
+    /** Removals made while [unread]: they also count against what the file holds. */
+    private val removed = HashSet<String>()
+    private var cleared = false
+
     init {
         values.putAll(loadFromDisk())
     }
@@ -129,6 +133,14 @@ class FileSharedPreferences(
         return stored
     }
 
+    private fun recoverLocked() {
+        val stored = loadFromDisk()
+        if (unread) return
+        if (!cleared) stored.forEach { (key, value) -> if (key !in removed) values.putIfAbsent(key, value) }
+        removed.clear()
+        cleared = false
+    }
+
     private fun saveToDiskLocked(): Boolean {
         if (unread) return false // what the file holds would be lost
         val document =
@@ -214,7 +226,7 @@ class FileSharedPreferences(
             val written: Boolean
             synchronized(this@FileSharedPreferences) {
                 if (!clearFirst && pending.isEmpty()) return true
-                if (unread) loadFromDisk().forEach { (key, value) -> values.putIfAbsent(key, value) }
+                if (unread) recoverLocked()
                 if (clearFirst) {
                     changed += values.keys
                     values.clear()
@@ -222,6 +234,10 @@ class FileSharedPreferences(
                 for ((key, value) in pending) {
                     if (value == null) values.remove(key) else values[key] = value
                     changed += key
+                }
+                if (unread) {
+                    cleared = cleared || clearFirst
+                    for ((key, value) in pending) if (value == null) removed += key
                 }
                 // As on Android: an editor that is used again starts without its earlier changes.
                 pending.clear()
