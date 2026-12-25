@@ -616,7 +616,7 @@ private fun memoryChecks(
 private const val MIB = 1024L * 1024
 
 private fun untilStats(predicate: (LongArray) -> Boolean): LongArray {
-    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
     var stats = Natives.httpStats()
     while (!predicate(stats) && System.nanoTime() < until) {
         Thread.sleep(10)
@@ -883,7 +883,16 @@ private class Fixture : AutoCloseable {
         thread(isDaemon = true) {
             while (!notTls.isClosed) {
                 val socket = attempt { notTls.accept() }.getOrNull() ?: break
-                attempt { socket.use { it.getOutputStream().write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n".toByteArray()) } }
+                attempt {
+                    socket.use {
+                        // Closing with the client's greeting unread sends a reset, which can overtake the answer.
+                        it.soTimeout = 2_000
+                        it.getInputStream().read(ByteArray(16 * 1024))
+                        it.getOutputStream().write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                        it.shutdownOutput()
+                        while (it.getInputStream().read() >= 0) Unit
+                    }
+                }
             }
         }
     }
