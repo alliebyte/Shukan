@@ -71,19 +71,28 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
         super.init()
     }
 
+    // UIKit crashes when these are answered off the main thread, which is where the `async` forms of
+    // both methods answer from.
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        let viewing = await MainActor.run { isViewingUpdates() }
-        return viewing ? [] : [.banner, .list, .sound]
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        nonisolated(unsafe) let answer = completionHandler
+        Task { @MainActor in answer(isViewingUpdates() ? [] : [.banner, .list, .sound]) }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        await MainActor.run { onOpenUpdates() }
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        nonisolated(unsafe) let answer = completionHandler
+        Task { @MainActor in
+            onOpenUpdates()
+            answer()
+        }
     }
 }
 
