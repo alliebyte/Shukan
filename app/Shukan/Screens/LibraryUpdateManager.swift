@@ -172,8 +172,11 @@ private nonisolated final class OneShotWaitGate: Sendable {
     /// Set when a notification was tapped, until the Updates tab is shown.
     var opensUpdates = false
 
-    /// Set by `UpdatesView` while visible so foreground auto-refresh avoids redundant banners.
-    var isViewingUpdatesTab = false {
+    /// So foreground auto-refresh avoids redundant banners.
+    var isViewingUpdatesTab: Bool { !updatesViewers.isEmpty }
+
+    /// Each `UpdatesView` that is visible; every window has its own.
+    var updatesViewers: Set<UUID> = [] {
         didSet {
             if isViewingUpdatesTab {
                 unseenDiscoveries.removeAll()

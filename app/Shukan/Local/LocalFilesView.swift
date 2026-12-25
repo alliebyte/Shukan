@@ -17,11 +17,19 @@ struct ImportRequest: Identifiable, Equatable {
     let files: [URL]
 }
 
+/// What one window is importing.
+@Observable final class ImportInbox {
+    /// Files another app asked Shūkan to open, until Local Files takes them.
+    var incomingFiles: [URL] = []
+    /// The import whose sheet is open. Files that arrive meanwhile wait in `incomingFiles`.
+    var importing: ImportRequest?
+}
+
 /// Local Files in Browse's navigation.
 struct LocalFilesRoute: Hashable {}
 
 struct LocalFilesView: View {
-    @Environment(LibraryStore.self) private var library
+    @Environment(ImportInbox.self) private var imports
     @Environment(\.scenePhase) private var scenePhase
     /// Nil until the folders have been read once.
     @State private var series: [Manga]?
@@ -67,24 +75,24 @@ struct LocalFilesView: View {
         .task {
             for await _ in LocalFiles.cloudChanges() { await load() }
         }
-        .task(id: library.incomingFiles) { await receive() }
+        .task(id: imports.incomingFiles) { await receive() }
         .fileImporter(isPresented: $choosing, allowedContentTypes: choosingFolder ? [.folder] : Self.archiveTypes,
                       allowsMultipleSelection: true) { result in
             switch result {
             case .success(let files):
                 // The picker returns them in the order they were tapped.
                 if !files.isEmpty {
-                    library.importing = ImportRequest(files: files.sorted {
+                    imports.importing = ImportRequest(files: files.sorted {
                         $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
                     })
                 }
             case .failure: message = String(localized: "The files couldn’t be opened.")
             }
         }
-        .onChange(of: library.importing) { ended, _ in
+        .onChange(of: imports.importing) { ended, _ in
             if let ended { Task { await LocalFiles.discardInboxCopies(ended.files) } }
         }
-        .sheet(item: Bindable(library).importing, onDismiss: { Task { await receive() } }) { request in
+        .sheet(item: Bindable(imports).importing, onDismiss: { Task { await receive() } }) { request in
             ImportView(files: request.files) { result in
                 message = Self.summary(result)
                 Task { await load() }
@@ -131,11 +139,11 @@ struct LocalFilesView: View {
     /// A file already in Shūkan's folder opens its series; any other is offered for import. Files that
     /// arrive during an import wait until it ends.
     private func receive() async {
-        let files = library.incomingFiles
+        let files = imports.incomingFiles
         guard !files.isEmpty else { return }
         let path = files.count == 1 ? await LocalFiles.library.path(of: files[0]) : nil
-        guard library.importing == nil, library.incomingFiles == files else { return }
-        library.incomingFiles = []
+        guard imports.importing == nil, imports.incomingFiles == files else { return }
+        imports.incomingFiles = []
         if let path {
             let name = String(path.prefix { $0 != "/" })
             if let manga = await LocalFiles.library.series().first(where: { $0.url == name }) {
@@ -143,7 +151,7 @@ struct LocalFilesView: View {
             }
             return
         }
-        library.importing = ImportRequest(files: files)
+        imports.importing = ImportRequest(files: files)
     }
 
     /// Other apps may have given CBZ a type of their own, so every type known for it is allowed.

@@ -319,10 +319,6 @@ import SwiftUI
         didSet { UserDefaults.standard.set(sortAscending, forKey: "library.sortAscending") }
     }
     var filter = LibraryFilterState()
-    /// Files another app asked Shūkan to open, until Local Files takes them.
-    var incomingFiles: [URL] = []
-    /// The import whose sheet is open. Files that arrive meanwhile wait in `incomingFiles`.
-    var importing: ImportRequest?
     var saveFailed = false
     /// Per-entry monotonic revision counter preventing stale in-flight fetches from overwriting newer commits.
     @ObservationIgnored private var entryRevisions: [UUID: Int] = [:]

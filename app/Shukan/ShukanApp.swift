@@ -10,7 +10,6 @@ struct ShukanApp: App {
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @State private var library: LibraryStore?
     @State private var updater: LibraryUpdateManager?
-    @State private var selectedTab: AppTab = .library
     private let notificationDelegate = UpdateNotificationDelegate()
 
     init() {
@@ -28,7 +27,7 @@ struct ShukanApp: App {
         WindowGroup {
             if let library, let updater {
                 @Bindable var library = library
-                RootView(selectedTab: $selectedTab)
+                RootView()
                     .environment(library)
                     .environment(library.extensions)
                     .environment(updater)
@@ -42,16 +41,6 @@ struct ShukanApp: App {
                     .task { await library.downloads.watchNetwork() }
                     // A file opens in the window already there, not in a new one beside an open import.
                     .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-                    .onOpenURL { url in
-                        guard url.isFileURL else { return }
-                        library.incomingFiles.append(url)
-                        selectedTab = .browse
-                    }
-                    .onChange(of: updater.opensUpdates, initial: true) { _, opens in
-                        guard opens else { return }
-                        updater.opensUpdates = false
-                        selectedTab = .updates
-                    }
                     .onChange(of: scenePhase, initial: true) { _, newPhase in
                         library.downloads.conditions.isAppOpen = newPhase != .background
                     }
