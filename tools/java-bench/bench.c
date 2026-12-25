@@ -11,7 +11,8 @@
 //
 //  Script lines: "label<TAB>count<TAB>kind<TAB>text". kind "call" sends text to Bridge.callUtf8;
 //  "java" calls the static method Class.method(String) of a workload, text being "Class method argument";
-//  "sleep" waits count milliseconds. A label ending in "*" runs once and is not printed.
+//  "parallel" is "call" with four calls running at a time ("#N" in
+//  text becomes "-" and the number of the thread); "sleep" waits count milliseconds. A label ending in "*" runs once and is not printed.
 //
 //  Output, tab separated: label, count, wall ms, CPU ms, million instructions, footprint MB after
 //  the step, peak footprint MB so far, threads.
@@ -21,7 +22,7 @@
 //  the program down, so its times mean nothing then.
 //
 
-#include "../../app/Shukan/ShukanJava.h"
+#include "ShukanJava.h"
 
 #include <dirent.h>
 #include <jvmti.h>
@@ -149,6 +150,53 @@ static int compareNames(const void *a, const void *b)
 	return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+/// One call of the script; prints what went wrong, if anything did.
+static int call(const char *label, const char *request, int show)
+{
+	char *response = NULL;
+	int failed = shukan_java_call(request, 0, &response);
+
+	failed = failed || (NULL == response) || (NULL == strstr(response, "\"ok\":"));
+	if (failed) fprintf(stderr, "%s failed: %.600s\n", label, response ? response : "(null)");
+	else if (show) fprintf(stderr, "%s: %.300s\n", label, response);
+	shukan_java_free(response);
+	return failed;
+}
+
+typedef struct { const char *label, *request; int count, failed; } Calls;
+
+static void *callInTurn(void *argument)
+{
+	Calls *calls = argument;
+
+	for (int i = 0; (i < calls->count) && !calls->failed; i++) calls->failed = call(calls->label, calls->request, 0);
+	return NULL;
+}
+
+/// The calls from four threads, each with its own request identifier.
+static int callInParallel(const char *label, const char *request, int count)
+{
+	static const char start[] = "{\"id\":\"";
+	pthread_t threads[4];
+	Calls calls[4];
+	int failed = 0;
+
+	for (int i = 0; i < 4; i++) {
+		char *own = NULL;
+
+		asprintf(&own, "%sp%d-%s", start, i, request + strlen(start));
+		for (char *mark = own; NULL != (mark = strstr(mark, "#N")); ) mark[0] = '-', mark[1] = (char)('0' + i);
+		calls[i] = (Calls){ label, own, (count + i) / 4, 0 };
+		pthread_create(&threads[i], NULL, callInTurn, &calls[i]);
+	}
+	for (int i = 0; i < 4; i++) {
+		pthread_join(threads[i], NULL);
+		free((char *)calls[i].request);
+		failed |= calls[i].failed;
+	}
+	return failed;
+}
+
 int main(int argc, char **argv)
 {
 	static char classPath[65536], line[1 << 20], text[4096], output[65536];
@@ -210,16 +258,11 @@ int main(int argc, char **argv)
 				}
 			}
 			if (verbose) fprintf(stderr, "%s: %.300s\n", label, output);
+		} else if (0 == strcmp(kind, "parallel")) {
+			if (callInParallel(label, cursor, count)) return 1;
 		} else {
 			for (int i = 0; i < count; i++) {
-				char *response = NULL;
-				int failed = shukan_java_call(cursor, 0, &response);
-				if (failed || (NULL == response) || (NULL == strstr(response, "\"ok\":"))) {
-					fprintf(stderr, "%s failed: %.600s\n", label, response ? response : "(null)");
-					return 1;
-				}
-				if (verbose && (0 == i)) fprintf(stderr, "%s: %.300s\n", label, response);
-				shukan_java_free(response);
+				if (call(label, cursor, verbose && (0 == i))) return 1;
 			}
 		}
 		if (!quiet) report(label, count, from);

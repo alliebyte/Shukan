@@ -127,6 +127,7 @@ def serve(folder):
             pass
 
     class Server(http.server.ThreadingHTTPServer):
+        request_queue_size = 64
         daemon_threads = True
 
         def handle_error(self, request, client_address):

@@ -9,7 +9,8 @@
 #
 # Environment: BENCH_DEVICE (Simulator id, required for run), BENCH_RUNTIME (folder with
 # libopenj9-runtime.a, default build/ios-runtime-iphonesimulator), BENCH_SHARED (folder with jre/ and
-# host/, default build/ios-runtime), BENCH_NAME (output name of the program), BENCH_JAVA_OPTIONS
+# host/, default build/ios-runtime), BENCH_GLUE (folder with ShukanJava.c and Natives/, default
+# app/Shukan; for a program from older sources), BENCH_NAME (output name of the program), BENCH_JAVA_OPTIONS
 # (extra VM options), BENCH_VERBOSE=1 (print answers), BENCH_PROFILE=<file> (sample Java stacks into a
 # file for profile.py).
 set -euo pipefail
@@ -19,6 +20,7 @@ out="$root/build/java-bench"
 shared="${BENCH_SHARED:-$root/build/ios-runtime}"
 runtime="${BENCH_RUNTIME:-$root/build/ios-runtime-iphonesimulator}"
 program="$out/${BENCH_NAME:-bench}"
+glue="${BENCH_GLUE:-app/Shukan}"
 mkdir -p "$out"
 
 link() {
@@ -28,8 +30,8 @@ link() {
   while read -r flag value; do flags+=("$flag"); [ -z "$value" ] || flags+=("$value"); done < "$runtime/link-flags.txt"
   xcrun clang -target arm64-apple-ios26.0-simulator -isysroot "$sdk" -O2 -fobjc-arc \
     -I "$shared/include" -I "$PWD/vendor/openj9-openjdk-jdk17/build/macosx-aarch64-nojit/images/jdk/include" \
-    -I app/Shukan tools/java-bench/bench.c app/Shukan/ShukanJava.c app/Shukan/Natives/*.c \
-    app/Shukan/Natives/*.m "$runtime/libopenj9-runtime.a" "${flags[@]}" -Wl,-export_dynamic \
+    -I "$glue" tools/java-bench/bench.c "$glue"/ShukanJava.c "$glue"/Natives/*.c \
+    "$glue"/Natives/*.m "$runtime/libopenj9-runtime.a" "${flags[@]}" -Wl,-export_dynamic \
     -framework CoreGraphics -framework CoreText -framework ImageIO -framework JavaScriptCore -framework Security \
     -o "$program"
 }
