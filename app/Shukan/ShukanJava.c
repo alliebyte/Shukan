@@ -18,7 +18,7 @@
 
 #define JAVA_THREAD_STACK_SIZE (16 * 1024 * 1024)
 #define MAX_OPTIONS 24
-#define MAX_OPTION_LENGTH 8192
+#define OPTION_SPACE 32768
 
 /// What the starting thread tells the caller. There is one VM per process, so one request.
 static struct {
@@ -141,12 +141,13 @@ void shukan_java_use_urlsession(int enabled)
 static void *javaThread(void *unused)
 {
 	JavaVMOption options[MAX_OPTIONS];
-	char text[MAX_OPTIONS][MAX_OPTION_LENGTH];
+	char text[OPTION_SPACE];     /* the options one after another: this stack lives as long as the VM */
+	size_t used = 0;
 	JavaVMInitArgs arguments;
 	JNIEnv *env = NULL;
 	struct timespec start;
 	int count = 0;
-	int optionTooLong = 0;
+	int optionsTooLong = 0;
 	char classCache[1100];
 	int folderLength;
 	jint result;
@@ -156,18 +157,15 @@ static void *javaThread(void *unused)
 	/* An option that does not fit would be cut off silently (a class path with its last
 	 * jars missing, for instance), so it is an error instead. */
 #define OPTION(...) do { \
-		int written; \
-		if (count == MAX_OPTIONS) { \
-			optionTooLong = 1; \
-			break; \
+		int written = snprintf(text + used, sizeof(text) - used, __VA_ARGS__); \
+		if ((written < 0) || ((size_t)written >= sizeof(text) - used) || (count == MAX_OPTIONS)) { \
+			optionsTooLong = 1; \
+		} else { \
+			options[count].optionString = text + used; \
+			options[count].extraInfo = NULL; \
+			count++; \
+			used += (size_t)written + 1; \
 		} \
-		written = snprintf(text[count], MAX_OPTION_LENGTH, __VA_ARGS__); \
-		if ((written < 0) || (written >= MAX_OPTION_LENGTH)) { \
-			optionTooLong = 1; \
-		} \
-		options[count].optionString = text[count]; \
-		options[count].extraInfo = NULL; \
-		count++; \
 	} while (0)
 
 	OPTION("-Djava.home=%s", request.javaHome);
@@ -208,14 +206,14 @@ static void *javaThread(void *unused)
 	arguments.options = options;
 	arguments.ignoreUnrecognized = JNI_TRUE;
 
-	result = optionTooLong ? JNI_ERR : JNI_CreateJavaVM(&virtualMachine, (void **)&env, &arguments);
+	result = optionsTooLong ? JNI_ERR : JNI_CreateJavaVM(&virtualMachine, (void **)&env, &arguments);
 
 	pthread_mutex_lock(&request.lock);
 	if (JNI_OK != result) {
 		request.status = (int)result;
-		if (optionTooLong) {
-			appendReport("more than %d VM options, or one longer than %d characters (the class path?)\n",
-			             MAX_OPTIONS, MAX_OPTION_LENGTH - 1);
+		if (optionsTooLong) {
+			appendReport("more than %d VM options, or more than %d characters (the class path?)\n",
+			             MAX_OPTIONS, OPTION_SPACE);
 		} else {
 			appendReport("JNI_CreateJavaVM failed with code %d\n", (int)result);
 		}
