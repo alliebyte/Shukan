@@ -1,8 +1,12 @@
 version: 2.1
 
-# A version tag (v1.2 or v1.2.3) builds the app's Java runtime once, then in parallel:
+# A version tag (v1.2 or v1.2.3) runs these one after the other, on one Mac at a time:
 #   release     an unsigned IPA for sideloading, and source.json, on a GitHub release
 #   testflight  a signed build uploaded to TestFlight, then assigned to its groups
+#
+# The app's Java runtime takes about 12 minutes to build, so it is cached under checksums of what it
+# is built from. The first release after runtime/ changes, or after the cache expires (15 days at
+# most), builds it in the release job; the testflight job then finds it in the cache.
 #
 # To rehearse without publishing or uploading anything, trigger a pipeline on a branch with the
 # parameter dry_run set to true. Any other push runs nothing.
@@ -26,34 +30,46 @@ executors:
       xcode: "27.2"
     resource_class: m4pro.medium
 
-jobs:
-  runtime:
-    executor: mac
+commands:
+  prepare-runtime:
+    description: Restore the iOS runtime from the caches, or build and save the parts they lack
     steps:
-      - checkout
       - run:
-          name: Install runtime build tools
-          command: |
-            xcodebuild -version
-            brew install autoconf cmake make openjdk@17 openjdk@21 python@3.13
-            echo "export PATH=\"$(brew --prefix python@3.13)/libexec/bin:\$PATH\"" >> "$BASH_ENV"
-            echo "export JAVA_HOME=\"$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home\"" >> "$BASH_ENV"
+          name: Work out the cache keys
+          command: .circleci/runtime-keys.sh
+      - restore_cache:
+          name: Restore the OpenJ9 runtime
+          key: &vm-key runtime-vm-v1-{{ checksum "build/vm.key" }}
+      - restore_cache:
+          name: Restore the Kotlin host
+          key: &host-key runtime-host-v1-{{ checksum "build/host.key" }}
       - run:
-          name: Build the iOS runtime and Kotlin host
-          command: IOS_SDKS=iphoneos bash runtime/build-all.sh
+          name: Build what the caches lack
+          command: .circleci/runtime.sh
           no_output_timeout: 40m
-      - persist_to_workspace:
-          root: .
+      - save_cache:
+          name: Save the OpenJ9 runtime
+          key: *vm-key
           paths:
-            - build/ios-runtime
+            - build/ios-runtime/libopenj9-runtime.a
+            - build/ios-runtime/link-flags.txt
+            - build/ios-runtime/include
+            - build/ios-runtime/jre
+            - build/ios-runtime/selftest.jar
+      - save_cache:
+          name: Save the Kotlin host
+          key: *host-key
+          paths:
+            - build/ios-runtime/host
+            - build/ios-runtime/host-source.stamp
             - build/bundled-extensions
 
+jobs:
   release:
     executor: mac
     steps:
       - checkout
-      - attach_workspace:
-          at: .
+      - prepare-runtime
       - run:
           name: Install release tools
           command: brew install gh jq
@@ -66,8 +82,7 @@ jobs:
     executor: mac
     steps:
       - checkout
-      - attach_workspace:
-          at: .
+      - prepare-runtime
       - run:
           name: Install Node.js
           command: command -v node || brew install node
@@ -108,14 +123,14 @@ job-groups:
   release-all:
     # Every job needs the filter itself, or CircleCI would not run it for a tag.
     jobs:
-      - runtime:
-          filters: &tag-or-dry-run 'pipeline.git.tag matches /^v[0-9]+\.[0-9]+(\.[0-9]+)?$/ or pipeline.parameters.dry_run'
       - release:
-          requires: [runtime]
           context: shukan-release
-          filters: *tag-or-dry-run
+          filters: &tag-or-dry-run 'pipeline.git.tag matches /^v[0-9]+\.[0-9]+(\.[0-9]+)?$/ or pipeline.parameters.dry_run'
+      # Waits for the release job only to share its cache and its Mac; a failed release does not
+      # keep a build from TestFlight.
       - testflight:
-          requires: [runtime]
+          requires:
+            - release: [success, failed]
           context: shukan-testflight
           filters: *tag-or-dry-run
       - assign-groups:
