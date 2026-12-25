@@ -6,6 +6,7 @@
 #include "ShukanJava.h"
 #include "Natives/ShukanNatives.h"
 
+#include <errno.h>
 #include <jni.h>
 #include <malloc/malloc.h>
 #include <pthread.h>
@@ -297,37 +298,43 @@ void shukan_java_release_memory(void)
 /* ---------------------------------------------------------------------------------------------
  * The bridge: shukan.host.Bridge.callUtf8(byte[]) -> byte[]  (docs/bridge-contract.md section 2)
  *
- * Calls may overlap, so they do not go through the single job thread above. A small pool of
- * worker threads is attached to the VM; each takes a request from a queue, calls into Java and
- * hands the answer back to the thread that is waiting for it. The workers only wait: the host
- * runs the extension's code on its own threads. `host.cancel` has a worker and a queue of its
- * own, so it is served even when every general worker is busy with a slow call.
+ * Calls may overlap, so they do not go through the single job thread above. A pool of worker
+ * threads is attached to the VM; each takes a request from a queue, calls into Java and hands the
+ * answer to the caller's function. The workers only wait: the host runs the extension's code on
+ * its own threads. So a few calls to a site that does not answer must not use them all up: the
+ * pool grows while calls are waiting, and the added workers end when there is nothing to do.
+ * `host.cancel` has a worker and a queue of its own, so it is served even when every general
+ * worker is busy with a slow call.
  * ------------------------------------------------------------------------------------------- */
 
-#define BRIDGE_WORKERS 4
+#define BRIDGE_WORKERS 4        /* always there */
+#define BRIDGE_WORKERS_MOST 24
+#define BRIDGE_WORKER_IDLE_SECONDS 20 /* how long an added worker stays without work */
 #define BRIDGE_WORKER_STACK_SIZE (8 * 1024 * 1024)
 
 typedef struct BridgeCall {
-	const char *request;
+	char *request;
 	size_t requestLength;
 	char *response;
 	int status;
-	int done;
-	pthread_mutex_t lock;
-	pthread_cond_t finished;
+	ShukanJavaAnswer answered;
+	void *context;
 	struct BridgeCall *next;
 } BridgeCall;
 
 typedef struct {
 	const char *name;
+	int least, most; /* workers */
 	pthread_mutex_t lock;
 	pthread_cond_t available;
 	BridgeCall *head;
 	BridgeCall *tail;
+	int waiting; /* calls in the queue */
+	int workers, idle;
 } BridgeQueue;
 
-static BridgeQueue generalQueue = { "shukan-bridge", PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL, NULL };
-static BridgeQueue controlQueue = { "shukan-control", PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL, NULL };
+static BridgeQueue generalQueue = { "shukan-bridge", BRIDGE_WORKERS, BRIDGE_WORKERS_MOST, PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER };
+static BridgeQueue controlQueue = { "shukan-control", 1, 1, PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER };
 static jclass bridgeClass;
 static jmethodID bridgeCallMethod;
 static volatile int bridgeReady;
@@ -408,15 +415,33 @@ static void *bridgeWorker(void *argument)
 
 	pthread_setname_np(queue->name);
 	if (JNI_OK != (*virtualMachine)->AttachCurrentThread(virtualMachine, (void **)&env, NULL)) {
+		pthread_mutex_lock(&queue->lock);
+		queue->workers--;
+		pthread_mutex_unlock(&queue->lock);
 		return NULL;
 	}
 	for (;;) {
 		BridgeCall *call;
+		int timedOut = 0;
 
 		pthread_mutex_lock(&queue->lock);
-		while (NULL == queue->head) {
-			pthread_cond_wait(&queue->available, &queue->lock);
+		queue->idle++;
+		while ((NULL == queue->head) && !(timedOut && (queue->workers > queue->least))) {
+			struct timespec limit = { BRIDGE_WORKER_IDLE_SECONDS, 0 };
+
+			if (queue->workers > queue->least) {
+				timedOut = (ETIMEDOUT == pthread_cond_timedwait_relative_np(&queue->available, &queue->lock, &limit));
+			} else {
+				pthread_cond_wait(&queue->available, &queue->lock);
+			}
 		}
+		queue->idle--;
+		if (NULL == queue->head) {
+			queue->workers--;
+			pthread_mutex_unlock(&queue->lock);
+			break;
+		}
+		queue->waiting--;
 		call = queue->head;
 		queue->head = call->next;
 		if (NULL == queue->head) {
@@ -426,12 +451,31 @@ static void *bridgeWorker(void *argument)
 
 		runBridgeCall(env, call);
 
-		pthread_mutex_lock(&call->lock);
-		call->done = 1;
-		pthread_cond_signal(&call->finished);
-		pthread_mutex_unlock(&call->lock);
+		call->answered(call->context, call->status, call->response);
+		free(call->request);
+		free(call);
 	}
+	(*virtualMachine)->DetachCurrentThread(virtualMachine);
 	return NULL;
+}
+
+/// Starts one more worker for [queue], whose lock is held. Returns whether it did.
+static int addWorker(BridgeQueue *queue)
+{
+	pthread_attr_t attributes;
+	pthread_t thread;
+	int status;
+
+	pthread_attr_init(&attributes);
+	pthread_attr_setstacksize(&attributes, BRIDGE_WORKER_STACK_SIZE);
+	pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+	status = pthread_create(&thread, &attributes, bridgeWorker, queue);
+	pthread_attr_destroy(&attributes);
+	if (0 != status) {
+		return 0;
+	}
+	queue->workers++;
+	return 1;
 }
 
 /// On the VM's thread, once the VM is up: finds the host's entry point and starts the workers.
@@ -439,7 +483,7 @@ static void *bridgeWorker(void *argument)
 static void startBridgeWorkers(JNIEnv *env)
 {
 	jclass local = (*env)->FindClass(env, "shukan/host/Bridge");
-	pthread_attr_t attributes;
+	BridgeQueue *queues[] = { &generalQueue, &controlQueue };
 	int started = 0;
 	int i;
 
@@ -456,58 +500,85 @@ static void startBridgeWorkers(JNIEnv *env)
 		appendReport("bridge: shukan.host.Bridge.callUtf8 not found\n");
 		return;
 	}
-	pthread_attr_init(&attributes);
-	pthread_attr_setstacksize(&attributes, BRIDGE_WORKER_STACK_SIZE);
-	pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-	for (i = 0; i < BRIDGE_WORKERS + 1; i++) {
-		pthread_t thread;
-		BridgeQueue *queue = (i < BRIDGE_WORKERS) ? &generalQueue : &controlQueue;
-
-		if (0 == pthread_create(&thread, &attributes, bridgeWorker, queue)) {
+	for (i = 0; i < 2; i++) {
+		pthread_mutex_lock(&queues[i]->lock);
+		while ((queues[i]->workers < queues[i]->least) && addWorker(queues[i])) {
 			started++;
 		}
+		pthread_mutex_unlock(&queues[i]->lock);
 	}
-	pthread_attr_destroy(&attributes);
 	bridgeReady = (started == BRIDGE_WORKERS + 1);
 	appendReport("bridge: %d workers%s\n", started, bridgeReady ? "" : " (not all started)");
 }
 
-int shukan_java_call(const char *request, int control, char **response)
+void shukan_java_call_async(const char *request, int control, ShukanJavaAnswer answered, void *context)
 {
-	BridgeCall call;
 	BridgeQueue *queue = control ? &controlQueue : &generalQueue;
+	BridgeCall *call;
 
-	*response = NULL;
 	if ((NULL == request) || !bridgeReady) {
-		*response = glueError(bridgeReady ? "no request" : "the Java VM or the host is not running");
-		return -1;
+		answered(context, -1, glueError(bridgeReady ? "no request" : "the Java VM or the host is not running"));
+		return;
 	}
-	memset(&call, 0, sizeof(call));
-	call.request = request;
-	call.requestLength = strlen(request);
-	pthread_mutex_init(&call.lock, NULL);
-	pthread_cond_init(&call.finished, NULL);
+	call = calloc(1, sizeof(*call));
+	if ((NULL == call) || (NULL == (call->request = strdup(request)))) {
+		free(call);
+		answered(context, -1, glueError("not enough memory for the request"));
+		return;
+	}
+	call->requestLength = strlen(request);
+	call->answered = answered;
+	call->context = context;
 
 	pthread_mutex_lock(&queue->lock);
 	if (NULL == queue->tail) {
-		queue->head = &call;
+		queue->head = call;
 	} else {
-		queue->tail->next = &call;
+		queue->tail->next = call;
 	}
-	queue->tail = &call;
+	queue->tail = call;
+	queue->waiting++;
+	if ((queue->waiting > queue->idle) && (queue->workers < queue->most)) {
+		addWorker(queue); /* if it fails, a present worker takes the call later */
+	}
 	pthread_cond_signal(&queue->available);
 	pthread_mutex_unlock(&queue->lock);
+}
 
-	pthread_mutex_lock(&call.lock);
-	while (!call.done) {
-		pthread_cond_wait(&call.finished, &call.lock);
+typedef struct {
+	pthread_mutex_t lock;
+	pthread_cond_t finished;
+	int done, status;
+	char *response;
+} WaitingCaller;
+
+static void wakeCaller(void *context, int status, char *response)
+{
+	WaitingCaller *caller = context;
+
+	pthread_mutex_lock(&caller->lock);
+	caller->status = status;
+	caller->response = response;
+	caller->done = 1;
+	pthread_cond_signal(&caller->finished);
+	pthread_mutex_unlock(&caller->lock);
+}
+
+int shukan_java_call(const char *request, int control, char **response)
+{
+	WaitingCaller caller = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, NULL };
+
+	shukan_java_call_async(request, control, wakeCaller, &caller);
+	pthread_mutex_lock(&caller.lock);
+	while (!caller.done) {
+		pthread_cond_wait(&caller.finished, &caller.lock);
 	}
-	pthread_mutex_unlock(&call.lock);
-	pthread_cond_destroy(&call.finished);
-	pthread_mutex_destroy(&call.lock);
+	pthread_mutex_unlock(&caller.lock);
+	pthread_cond_destroy(&caller.finished);
+	pthread_mutex_destroy(&caller.lock);
 
-	*response = call.response;
-	return call.status;
+	*response = caller.response;
+	return caller.status;
 }
 
 void shukan_java_free(char *text)

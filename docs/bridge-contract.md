@@ -87,7 +87,8 @@ A **response** is exactly one of:
 
 - Calls **may overlap**. The reader preloads several pages at once and the Updates screen will
   refresh several series at once, so one-call-at-a-time is not enough.
-- Each call blocks its worker thread until the answer is ready. Swift wraps that in `async`.
+- Each call blocks its worker thread in the glue until the answer is ready. No thread of the app waits:
+  the glue hands the answer to a function, which resumes the Swift task.
 - `host.cancel {"target": "<id>"}` cancels the call with that `id`. The cancelled call returns
   `error.code = "cancelled"`. Cancelling an unknown or finished `id` is not an error (it returns
   `{"cancelled": false}`). A cancel can overtake a call that still waits for a worker: the host remembers
@@ -112,7 +113,8 @@ version 1 needs: a small **pool of worker threads** created by the glue and atta
 call never runs on, or blocks, an ordinary Swift thread), a queue in front of them, and a response
 that is **allocated by the glue and freed by the caller**
 (`shukan_java_call(const char *request, char **response)`), because a chapter list can be hundreds
-of kilobytes. Proposed pool size: **4**, a named constant that M15's measurements can change. The
+of kilobytes. Pool size: **4**, growing to 24 while calls are waiting (a few calls to a site that does
+not answer would otherwise hold up every other source) and back after 20 idle seconds. The
 pool's threads only wait: **extension code runs on the host's own threads with 16 MB stacks**
 (Java code such as Jsoup recurses deeply), so the glue does not need to provide big stacks for it.
 
