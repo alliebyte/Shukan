@@ -51,11 +51,11 @@ struct SearchView: View {
         let results = libraryResults
         searchBar(
             List {
+                // Without a condition in it, only the rows on screen are made.
                 ForEach(results) { entry in
-                    if let route = entry.route {
-                        NavigationLink(value: route) {
-                            LibrarySearchRow(entry: entry, provider: provider(for: route))
-                        }
+                    NavigationLink(value: entry.route) {
+                        LibrarySearchRow(entry: entry, provider: provider(package: entry.package,
+                                                                          source: SourceID(entry.sourceID)))
                     }
                 }
             }
@@ -70,13 +70,14 @@ struct SearchView: View {
             let snapshot = library.contents.entries.first {
                 $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
             }?.snapshot
-            SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
+            SeriesView(route: route, snapshot: snapshot, fromLibrary: true,
+                       provider: provider(package: route.package, source: route.source.id))
         }
     }
 
-    private func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
+    private func provider(package: String, source: SourceID) -> @Sendable () async throws -> any SourceServing {
         let extensions = library.extensions
-        return { try await extensions.libraryService(package: route.package, source: route.source.id) }
+        return { try await extensions.libraryService(package: package, source: source) }
     }
 
     @ViewBuilder

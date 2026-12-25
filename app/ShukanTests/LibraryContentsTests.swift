@@ -39,6 +39,7 @@ import Testing
         for item in fresh.items {
             #expect(contents.entry(item.id) === item.entry, sourceLocation: sourceLocation)
             #expect(contents.knownChapters(of: item) == fresh.knownChapters(of: item), sourceLocation: sourceLocation)
+            #expect(contents.details(of: item) == fresh.details(of: item), sourceLocation: sourceLocation)
         }
     }
 
@@ -55,6 +56,12 @@ import Testing
         library.write { _ in first.title = "renamed"; first.chapterURLsData = try JSONEncoder().encode(["/1", "/2"]) }
         #expect(library.contents.items.last?.title == "renamed")
         #expect(library.contents.knownChapters(of: library.contents.items[1]) == ["/1", "/2"])
+        expectCurrent(library)
+
+        var manga = route("first").manga
+        manga.author = "Someone"
+        library.write { _ in try first.update(SeriesDetails(initial: manga), chaptersLoaded: false) }
+        #expect(library.contents.details(of: library.contents.items[1]).author == "Someone")
         expectCurrent(library)
 
         let categories = ["A", "B"].map(LibraryCategory.init)

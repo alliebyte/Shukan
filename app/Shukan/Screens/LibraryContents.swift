@@ -2,6 +2,7 @@
 
 import Foundation
 import Observation
+import ShukanBridge
 import SwiftData
 
 /// The library's own lists. SwiftUI's queries read every row again after any save, and the reader
@@ -40,6 +41,13 @@ import SwiftData
         }
     }
 
+    /// What search reads besides an item's own fields.
+    struct Details: Equatable {
+        var author: String?
+        var artist: String?
+        var genres: [String] = []
+    }
+
     /// Newest first.
     private(set) var items: [Item] = []
     var entries: [LibraryEntry] { items.map(\.entry) }
@@ -48,6 +56,8 @@ import SwiftData
     @ObservationIgnored private var indexByID: [UUID: Int] = [:]
     @ObservationIgnored private var chaptersByID: [UUID: Set<String>?] = [:]
     private var chapterLists = 0
+    @ObservationIgnored private var detailsByID: [UUID: Details] = [:]
+    private var detailsRead = 0
     @ObservationIgnored private var lastReadBySeries: [LibraryStore.SeriesKey: Date]?
     private var lastReadOrder = 0
     private let context: ModelContext
@@ -73,6 +83,19 @@ import SwiftData
     private static func chapters(of entry: LibraryEntry) -> Set<String>? {
         // Unlike the property itself, this records nothing for the view whose body is reading.
         entry.getValue(forKey: \.chapterURLsData).flatMap { try? JSONDecoder().decode([String].self, from: $0) }.map(Set.init)
+    }
+
+    func details(of item: Item) -> Details {
+        _ = detailsRead
+        if let details = detailsByID[item.id] { return details }
+        let details = Self.details(of: item.entry)
+        detailsByID[item.id] = details
+        return details
+    }
+
+    private static func details(of entry: LibraryEntry) -> Details {
+        guard let manga = try? JSONDecoder().decode(Manga.self, from: entry.getValue(forKey: \.metadata)) else { return Details() }
+        return Details(author: manga.author, artist: manga.artist, genres: manga.genres)
     }
 
     /// When each series was last read. Observed for its order: reading on in the series read last
@@ -121,6 +144,8 @@ import SwiftData
         indexByID = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         chaptersByID = [:]
         chapterLists += 1
+        detailsByID = [:]
+        detailsRead += 1
     }
 
     private func refresh(_ entry: LibraryEntry) {
@@ -129,9 +154,17 @@ import SwiftData
         if items[index] != item { items[index] = item }
         if let known = chaptersByID[item.id] {
             let chapters = Self.chapters(of: entry)
-            guard chapters != known else { return }
-            chaptersByID[item.id] = .some(chapters)
-            chapterLists += 1
+            if chapters != known {
+                chaptersByID[item.id] = .some(chapters)
+                chapterLists += 1
+            }
+        }
+        if let known = detailsByID[item.id] {
+            let details = Self.details(of: entry)
+            if details != known {
+                detailsByID[item.id] = details
+                detailsRead += 1
+            }
         }
     }
 

@@ -797,7 +797,7 @@ import SwiftUI
 
     /// - Parameters:
     ///   - readsProgress: Whether to fill the chapter fields, which needs every series' chapter list.
-    ///   - includesDetails: Whether to decode the author, artist and genres, which only search reads.
+    ///   - includesDetails: Whether to read the author, artist and genres, which only search needs.
     func descriptors(
         for items: [LibraryContents.Item],
         readsProgress: Bool,
@@ -818,14 +818,14 @@ import SwiftUI
             let entryLinks = membershipsByEntry[item.id] ?? []
             let catIDs = Set(entryLinks.map(\.categoryID))
             let catNames = entryLinks.compactMap { categoryNamesByID[$0.categoryID] }
-            let snapshot = includesDetails ? item.entry.snapshot : nil
+            let details = includesDetails ? contents.details(of: item) : .init()
 
             return LibraryItemDescriptor(
                 id: item.id,
                 title: item.title,
-                author: snapshot?.author,
-                artist: snapshot?.artist,
-                genres: snapshot?.genres ?? [],
+                author: details.author,
+                artist: details.artist,
+                genres: details.genres,
                 sourceName: item.sourceName,
                 status: MangaStatus(rawValue: item.status) ?? .unknown,
                 added: item.added,
