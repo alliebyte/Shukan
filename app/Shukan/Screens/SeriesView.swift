@@ -148,7 +148,6 @@ struct SeriesView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryUpdateManager.self) private var updater: LibraryUpdateManager?
     @Query private var saved: [LibraryEntry]
-    @Query private var chapterStates: [ChapterState]
     @State private var showingInfo: Bool
     @State private var showingAllGenres = false
     @State private var readerSettings = false
@@ -177,7 +176,6 @@ struct SeriesView: View {
         let source = route.source.id.rawValue
         let url = route.manga.url
         _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
-        _chapterStates = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
         _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, snapshot: snapshot, provider: provider))
     }
 
@@ -192,14 +190,7 @@ struct SeriesView: View {
     }
 
     private var progressByURL: [String: ChapterProgress] {
-        var latest: [String: ChapterState] = [:]
-        for state in chapterStates {
-            if let existing = latest[state.chapterURL], existing.updatedAt >= state.updatedAt {
-                continue
-            }
-            latest[state.chapterURL] = state
-        }
-        return latest.mapValues(\.progress)
+        library.progress.series(.init(sourceID: route.source.id.rawValue, seriesURL: route.manga.url)).chapters
     }
 
     /// The series' page on the site from the extension, or the source's site if it has none.

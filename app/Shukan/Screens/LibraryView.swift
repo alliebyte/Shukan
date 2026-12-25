@@ -89,28 +89,25 @@ struct LibraryView: View {
     @Environment(LibraryStore.self) private var library
 
     var body: some View {
-        LibraryContent(readsChapterStates: library.filter.readsChapterStates, readsHistory: library.sort == .lastRead)
+        LibraryContent(readsHistory: library.sort == .lastRead)
     }
 }
 
-/// The reader saves progress on every page turn, so the per-chapter and history tables are only
-/// observed while the chosen filter or sort order needs them.
-private struct LibraryContent: View {
+/// The series themselves. Every save anywhere refreshes the queries in `LibraryContent`, so this compares what
+/// they return: sorting and filtering run again only for a change to what is shown here.
+private struct LibraryGrid: View, Equatable {
     @Environment(LibraryStore.self) private var library
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
-    @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
-    @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
-    @Query private var memberships: [CategoryMembership]
-    @Query private var chapterStates: [ChapterState]
-    @Query private var history: [ReadingHistoryEntry]
-    @State private var managing = false
-    @State private var showingSearch = false
-    @State private var showingHistory = false
     @State private var collapsed: Set<String> = []
+    let entries: [LibraryEntry]
+    let categories: [LibraryCategory]
+    let memberships: [CategoryMembership]
+    let history: [ReadingHistoryEntry]
+    let provider: (SeriesRoute) -> @Sendable () async throws -> any SourceServing
 
-    init(readsChapterStates: Bool, readsHistory: Bool) {
-        _chapterStates = Query(filter: readsChapterStates ? nil : #Predicate { _ in false })
-        _history = Query(filter: readsHistory ? nil : #Predicate { _ in false })
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.entries.elementsEqual(rhs.entries, by: ===) && lhs.categories.elementsEqual(rhs.categories, by: ===)
+            && lhs.memberships.elementsEqual(rhs.memberships, by: ===) && lhs.history.elementsEqual(rhs.history, by: ===)
     }
 
     private struct Group: Identifiable {
@@ -132,7 +129,7 @@ private struct LibraryContent: View {
             for: visible,
             categories: categories,
             memberships: memberships,
-            chapterStates: library.filter.readsChapterStates ? chapterStates : nil,
+            progress: library.filter.readsProgress ? library.progress : nil,
             history: history,
             includesDetails: false
         )
@@ -205,74 +202,114 @@ private struct LibraryContent: View {
     }
 
     var body: some View {
+        let hasAnyEntries = !visibleEntries.isEmpty
+        let sections = groups
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                if library.filter.isActive, !sections.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                            .foregroundStyle(.tint)
+                        Text(activeFilterSummary)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Clear") {
+                            library.filter.reset()
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+                }
+                ForEach(sections) { group in
+                    VStack(alignment: .leading, spacing: 12) {
+                        if library.grouping != .none {
+                            Button {
+                                withAnimation {
+                                    if !collapsed.insert(group.id).inserted { collapsed.remove(group.id) }
+                                }
+                            } label: {
+                                HStack {
+                                    Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down")
+                                        .font(.caption.bold())
+                                    Text(group.title).font(.headline)
+                                    Text(group.items.count, format: .number).foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if !collapsed.contains(group.id) || library.grouping == .none {
+                            grid(group.items)
+                        }
+                    }
+                }
+            }
+            .padding([.horizontal, .bottom])
+            // Covers start where the lists of the other tabs do; a group's title, like theirs, lower.
+            .padding(.top, library.grouping == .none || library.filter.isActive ? 0 : 10)
+        }
+        .overlay {
+            if !hasAnyEntries {
+                ContentUnavailableView("Your library is empty", systemImage: "books.vertical",
+                                       description: Text("Series you add from Browse appear here."))
+            } else if sections.isEmpty {
+                ContentUnavailableView {
+                    Label("No matching series", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text("No series in your library match the current filters.")
+                } actions: {
+                    Button("Clear Filters") { library.filter.reset() }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        .onChange(of: library.grouping) { collapsed.removeAll() }
+    }
+
+    private func grid(_ items: [LibraryEntry]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 12, alignment: .top)], spacing: 16) {
+            ForEach(items) { entry in
+                if let route = entry.route {
+                    NavigationLink(value: route) {
+                        MangaCell(manga: Manga(url: entry.seriesURL, title: entry.title, thumbnailUrl: entry.cover),
+                                  source: route.source.id, package: route.package, entry: entry,
+                                  provider: provider(route))
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    ContentUnavailableView(entry.title, systemImage: "exclamationmark.triangle")
+                }
+            }
+        }
+    }
+}
+
+/// The reader saves history on every page turn, so it is only observed while the sort order needs it.
+private struct LibraryContent: View {
+    @Environment(LibraryStore.self) private var library
+    @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
+    @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
+    @Query private var memberships: [CategoryMembership]
+    @Query private var history: [ReadingHistoryEntry]
+    @State private var managing = false
+    @State private var showingSearch = false
+    @State private var showingHistory = false
+
+    init(readsHistory: Bool) {
+        _history = Query(filter: readsHistory ? nil : #Predicate { _ in false })
+    }
+
+    var body: some View {
         @Bindable var library = library
         NavigationStack {
-            let hasAnyEntries = !visibleEntries.isEmpty
-            let sections = groups
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
-                    if library.filter.isActive, !sections.isEmpty {
-                        HStack(spacing: 8) {
-                            Image(systemName: "line.3.horizontal.decrease.circle.fill")
-                                .foregroundStyle(.tint)
-                            Text(activeFilterSummary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer()
-                            Button("Clear") {
-                                library.filter.reset()
-                            }
-                            .font(.subheadline.weight(.medium))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
-                    }
-                    ForEach(sections) { group in
-                        VStack(alignment: .leading, spacing: 12) {
-                            if library.grouping != .none {
-                                Button {
-                                    withAnimation {
-                                        if !collapsed.insert(group.id).inserted { collapsed.remove(group.id) }
-                                    }
-                                } label: {
-                                    HStack {
-                                        Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down")
-                                            .font(.caption.bold())
-                                        Text(group.title).font(.headline)
-                                        Text(group.items.count, format: .number).foregroundStyle(.secondary)
-                                        Spacer()
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            if !collapsed.contains(group.id) || library.grouping == .none {
-                                grid(group.items)
-                            }
-                        }
-                    }
-                }
-                .padding([.horizontal, .bottom])
-                // Covers start where the lists of the other tabs do; a group's title, like theirs, lower.
-                .padding(.top, library.grouping == .none || library.filter.isActive ? 0 : 10)
-            }
-            .overlay {
-                if !hasAnyEntries {
-                    ContentUnavailableView("Your library is empty", systemImage: "books.vertical",
-                                           description: Text("Series you add from Browse appear here."))
-                } else if sections.isEmpty {
-                    ContentUnavailableView {
-                        Label("No matching series", systemImage: "line.3.horizontal.decrease.circle")
-                    } description: {
-                        Text("No series in your library match the current filters.")
-                    } actions: {
-                        Button("Clear Filters") { library.filter.reset() }
-                            .buttonStyle(.bordered)
-                    }
-                }
-            }
+            LibraryGrid(entries: entries, categories: categories, memberships: memberships, history: history,
+                        provider: provider(for:))
+            .equatable()
             .mainScreen("Library")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -286,7 +323,6 @@ private struct LibraryContent: View {
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
-            .onChange(of: library.grouping) { collapsed.removeAll() }
             .onChange(of: categories) {
                 if case .category(let id) = library.filter.category,
                    !categories.contains(where: { $0.uuid == id }) {
@@ -385,22 +421,5 @@ private struct LibraryContent: View {
     private func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
         let extensions = library.extensions
         return { try await extensions.libraryService(package: route.package, source: route.source.id) }
-    }
-
-    private func grid(_ items: [LibraryEntry]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 12, alignment: .top)], spacing: 16) {
-            ForEach(items) { entry in
-                if let route = entry.route {
-                    NavigationLink(value: route) {
-                        MangaCell(manga: Manga(url: entry.seriesURL, title: entry.title, thumbnailUrl: entry.cover),
-                                  source: route.source.id, package: route.package, entry: entry,
-                                  provider: provider(for: route))
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    ContentUnavailableView(entry.title, systemImage: "exclamationmark.triangle")
-                }
-            }
-        }
     }
 }

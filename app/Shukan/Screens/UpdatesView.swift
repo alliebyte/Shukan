@@ -24,7 +24,6 @@ struct UpdatesView: View {
         SortDescriptor(\UpdateEntry.batchPosition, order: .forward),
     ]) private var updates: [UpdateEntry]
     @Query private var libraryEntries: [LibraryEntry]
-    @Query private var chapterStates: [ChapterState]
 
     @State private var reading: ReaderRoute?
     @State private var selectedSeries: SeriesRoute?
@@ -53,27 +52,9 @@ struct UpdatesView: View {
         }
     }
 
-    private struct ChapterKey: Hashable {
-        let sourceID: String
-        let seriesURL: String
-        let chapterURL: String
-    }
-
-    private var progressByChapter: [ChapterKey: ChapterProgress] {
-        var latest: [ChapterKey: ChapterState] = [:]
-        for state in chapterStates {
-            let key = ChapterKey(sourceID: state.sourceID, seriesURL: state.seriesURL, chapterURL: state.chapterURL)
-            if let existing = latest[key], existing.updatedAt >= state.updatedAt {
-                continue
-            }
-            latest[key] = state
-        }
-        return latest.mapValues(\.progress)
-    }
-
     var body: some View {
         let daySections = sections
-        let progressMap = progressByChapter
+        let _ = library.progress.load(daySections.lazy.flatMap(\.items).map(\.seriesKey))
         let hasLibrarySeries = !visibleLibraryEntries.isEmpty
 
         NavigationStack {
@@ -87,12 +68,7 @@ struct UpdatesView: View {
                 ForEach(daySections) { section in
                     Section(Self.dayTitle(for: section.day)) {
                         ForEach(section.items) { entry in
-                            let key = ChapterKey(
-                                sourceID: entry.sourceID,
-                                seriesURL: entry.seriesURL,
-                                chapterURL: entry.chapterURL
-                            )
-                            let progress = progressMap[key]
+                            let progress = library.progress.series(entry.seriesKey).chapters[entry.chapterURL]
                             let isRead = progress?.isRead ?? false
                             let isBookmarked = progress?.isBookmarked ?? false
 

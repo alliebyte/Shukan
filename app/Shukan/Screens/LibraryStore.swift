@@ -114,6 +114,7 @@ import SwiftUI
     var seenChapterURLs: [String]? {
         seenChapterURLsData.flatMap { try? JSONDecoder().decode([String].self, from: $0) }
     }
+    var seriesKey: LibraryStore.SeriesKey { .init(sourceID: sourceID, seriesURL: seriesURL) }
     /// Uses explicitly stored strategy when present; falls back to the original route for legacy entries.
     var effectiveUpdateStrategy: UpdateStrategy {
         if let stored = UpdateStrategy(rawValue: updateStrategy) {
@@ -290,6 +291,8 @@ import SwiftUI
         return ChapterRow(position: batchPosition, chapter: chapter)
     }
 
+    var seriesKey: LibraryStore.SeriesKey { .init(sourceID: sourceID, seriesURL: seriesURL) }
+
     var displayChapterName: String {
         let trimmed = chapterName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
@@ -302,6 +305,7 @@ import SwiftUI
     let database: ModelContainer
     let downloads: DownloadManager
     let extensions: ExtensionsModel
+    let progress: ReadingProgress
     private let downloadSettings: () -> DownloadSettings
     var grouping: Grouping {
         didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "library.lastGrouping") }
@@ -338,6 +342,7 @@ import SwiftUI
                 UpdateEntry.self,
             ], deviceOnly: [DownloadRecord.self]
         )
+        progress = ReadingProgress(database: database)
         extensions = .live(database: database)
         downloads = DownloadManager(database: database, folder: folder, settings: downloadSettings) { [extensions] series in
             try await extensions.libraryReaderBackend(package: series.package, source: series.source.id)
@@ -426,7 +431,8 @@ import SwiftUI
         let chapterURL = chapter.chapter.url
         let now = Date()
 
-        return write { context in
+        var next = ChapterProgress()
+        let saved = write { context in
             // 1. Upsert ChapterState
             let stateFetch = FetchDescriptor<ChapterState>(
                 predicate: #Predicate {
@@ -438,8 +444,8 @@ import SwiftUI
             let existing = matches.first
             for duplicate in matches.dropFirst() { context.delete(duplicate) }
 
-            let next = ChapterProgress.recording(pageIndex: pageIndex, pageCount: pageCount,
-                                                 existing: existing?.progress, canComplete: canComplete)
+            next = ChapterProgress.recording(pageIndex: pageIndex, pageCount: pageCount,
+                                             existing: existing?.progress, canComplete: canComplete)
             if let existing {
                 if next.isDefault {
                     context.delete(existing)
@@ -469,6 +475,8 @@ import SwiftUI
                                                        readAt: now))
             }
         }
+        if saved { progress.apply([chapterURL: next], to: SeriesKey(sourceID: sourceID, seriesURL: seriesURL)) }
+        return saved
     }
 
     @discardableResult
@@ -476,7 +484,8 @@ import SwiftUI
         guard !chapterURLs.isEmpty else { return true }
         let uniqueURLs = Set(chapterURLs)
         let now = Date()
-        return write { context in
+        var changes: [String: ChapterProgress] = [:]
+        let saved = write { context in
             let fetch = FetchDescriptor<ChapterState>(
                 predicate: #Predicate { $0.sourceID == sourceID && $0.seriesURL == seriesURL },
                 sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
@@ -494,6 +503,7 @@ import SwiftUI
                     lastPage: 0,
                     pageCount: isRead ? current.pageCount : 0
                 )
+                changes[chapterURL] = updated
                 if let primary {
                     if updated.isDefault {
                         context.delete(primary)
@@ -506,11 +516,14 @@ import SwiftUI
                 }
             }
         }
+        if saved { progress.apply(changes, to: SeriesKey(sourceID: sourceID, seriesURL: seriesURL)) }
+        return saved
     }
 
     @discardableResult
     func toggleBookmark(sourceID: String, seriesURL: String, chapterURL: String) -> Bool? {
         var newValue: Bool?
+        var changes: [String: ChapterProgress] = [:]
         let now = Date()
         let saved = write { context in
             let fetch = FetchDescriptor<ChapterState>(
@@ -542,7 +555,9 @@ import SwiftUI
                                             progress: updated, updatedAt: now))
             }
             newValue = toggled
+            changes[chapterURL] = updated
         }
+        if saved { progress.apply(changes, to: SeriesKey(sourceID: sourceID, seriesURL: seriesURL)) }
         return saved ? newValue : nil
     }
 
@@ -725,36 +740,18 @@ import SwiftUI
     func updateCandidates() -> [(entry: LibraryEntry, candidate: UpdateCandidate)] {
         let context = database.mainContext
         let entries = (try? context.fetch(FetchDescriptor<LibraryEntry>(sortBy: [SortDescriptor(\.added, order: .reverse)]))) ?? []
-        let states = (try? context.fetch(FetchDescriptor<ChapterState>())) ?? []
+        progress.load(entries.map(\.seriesKey))
         let adultPackages = Set(extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
 
-        let statesBySeries = Dictionary(grouping: states) {
-            SeriesKey(sourceID: $0.sourceID, seriesURL: $0.seriesURL)
-        }
-
         return entries.map { entry in
-            let key = SeriesKey(sourceID: entry.sourceID, seriesURL: entry.seriesURL)
-            let seriesStates = statesBySeries[key] ?? []
-            var latestByChapter: [String: ChapterState] = [:]
-            for state in seriesStates {
-                if let existing = latestByChapter[state.chapterURL], existing.updatedAt >= state.updatedAt {
-                    continue
-                }
-                latestByChapter[state.chapterURL] = state
-            }
-
+            let latestByChapter = progress.series(entry.seriesKey).marked
             let nonEmptyKnownURLs = entry.knownChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
             let nonEmptySeenURLs = entry.seenChapterURLs.flatMap { $0.isEmpty ? nil : $0 }
             let knownSet = nonEmptyKnownURLs.map(Set.init)
-            let relevantStates: [ChapterState]
-            if let knownSet {
-                relevantStates = latestByChapter.values.filter { knownSet.contains($0.chapterURL) }
-            } else {
-                relevantStates = Array(latestByChapter.values)
-            }
+            let relevantStates = latestByChapter.filter { knownSet?.contains($0.key) ?? true }.values
 
             let readCount = relevantStates.count { $0.isRead }
-            let isStarted = readCount > 0 || relevantStates.contains { $0.progress.hasStarted }
+            let isStarted = readCount > 0 || relevantStates.contains { $0.hasStarted }
             let hasUnread: Bool
             if let knownSet {
                 hasUnread = readCount < knownSet.count
@@ -791,21 +788,19 @@ import SwiftUI
     }
 
     /// - Parameters:
-    ///   - chapterStates: `nil` skips each entry's chapter list and leaves the chapter fields at their defaults.
+    ///   - progress: `nil` skips each entry's chapter list and leaves the chapter fields at their defaults.
     ///   - includesDetails: Whether to decode the author, artist and genres, which only search reads.
     static func descriptors(
         for entries: [LibraryEntry],
         categories: [LibraryCategory],
         memberships: [CategoryMembership],
-        chapterStates: [ChapterState]?,
+        progress: ReadingProgress?,
         history: [ReadingHistoryEntry],
         includesDetails: Bool = true
     ) -> [LibraryItemDescriptor] {
         let categoryNamesByID = Dictionary(uniqueKeysWithValues: categories.map { ($0.uuid, $0.name) })
         let membershipsByEntry = Dictionary(grouping: memberships, by: \.entryID)
-        let statesBySeries = Dictionary(grouping: chapterStates ?? []) {
-            SeriesKey(sourceID: $0.sourceID, seriesURL: $0.seriesURL)
-        }
+        progress?.load(entries.map(\.seriesKey))
         let lastReadBySeries: [SeriesKey: Date] = history.reduce(into: [:]) { result, item in
             let key = SeriesKey(sourceID: item.sourceID, seriesURL: item.seriesURL)
             if let existing = result[key], existing >= item.readAt { return }
@@ -813,25 +808,12 @@ import SwiftUI
         }
 
         return entries.map { entry in
-            let key = SeriesKey(sourceID: entry.sourceID, seriesURL: entry.seriesURL)
-            let states = statesBySeries[key] ?? []
-            // Deduplicate by chapterURL keeping latest updatedAt
-            var latestByChapter: [String: ChapterState] = [:]
-            for state in states {
-                if let existing = latestByChapter[state.chapterURL], existing.updatedAt >= state.updatedAt {
-                    continue
-                }
-                latestByChapter[state.chapterURL] = state
-            }
-            let knownURLs = chapterStates == nil ? nil : entry.knownChapterURLs.map(Set.init)
-            let relevantStates: [ChapterState]
-            if let knownURLs {
-                relevantStates = latestByChapter.values.filter { knownURLs.contains($0.chapterURL) }
-            } else {
-                relevantStates = Array(latestByChapter.values)
-            }
+            let key = entry.seriesKey
+            let latestByChapter = progress?.series(key).marked ?? [:]
+            let knownURLs = progress == nil ? nil : entry.knownChapterURLs.map(Set.init)
+            let relevantStates = latestByChapter.filter { knownURLs?.contains($0.key) ?? true }.values
             let readCount = relevantStates.count { $0.isRead }
-            let hasStarted = relevantStates.contains { $0.progress.hasStarted }
+            let hasStarted = relevantStates.contains { $0.hasStarted }
             let hasBookmarked = relevantStates.contains { $0.isBookmarked }
             let entryLinks = membershipsByEntry[entry.uuid] ?? []
             let catIDs = Set(entryLinks.map(\.categoryID))

@@ -195,7 +195,7 @@ public struct LibraryFilterState: Equatable, Hashable, Sendable {
     }
 
     /// Whether matching a series needs its chapter list and reading progress.
-    public var readsChapterStates: Bool { readingState != .all || bookmarkedOnly }
+    public var readsProgress: Bool { readingState != .all || bookmarkedOnly }
 
     public mutating func reset() {
         self = LibraryFilterState()
