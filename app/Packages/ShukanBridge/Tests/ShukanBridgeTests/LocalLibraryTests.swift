@@ -248,6 +248,42 @@ struct LocalLibraryTests {
         #expect(try scratch.contents("out") == Data("cover".utf8))
     }
 
+    @Test func theCoverAddressNamesTheFirstChapterThatHasPages() async throws {
+        let first = try Scratch(), second = try Scratch()
+        // Chapter 2 is empty in the first folder but has a page in the second. Chapter 1 has none anywhere.
+        try FileManager.default.createDirectory(at: first.url.appending(path: "Series/2"), withIntermediateDirectories: true)
+        try first.write("Series/1/notes.txt")
+        try first.write("Series/10/1.png")
+        try second.write("Series/2/1.png")
+        let library = library(first, second)
+        func address() async throws -> String { try #require(await library.series().first?.thumbnailUrl).removingPercentEncoding! }
+        #expect(try await address().contains("version=2 "))
+        // Images straight in the folder come before every chapter in it.
+        try second.write("Series/0.png")
+        #expect(try await address().contains("version=Series "))
+        try second.write("Series/Cover.png")
+        #expect(try await address().contains("version=Cover.png "))
+        let shown = try #require(await library.series().first?.thumbnailUrl)
+        #expect(try await library.update(Manga(url: "Series", title: "")).manga.thumbnailUrl == shown)
+    }
+
+    @Test func findsAPageWhateverTheFormOfItsName() async throws {
+        let scratch = try Scratch()
+        // "é" as two characters on disk; identities use one.
+        try scratch.write("Series/1/Cafe\u{301} 1.png", Data("page".utf8))
+        try scratch.write("Series/1/.hidden.png")
+        let library = library(scratch), output = scratch.url.appending(path: "out")
+        let pages = try await library.pages(chapter: "Series/1")
+        #expect(pages.map(\.url) == ["Caf\u{e9} 1.png"])
+        try await library.writePage(try #require(pages.first), chapter: "Series/1", to: output)
+        #expect(try scratch.contents("out") == Data("page".utf8))
+        for name in ["../1/Cafe\u{301} 1.png", ".hidden.png", "2.png", ""] {
+            await #expect(throws: LocalLibrary.Failure.missing) {
+                try await library.writePage(Page(index: 0, url: name), chapter: "Series/1", to: output)
+            }
+        }
+    }
+
     @Test func importsCopiesAndNeverReplaces() async throws {
         let home = try Scratch(), other = try Scratch()
         let files = [try other.zip("X v01.cbz", ["1.png": page]), try other.zip("X v02.cbz", ["1.png": page])]
