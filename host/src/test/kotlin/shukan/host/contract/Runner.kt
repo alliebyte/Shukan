@@ -954,7 +954,20 @@ private fun shimChecks() {
     check("Base64 wraps at 76 characters", android.util.Base64.encodeToString(ByteArray(100), android.util.Base64.DEFAULT).lines().first().length == 76)
     check("Base64 decodes with newlines and without padding", String(android.util.Base64.decode("aGVs\nbG8", android.util.Base64.DEFAULT)) == "hello")
     check("Base64 decodes URL_SAFE", android.util.Base64.decode("-__-", android.util.Base64.URL_SAFE).toList() == listOf<Byte>(-5, -1, -2))
-    check("Base64 rejects garbage", runCatching { android.util.Base64.decode("!!!", android.util.Base64.DEFAULT) }.isFailure)
+    fun decoded(text: String, flags: Int = android.util.Base64.DEFAULT) =
+        runCatching { String(android.util.Base64.decode(text, flags), Charsets.ISO_8859_1) }.getOrElse { "${it.message}" }
+    check("Base64 skips characters outside its alphabet, like Android", decoded("\"aG-V.s\u000bbG8=\";") == "hello" && decoded("!!!") == "") {
+        "${decoded("\"aG-V.s\u000bbG8=\";")}, ${decoded("!!!")}"
+    }
+    check("Base64 skips the other alphabet's characters", decoded("aG+Vs/bG8", android.util.Base64.URL_SAFE) == "hello")
+    for (bad in listOf("a", "aGVsb", "=", "a=", "aG=", "aG=x", "aGVsbG8==", "aGVsbG8=aGVs")) {
+        check("Base64 refuses \"$bad\"", decoded(bad) == "bad base-64") { decoded(bad) }
+    }
+    check("Base64 decodes a part of an array", String(android.util.Base64.decode("xxaGVsbG8=xx".toByteArray(), 2, 8, android.util.Base64.DEFAULT)) == "hello")
+    check("Base64 decodes every length", (0..66).all { n ->
+        val bytes = ByteArray(n) { (it * 37 + n).toByte() }
+        listOf(0, 1, 2, 3, 4, 8, 9, 10).all { flags -> android.util.Base64.decode(android.util.Base64.encode(bytes, flags), flags).contentEquals(bytes) }
+    })
     check("Build.VERSION.SDK_INT is the Android 10 the User-Agent claims", android.os.Build.VERSION.SDK_INT == 29)
     val context = ContextWrapper()
     val wrapper = ContextWrapper(context)

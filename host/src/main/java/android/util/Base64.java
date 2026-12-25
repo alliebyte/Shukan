@@ -11,6 +11,27 @@ public final class Base64 {
     public static final int URL_SAFE = 8;
     public static final int NO_CLOSE = 16;
 
+    private static final byte SKIP = -1;
+    private static final byte PADDING = -2;
+    private static final byte[] VALUES = values('+', '/');
+    private static final byte[] URL_VALUES = values('-', '_');
+
+    private static byte[] values(char value62, char value63) {
+        byte[] values = new byte[256];
+        java.util.Arrays.fill(values, SKIP);
+        for (int i = 0; i < 26; i++) {
+            values['A' + i] = (byte) i;
+            values['a' + i] = (byte) (26 + i);
+        }
+        for (int i = 0; i < 10; i++) {
+            values['0' + i] = (byte) (52 + i);
+        }
+        values[value62] = 62;
+        values[value63] = 63;
+        values['='] = PADDING;
+        return values;
+    }
+
     private Base64() {
     }
 
@@ -22,24 +43,47 @@ public final class Base64 {
         return decode(input, 0, input.length, flags);
     }
 
+    /**
+     * Characters outside the chosen alphabet are skipped wherever they are, and padding may be missing.
+     * Only a lone last character or misplaced padding is an error. java.util.Base64 has no such mode.
+     */
     public static byte[] decode(byte[] input, int offset, int len, int flags) {
-        // Android ignores whitespace anywhere in the input.
-        StringBuilder clean = new StringBuilder(len);
-        for (int i = offset; i < offset + len; i++) {
-            char c = (char) (input[i] & 0xff);
-            if (c != ' ' && c != '\n' && c != '\r' && c != '\t') {
-                clean.append(c);
+        byte[] values = (flags & URL_SAFE) != 0 ? URL_VALUES : VALUES;
+        byte[] out = new byte[(int) (len * 3L / 4)];
+        int size = 0;
+        int bits = 0;
+        // Characters of the current group of four, or once padding began: how many "=" are still due.
+        int held = 0;
+        int paddingDue = -1;
+        for (int i = offset, end = offset + len; i < end; i++) {
+            int value = values[input[i] & 0xff];
+            if (value >= 0) {
+                if (paddingDue >= 0) throw bad();
+                bits = bits << 6 | value;
+                if (++held == 4) {
+                    out[size++] = (byte) (bits >> 16);
+                    out[size++] = (byte) (bits >> 8);
+                    out[size++] = (byte) bits;
+                    held = 0;
+                }
+            } else if (value == PADDING) {
+                if (paddingDue < 0) paddingDue = held == 0 ? 0 : 4 - held;
+                if (paddingDue == 0 || held == 1) throw bad();
+                paddingDue--;
             }
         }
-        byte[] bytes = clean.toString().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
-        java.util.Base64.Decoder decoder = (flags & URL_SAFE) != 0
-                ? java.util.Base64.getUrlDecoder()
-                : java.util.Base64.getDecoder();
-        try {
-            return decoder.decode(bytes);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("bad base-64", e);
+        if (held == 1 || paddingDue > 0) throw bad();
+        if (held == 2) {
+            out[size++] = (byte) (bits >> 4);
+        } else if (held == 3) {
+            out[size++] = (byte) (bits >> 10);
+            out[size++] = (byte) (bits >> 2);
         }
+        return size == out.length ? out : java.util.Arrays.copyOf(out, size);
+    }
+
+    private static IllegalArgumentException bad() {
+        return new IllegalArgumentException("bad base-64");
     }
 
     public static byte[] encode(byte[] input, int flags) {
