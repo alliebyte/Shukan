@@ -968,6 +968,10 @@ private fun shimChecks() {
         val bytes = ByteArray(n) { (it * 37 + n).toByte() }
         listOf(0, 1, 2, 3, 4, 8, 9, 10).all { flags -> android.util.Base64.decode(android.util.Base64.encode(bytes, flags), flags).contentEquals(bytes) }
     })
+    check("SystemClock counts from long before the host started, as from a phone's start", android.os.SystemClock.elapsedRealtime() > 3_600_000 &&
+        android.os.SystemClock.uptimeMillis() > 3_600_000 && android.os.SystemClock.elapsedRealtimeNanos() > 3_600_000_000_000) {
+        "${android.os.SystemClock.elapsedRealtime()}"
+    }
     check("Build.VERSION.SDK_INT is the Android 10 the User-Agent claims", android.os.Build.VERSION.SDK_INT == 29)
     val context = ContextWrapper()
     val wrapper = ContextWrapper(context)
