@@ -11,6 +11,7 @@
 
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.security.AlgorithmParameters;
 import java.security.InvalidParameterException;
 import java.security.KeyPair;
@@ -29,6 +30,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
 import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.ChaCha20ParameterSpec;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
@@ -193,6 +195,55 @@ public final class CryptoCompare {
             }
             group("AES/" + mode);
         }
+    }
+
+    /** ChaCha20, alone (also where its counter starts again at zero) and with Poly1305. */
+    private static void chacha() throws Exception {
+        Random random = new Random(8);
+        for (int round = 0; round < 1500; round++) {
+            boolean alone = round % 4 == 0;
+            Cipher cipher = Cipher.getInstance(alone ? "ChaCha20" : "ChaCha20-Poly1305");
+            Cipher back = Cipher.getInstance(cipher.getAlgorithm());
+            SecretKeySpec key = new SecretKeySpec(bytes(random, 32), "ChaCha20");
+            byte[] nonce = bytes(random, 12);
+            AlgorithmParameterSpec spec = !alone ? new IvParameterSpec(nonce)
+                : new ChaCha20ParameterSpec(nonce, (round % 8 == 0) ? -1 - random.nextInt(12) : random.nextInt());
+            byte[] data = bytes(random, (round % 50 == 0) ? random.nextInt(100_000) : random.nextInt(900));
+            byte[] extra = bytes(random, random.nextInt(60));
+            cipher.init(Cipher.ENCRYPT_MODE, key, spec);
+            back.init(Cipher.DECRYPT_MODE, key, spec);
+            if (!alone) {
+                /* The unmodified JDK reads this data in the wrong order from a big-endian buffer; ours does not. */
+                if (round % 3 == 0) cipher.updateAAD(ByteBuffer.wrap(extra).order(ByteOrder.LITTLE_ENDIAN)); else cipher.updateAAD(extra);
+                back.updateAAD(extra);
+            }
+            byte[] sealed = run(cipher, data, random);
+            add(sealed);
+            if (round % 10 == 1) {
+                sealed[random.nextInt(sealed.length)] ^= 1;
+                try {
+                    add(back.doFinal(sealed));
+                } catch (java.security.GeneralSecurityException error) {
+                    add(error.getClass().getName().getBytes());
+                }
+            } else if (!Arrays.equals(data, run(back, sealed, random))) {
+                throw new AssertionError("ChaCha20 round trip " + round);
+            }
+        }
+        /* Keys and data of ones and zeros make the largest and smallest numbers in Poly1305. */
+        for (int round = 0; round < 64; round++) {
+            Cipher cipher = Cipher.getInstance("ChaCha20-Poly1305");
+            byte[] key = new byte[32];
+            Arrays.fill(key, (byte) ((round % 2 == 0) ? 0 : -1));
+            byte[] nonce = new byte[12];
+            nonce[0] = (byte) round;
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "ChaCha20"), new IvParameterSpec(nonce));
+            byte[] extra = new byte[16 * round + (round % 16)];
+            Arrays.fill(extra, (byte) -1);
+            cipher.updateAAD(extra);
+            add(cipher.doFinal());
+        }
+        group("ChaCha20");
     }
 
     private static BigInteger number(Random random, int bits) {
@@ -377,6 +428,7 @@ public final class CryptoCompare {
     public static void main(String[] arguments) throws Exception {
         digests();
         ciphers();
+        chacha();
         numbers();
         fields();
         points();

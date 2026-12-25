@@ -1,0 +1,355 @@
+Some servers choose ChaCha20-Poly1305 for TLS. Interpreted, it took 110 ms per megabyte. The block
+function and the authenticator are native now (libjava, runtime/natives/shukan_crypto.c), as AES is
+since 0004.
+
+diff --git a/src/java.base/share/classes/com/sun/crypto/provider/ChaCha20Cipher.java b/src/java.base/share/classes/com/sun/crypto/provider/ChaCha20Cipher.java
+index 8cb200876..f9c382b77 100644
+--- a/src/java.base/share/classes/com/sun/crypto/provider/ChaCha20Cipher.java
++++ b/src/java.base/share/classes/com/sun/crypto/provider/ChaCha20Cipher.java
+@@ -862,143 +862,16 @@ abstract class ChaCha20Cipher extends CipherSpi {
+      */
+     private static void chaCha20Block(int[] initState, long counter,
+                                       byte[] result) {
+-        // Create an initial state and clone a working copy
+-        int ws00 = STATE_CONST_0;
+-        int ws01 = STATE_CONST_1;
+-        int ws02 = STATE_CONST_2;
+-        int ws03 = STATE_CONST_3;
+-        int ws04 = initState[4];
+-        int ws05 = initState[5];
+-        int ws06 = initState[6];
+-        int ws07 = initState[7];
+-        int ws08 = initState[8];
+-        int ws09 = initState[9];
+-        int ws10 = initState[10];
+-        int ws11 = initState[11];
+-        int ws12 = (int)counter;
+-        int ws13 = initState[13];
+-        int ws14 = initState[14];
+-        int ws15 = initState[15];
+-
+-        // Peform 10 iterations of the 8 quarter round set
+-        for (int round = 0; round < 10; round++) {
+-            ws00 += ws04;
+-            ws12 = Integer.rotateLeft(ws12 ^ ws00, 16);
+-
+-            ws08 += ws12;
+-            ws04 = Integer.rotateLeft(ws04 ^ ws08, 12);
+-
+-            ws00 += ws04;
+-            ws12 = Integer.rotateLeft(ws12 ^ ws00, 8);
+-
+-            ws08 += ws12;
+-            ws04 = Integer.rotateLeft(ws04 ^ ws08, 7);
+-
+-            ws01 += ws05;
+-            ws13 = Integer.rotateLeft(ws13 ^ ws01, 16);
+-
+-            ws09 += ws13;
+-            ws05 = Integer.rotateLeft(ws05 ^ ws09, 12);
+-
+-            ws01 += ws05;
+-            ws13 = Integer.rotateLeft(ws13 ^ ws01, 8);
+-
+-            ws09 += ws13;
+-            ws05 = Integer.rotateLeft(ws05 ^ ws09, 7);
+-
+-            ws02 += ws06;
+-            ws14 = Integer.rotateLeft(ws14 ^ ws02, 16);
+-
+-            ws10 += ws14;
+-            ws06 = Integer.rotateLeft(ws06 ^ ws10, 12);
+-
+-            ws02 += ws06;
+-            ws14 = Integer.rotateLeft(ws14 ^ ws02, 8);
+-
+-            ws10 += ws14;
+-            ws06 = Integer.rotateLeft(ws06 ^ ws10, 7);
+-
+-            ws03 += ws07;
+-            ws15 = Integer.rotateLeft(ws15 ^ ws03, 16);
+-
+-            ws11 += ws15;
+-            ws07 = Integer.rotateLeft(ws07 ^ ws11, 12);
+-
+-            ws03 += ws07;
+-            ws15 = Integer.rotateLeft(ws15 ^ ws03, 8);
+-
+-            ws11 += ws15;
+-            ws07 = Integer.rotateLeft(ws07 ^ ws11, 7);
+-
+-            ws00 += ws05;
+-            ws15 = Integer.rotateLeft(ws15 ^ ws00, 16);
+-
+-            ws10 += ws15;
+-            ws05 = Integer.rotateLeft(ws05 ^ ws10, 12);
+-
+-            ws00 += ws05;
+-            ws15 = Integer.rotateLeft(ws15 ^ ws00, 8);
+-
+-            ws10 += ws15;
+-            ws05 = Integer.rotateLeft(ws05 ^ ws10, 7);
+-
+-            ws01 += ws06;
+-            ws12 = Integer.rotateLeft(ws12 ^ ws01, 16);
+-
+-            ws11 += ws12;
+-            ws06 = Integer.rotateLeft(ws06 ^ ws11, 12);
+-
+-            ws01 += ws06;
+-            ws12 = Integer.rotateLeft(ws12 ^ ws01, 8);
+-
+-            ws11 += ws12;
+-            ws06 = Integer.rotateLeft(ws06 ^ ws11, 7);
+-
+-            ws02 += ws07;
+-            ws13 = Integer.rotateLeft(ws13 ^ ws02, 16);
+-
+-            ws08 += ws13;
+-            ws07 = Integer.rotateLeft(ws07 ^ ws08, 12);
+-
+-            ws02 += ws07;
+-            ws13 = Integer.rotateLeft(ws13 ^ ws02, 8);
+-
+-            ws08 += ws13;
+-            ws07 = Integer.rotateLeft(ws07 ^ ws08, 7);
+-
+-            ws03 += ws04;
+-            ws14 = Integer.rotateLeft(ws14 ^ ws03, 16);
+-
+-            ws09 += ws14;
+-            ws04 = Integer.rotateLeft(ws04 ^ ws09, 12);
+-
+-            ws03 += ws04;
+-            ws14 = Integer.rotateLeft(ws14 ^ ws03, 8);
+-
+-            ws09 += ws14;
+-            ws04 = Integer.rotateLeft(ws04 ^ ws09, 7);
+-        }
+-
+-        // Add the end working state back into the original state
+-        asIntLittleEndian.set(result, 0, ws00 + STATE_CONST_0);
+-        asIntLittleEndian.set(result, 4, ws01 + STATE_CONST_1);
+-        asIntLittleEndian.set(result, 8, ws02 + STATE_CONST_2);
+-        asIntLittleEndian.set(result, 12, ws03 + STATE_CONST_3);
+-        asIntLittleEndian.set(result, 16, ws04 + initState[4]);
+-        asIntLittleEndian.set(result, 20, ws05 + initState[5]);
+-        asIntLittleEndian.set(result, 24, ws06 + initState[6]);
+-        asIntLittleEndian.set(result, 28, ws07 + initState[7]);
+-        asIntLittleEndian.set(result, 32, ws08 + initState[8]);
+-        asIntLittleEndian.set(result, 36, ws09 + initState[9]);
+-        asIntLittleEndian.set(result, 40, ws10 + initState[10]);
+-        asIntLittleEndian.set(result, 44, ws11 + initState[11]);
+-        // Add the counter back into workState[12]
+-        asIntLittleEndian.set(result, 48, ws12 + (int)counter);
+-        asIntLittleEndian.set(result, 52, ws13 + initState[13]);
+-        asIntLittleEndian.set(result, 56, ws14 + initState[14]);
+-        asIntLittleEndian.set(result, 60, ws15 + initState[15]);
++        chaCha20Blocks(initState, (int)counter, null, 0, 1, result, 0);
+     }
+ 
++    /**
++     * Writes {@code blocks} blocks of keystream, combined with {@code in} unless that is null.
++     * Native, in libjava (shukan_crypto.c); the caller checks the ranges.
++     */
++    private static native void chaCha20Blocks(int[] initState, int counter,
++            byte[] in, int inOff, int blocks, byte[] out, int outOff);
++
+     /**
+      * Perform the ChaCha20 transform.
+      *
+@@ -1016,6 +889,19 @@ abstract class ChaCha20Cipher extends CipherSpi {
+ 
+         while (remainingData > 0) {
+             int ksRemain = keyStream.length - keyStrOffset;
++            // Whole blocks, as far as the counter goes, need no copy of the keystream.
++            int blocks = (int)Math.min(remainingData / KEYSTREAM_SIZE,
++                    finalCounterValue - counter + 1);
++            if (ksRemain <= 0 && blocks > 0) {
++                Objects.checkFromIndexSize(inOff, blocks * KEYSTREAM_SIZE, in.length);
++                Objects.checkFromIndexSize(outOff, blocks * KEYSTREAM_SIZE, out.length);
++                chaCha20Blocks(startState, (int)counter, in, inOff, blocks, out, outOff);
++                counter += blocks;
++                inOff += blocks * KEYSTREAM_SIZE;
++                outOff += blocks * KEYSTREAM_SIZE;
++                remainingData -= blocks * KEYSTREAM_SIZE;
++                continue;
++            }
+             if (ksRemain <= 0) {
+                 if (counter <= finalCounterValue) {
+                     generateKeystream();
+diff --git a/src/java.base/share/classes/com/sun/crypto/provider/Poly1305.java b/src/java.base/share/classes/com/sun/crypto/provider/Poly1305.java
+index fda04ffb9..f3a9063b4 100644
+--- a/src/java.base/share/classes/com/sun/crypto/provider/Poly1305.java
++++ b/src/java.base/share/classes/com/sun/crypto/provider/Poly1305.java
+@@ -32,9 +32,6 @@ import java.security.spec.AlgorithmParameterSpec;
+ import java.util.Arrays;
+ import java.util.Objects;
+ 
+-import sun.security.util.math.*;
+-import sun.security.util.math.intpoly.*;
+-
+ /**
+  * This class represents the Poly1305 function defined in RFC 7539.
+  *
+@@ -48,17 +45,12 @@ final class Poly1305 {
+     private static final int BLOCK_LENGTH = 16;
+     private static final int TAG_LENGTH = 16;
+ 
+-    private static final IntegerFieldModuloP ipl1305 =
+-            new IntegerPolynomial1305();
+-
+     private byte[] keyBytes;
+     private final byte[] block = new byte[BLOCK_LENGTH];
+     private int blockOffset;
+ 
+-    private IntegerModuloP r;
+-    private IntegerModuloP s;
+-    private MutableIntegerModuloP a;
+-    private final MutableIntegerModuloP n = ipl1305.get1().mutable();
++    // The accumulator, 130 bits and a little, from the lowest word up
++    private final long[] a = new long[3];
+ 
+     Poly1305() { }
+ 
+@@ -83,7 +75,6 @@ final class Poly1305 {
+         }
+ 
+         engineReset();
+-        setRSVals();
+     }
+ 
+     /**
+@@ -104,7 +95,7 @@ final class Poly1305 {
+         Arrays.fill(block, (byte)0);
+         blockOffset = 0;
+         // Discard any previous accumulator and start at zero
+-        a = ipl1305.get0().mutable();
++        Arrays.fill(a, 0);
+     }
+ 
+     /**
+@@ -119,21 +110,13 @@ final class Poly1305 {
+             int bytesToWrite = Integer.min(remaining,
+                     BLOCK_LENGTH - blockOffset);
+ 
+-            if (bytesToWrite >= BLOCK_LENGTH) {
+-                // If bytes to write == BLOCK_LENGTH, then we have no
+-                // left-over data from previous updates and we can create
+-                // the IntegerModuloP directly from the input buffer.
+-                processBlock(buf, bytesToWrite);
+-            } else {
+-                // We have some left-over data from previous updates, so
+-                // copy that into the holding block until we get a full block.
+-                buf.get(block, blockOffset, bytesToWrite);
+-                blockOffset += bytesToWrite;
++            // Copy into the holding block until we get a full block.
++            buf.get(block, blockOffset, bytesToWrite);
++            blockOffset += bytesToWrite;
+ 
+-                if (blockOffset >= BLOCK_LENGTH) {
+-                    processBlock(block, 0, BLOCK_LENGTH);
+-                    blockOffset = 0;
+-                }
++            if (blockOffset >= BLOCK_LENGTH) {
++                processBlocks(block, 0, 1, keyBytes, a);
++                blockOffset = 0;
+             }
+ 
+             remaining -= bytesToWrite;
+@@ -161,14 +144,15 @@ final class Poly1305 {
+                         blockSpaceLeft);
+                 offset += blockSpaceLeft;
+                 len -= blockSpaceLeft;
+-                processBlock(block, 0, BLOCK_LENGTH);
++                processBlocks(block, 0, 1, keyBytes, a);
+                 blockOffset = 0;
+             }
+         }
+-        while (len >= BLOCK_LENGTH) {
+-            processBlock(input, offset, BLOCK_LENGTH);
+-            offset += BLOCK_LENGTH;
+-            len -= BLOCK_LENGTH;
++        int blocks = len / BLOCK_LENGTH;
++        if (blocks > 0) {
++            processBlocks(input, offset, blocks, keyBytes, a);
++            offset += blocks * BLOCK_LENGTH;
++            len -= blocks * BLOCK_LENGTH;
+         }
+         if (len > 0) { // and len < BLOCK_LENGTH
+             System.arraycopy(input, offset, block, 0, len);
+@@ -187,7 +171,7 @@ final class Poly1305 {
+         block[blockOffset++] = input;
+ 
+         if (blockOffset == BLOCK_LENGTH) {
+-            processBlock(block, 0, BLOCK_LENGTH);
++            processBlocks(block, 0, 1, keyBytes, a);
+             blockOffset = 0;
+         }
+     }
+@@ -202,15 +186,8 @@ final class Poly1305 {
+     byte[] engineDoFinal() {
+         byte[] tag = new byte[BLOCK_LENGTH];
+ 
+-        // Finish up: process any remaining data < BLOCK_SIZE, then
+-        // create the tag from the resulting little-endian integer.
+-        if (blockOffset > 0) {
+-            processBlock(block, 0, blockOffset);
+-            blockOffset = 0;
+-        }
+-
+-        // Add in the s-half of the key to the accumulator
+-        a.addModPowerTwo(s, tag);
++        // The rest (less than a block) and the s-half of the key
++        finish(block, blockOffset, keyBytes, a, tag);
+ 
+         // Reset for the next auth
+         engineReset();
+@@ -218,40 +195,13 @@ final class Poly1305 {
+     }
+ 
+     /**
+-     * Process a single block of data.  This should only be called
+-     * when the block array is complete.  That may not necessarily
+-     * be a full 16 bytes if the last block has less than 16 bytes.
++     * Adds whole blocks to the accumulator. The r-half of the key is clamped here.
++     * Native, in libjava (shukan_crypto.c), as finish.
+      */
+-    private void processBlock(ByteBuffer buf, int len) {
+-        n.setValue(buf, len, (byte)0x01);
+-        a.setSum(n);                    // a += (n | 0x01)
+-        a.setProduct(r);                // a = (a * r) % p
+-    }
+-
+-    private void processBlock(byte[] block, int offset, int length) {
+-        Objects.checkFromIndexSize(offset, length, block.length);
+-        n.setValue(block, offset, length, (byte)0x01);
+-        a.setSum(n);                    // a += (n | 0x01)
+-        a.setProduct(r);                // a = (a * r) % p
+-    }
++    private static native void processBlocks(byte[] data, int offset,
++            int blocks, byte[] key, long[] accumulator);
+ 
+-    /**
+-     * Partition the authentication key into the R and S components, clamp
+-     * the R value, and instantiate IntegerModuloP objects to R and S's
+-     * numeric values.
+-     */
+-    private void setRSVals() {
+-        // Clamp the bytes in the "r" half of the key.
+-        keyBytes[3] &= 15;
+-        keyBytes[7] &= 15;
+-        keyBytes[11] &= 15;
+-        keyBytes[15] &= 15;
+-        keyBytes[4] &= 252;
+-        keyBytes[8] &= 252;
+-        keyBytes[12] &= 252;
+-
+-        // Create IntegerModuloP elements from the r and s values
+-        r = ipl1305.getElement(keyBytes, 0, RS_LENGTH, (byte)0);
+-        s = ipl1305.getElement(keyBytes, RS_LENGTH, RS_LENGTH, (byte)0);
+-    }
++    /** Adds the last length (0 to 15) bytes and the s-half of the key, and writes the tag. */
++    private static native void finish(byte[] rest, int length, byte[] key,
++            long[] accumulator, byte[] tag);
+ }

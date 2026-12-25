@@ -3,13 +3,13 @@
 //  shukan_crypto.c
 //  Shukan
 //
-//  The inner loops of java.base's cryptography in native code: AES (ECB, CBC, CTR), GHASH, SHA-1,
-//  SHA-2, MD5, the BigInteger products behind RSA, and the field products and point multiplications of
+//  The inner loops of java.base's cryptography in native code: AES (ECB, CBC, CTR), GHASH, ChaCha20,
+//  Poly1305, SHA-1, SHA-2, MD5, the BigInteger products behind RSA, and the field products and point multiplications of
 //  P-256, P-384 and X25519. On a VM with a JIT, HotSpot replaces the same methods with intrinsics; here everything is
 //  interpreted, which made each of these loops 50 to 1000 times slower than the processor needs.
 //
 //  runtime/env.sh copies this file into the JDK's libjava before it is built, and
-//  runtime/patches/jdk/0004 and 0008 declare the methods. The Java callers keep all of their argument checks,
+//  runtime/patches/jdk/0004, 0008 and 0009 declare the methods. The Java callers keep all of their argument checks,
 //  as they do for the intrinsics, so nothing is checked again here. The AES and hash code uses the
 //  ARMv8 cryptography instructions, which every 64-bit iPhone and Apple-silicon Mac has; they run in
 //  constant time, unlike the table lookups they replace. The field products have no branches or table
@@ -374,6 +374,189 @@ Java_com_sun_crypto_provider_GHASH_processBlocks(JNIEnv *env, jclass type, jbyte
 	}
 	UNLOCK(data, bytes, JNI_ABORT);
 	(*env)->SetLongArrayRegion(env, state, 0, 2, s);
+}
+
+/* ---- ChaCha20 and Poly1305 ------------------------------------------------------------------- */
+
+#define ROTATE_WORDS(x, by) vsriq_n_u32(vshlq_n_u32((x), (by)), (x), 32 - (by))
+#define QUARTER(a, b, c, d) \
+	a = vaddq_u32(a, b); d = vreinterpretq_u32_u16(vrev32q_u16(vreinterpretq_u16_u32(veorq_u32(d, a)))); \
+	c = vaddq_u32(c, d); b = veorq_u32(b, c); b = ROTATE_WORDS(b, 12); \
+	a = vaddq_u32(a, b); d = veorq_u32(d, a); d = ROTATE_WORDS(d, 8); \
+	c = vaddq_u32(c, d); b = veorq_u32(b, c); b = ROTATE_WORDS(b, 7)
+
+/// Four blocks of keystream, for the counter and the three after it.
+static void chachaBlocks(const uint32_t *state, uint32_t counter, uint8_t *stream)
+{
+	static const uint32_t steps[4] = { 0, 1, 2, 3 };
+	uint32x4_t start[16];
+	uint32x4_t x[16];
+
+	for (int i = 0; i < 16; i++) start[i] = vdupq_n_u32(state[i]);
+	start[12] = vaddq_u32(vdupq_n_u32(counter), vld1q_u32(steps));
+	memcpy(x, start, sizeof(x));
+	for (int round = 0; round < 10; round++) {
+		QUARTER(x[0], x[4], x[8], x[12]);
+		QUARTER(x[1], x[5], x[9], x[13]);
+		QUARTER(x[2], x[6], x[10], x[14]);
+		QUARTER(x[3], x[7], x[11], x[15]);
+		QUARTER(x[0], x[5], x[10], x[15]);
+		QUARTER(x[1], x[6], x[11], x[12]);
+		QUARTER(x[2], x[7], x[8], x[13]);
+		QUARTER(x[3], x[4], x[9], x[14]);
+	}
+	/* x[i] holds word i of all four blocks. */
+	for (int i = 0; i < 16; i += 4) {
+		uint32x4x2_t low = vzipq_u32(vaddq_u32(x[i], start[i]), vaddq_u32(x[i + 2], start[i + 2]));
+		uint32x4x2_t high = vzipq_u32(vaddq_u32(x[i + 1], start[i + 1]), vaddq_u32(x[i + 3], start[i + 3]));
+		uint32x4x2_t first = vzipq_u32(low.val[0], high.val[0]);
+		uint32x4x2_t last = vzipq_u32(low.val[1], high.val[1]);
+
+		vst1q_u8(stream + (4 * i), vreinterpretq_u8_u32(first.val[0]));
+		vst1q_u8(stream + 64 + (4 * i), vreinterpretq_u8_u32(first.val[1]));
+		vst1q_u8(stream + 128 + (4 * i), vreinterpretq_u8_u32(last.val[0]));
+		vst1q_u8(stream + 192 + (4 * i), vreinterpretq_u8_u32(last.val[1]));
+	}
+	wipe(start, sizeof(start));
+	wipe(x, sizeof(x));
+}
+
+/// void chaCha20Blocks(int[] state, int counter, byte[] in, int inOffset, int blocks, byte[] out, int outOffset)
+JNIEXPORT void JNICALL
+Java_com_sun_crypto_provider_ChaCha20Cipher_chaCha20Blocks(JNIEnv *env, jclass type, jintArray state, jint counter,
+	jbyteArray in, jint inOffset, jint blocks, jbyteArray out, jint outOffset)
+{
+	/* The constant words; Java's state has them too, but its block function did not read them. */
+	uint32_t start[16];
+	uint8_t stream[256];
+	uint8_t *from = NULL;
+	uint8_t *to;
+
+	(void)type;
+	(*env)->GetIntArrayRegion(env, state, 0, 16, (jint *)start);
+	start[0] = 0x61707865;
+	start[1] = 0x3320646e;
+	start[2] = 0x79622d32;
+	start[3] = 0x6b206574;
+	to = LOCK(out);
+	if (NULL != in) from = LOCK(in);
+	if ((NULL != to) && ((NULL == in) || (NULL != from))) {
+		uint32_t next = (uint32_t)counter;
+		const uint8_t *source = from + ((NULL != in) ? inOffset : 0);
+		uint8_t *target = to + outOffset;
+
+		for (int left = blocks * 64; left > 0; left -= 256, next += 4) {
+			int count = (left < 256) ? left : 256;
+
+			chachaBlocks(start, next, stream);
+			for (int i = 0; i < count; i += 16) {
+				uint8x16_t piece = vld1q_u8(stream + i);
+				vst1q_u8(target + i, (NULL != in) ? veorq_u8(piece, vld1q_u8(source + i)) : piece);
+			}
+			source += (NULL != in) ? count : 0;
+			target += count;
+		}
+	}
+	if (NULL != from) UNLOCK(in, from, JNI_ABORT);
+	if (NULL != to) UNLOCK(out, to, 0);
+	wipe(start, sizeof(start));
+	wipe(stream, sizeof(stream));
+}
+
+/// h = (h + block + 2^128 * top) * r mod 2^130 - 5, not fully reduced.
+INLINE void polyBlock(uint64_t h[3], const uint64_t r[2], const uint8_t *block, uint64_t top)
+{
+	uint64_t s1 = r[1] + (r[1] >> 2); /* r1 is a multiple of 4: r1 * 2^128 = 5 * r1 / 4 */
+	uint64_t m[2];
+	u128 low;
+	u128 high;
+	uint64_t carry;
+
+	memcpy(m, block, 16);
+	low = (u128)h[0] + m[0];
+	h[0] = (uint64_t)low;
+	low = (u128)h[1] + m[1] + (uint64_t)(low >> 64);
+	h[1] = (uint64_t)low;
+	h[2] += (uint64_t)(low >> 64) + top;
+
+	low = ((u128)h[0] * r[0]) + ((u128)h[1] * s1);
+	high = ((u128)h[0] * r[1]) + ((u128)h[1] * r[0]) + (h[2] * s1) + (uint64_t)(low >> 64);
+	h[2] = (h[2] * r[0]) + (uint64_t)(high >> 64);
+
+	carry = (h[2] >> 2) + (h[2] & ~(uint64_t)3); /* what is above 2^130, times 5 */
+	h[2] &= 3;
+	low = (u128)(uint64_t)low + carry;
+	h[0] = (uint64_t)low;
+	low = (u128)(uint64_t)high + (uint64_t)(low >> 64);
+	h[1] = (uint64_t)low;
+	h[2] += (uint64_t)(low >> 64);
+}
+
+INLINE void polyKey(JNIEnv *env, jbyteArray key, uint64_t words[4])
+{
+	(*env)->GetByteArrayRegion(env, key, 0, 32, (jbyte *)words);
+	words[0] &= 0x0ffffffc0fffffff;
+	words[1] &= 0x0ffffffc0ffffffc;
+}
+
+/// void processBlocks(byte[] data, int offset, int blocks, byte[] key, long[] accumulator)
+JNIEXPORT void JNICALL
+Java_com_sun_crypto_provider_Poly1305_processBlocks(JNIEnv *env, jclass type, jbyteArray data, jint offset, jint blocks,
+	jbyteArray key, jlongArray accumulator)
+{
+	uint64_t words[4];
+	uint64_t h[3];
+	uint8_t *bytes;
+
+	(void)type;
+	polyKey(env, key, words);
+	(*env)->GetLongArrayRegion(env, accumulator, 0, 3, (jlong *)h);
+	bytes = LOCK(data);
+	if (NULL != bytes) {
+		for (int i = 0; i < blocks; i++) polyBlock(h, words, bytes + offset + (16 * (size_t)i), 1);
+		UNLOCK(data, bytes, JNI_ABORT);
+	}
+	(*env)->SetLongArrayRegion(env, accumulator, 0, 3, (const jlong *)h);
+	wipe(words, sizeof(words));
+}
+
+/// void finish(byte[] rest, int length, byte[] key, long[] accumulator, byte[] tag)
+JNIEXPORT void JNICALL
+Java_com_sun_crypto_provider_Poly1305_finish(JNIEnv *env, jclass type, jbyteArray rest, jint length, jbyteArray key,
+	jlongArray accumulator, jbyteArray tag)
+{
+	uint64_t words[4];
+	uint64_t h[3];
+	uint64_t g[2];
+	uint64_t above;
+	uint64_t keep;
+	u128 sum;
+
+	(void)type;
+	polyKey(env, key, words);
+	(*env)->GetLongArrayRegion(env, accumulator, 0, 3, (jlong *)h);
+	if (length > 0) {
+		uint8_t block[17] = { 0 };
+
+		(*env)->GetByteArrayRegion(env, rest, 0, length, (jbyte *)block);
+		block[length] = 1;
+		polyBlock(h, words, block, 0);
+	}
+	/* Subtract the prime (add 5 and drop 2^130) if that does not go below zero. */
+	sum = (u128)h[0] + 5;
+	g[0] = (uint64_t)sum;
+	sum = (u128)h[1] + (uint64_t)(sum >> 64);
+	g[1] = (uint64_t)sum;
+	above = (h[2] + (uint64_t)(sum >> 64)) >> 2;
+	keep = above - 1; /* all ones if h was below the prime */
+	h[0] = (h[0] & keep) | (g[0] & ~keep);
+	h[1] = (h[1] & keep) | (g[1] & ~keep);
+
+	sum = (u128)h[0] + words[2];
+	h[0] = (uint64_t)sum;
+	h[1] += words[3] + (uint64_t)(sum >> 64);
+	(*env)->SetByteArrayRegion(env, tag, 0, 16, (const jbyte *)h);
+	wipe(words, sizeof(words));
 }
 
 /* ---- Hashes ---------------------------------------------------------------------------------- */
