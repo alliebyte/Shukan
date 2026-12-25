@@ -354,6 +354,13 @@ struct LocalLibraryTests {
         #expect(try await library.importItems([other.url.appending(path: "Inbox")], series: "").skipped == 1)
     }
 
+    @Test func aFailedImportLeavesNothing() async throws {
+        let home = try Scratch(), other = try Scratch()
+        let result = try await library(home).importItems([other.url.appending(path: "gone.cbz")], series: "New")
+        #expect(result.failed == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.url.path).isEmpty)
+    }
+
     @Test func suggestsASeriesName() {
         #expect(LocalLibrary.suggestedSeries(for: ["Example v01.cbz", "Example v02.cbz"]) == "Example")
         #expect(LocalLibrary.suggestedSeries(for: ["Example - Chapter 9.cbz", "Example - Chapter 10.cbz"]) == "Example")

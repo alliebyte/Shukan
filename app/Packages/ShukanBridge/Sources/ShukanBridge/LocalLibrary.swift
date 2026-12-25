@@ -245,7 +245,6 @@ public actor LocalLibrary {
         // Copied under a hidden name first, so a half-finished copy never shows up as a chapter.
         let partial = root.appending(path: ".import-\(UUID().uuidString)")
         defer { try? files.removeItem(at: partial) }
-        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Coordinated, so a file from iCloud Drive or another provider is downloaded first.
         var coordination: NSError?
         var copying: Result<Void, any Error> = .failure(Failure.missing)
@@ -266,6 +265,7 @@ public actor LocalLibrary {
         }
         if let coordination { throw coordination }
         try copying.get()
+        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try files.moveItem(at: partial, to: destination)
     }
 
