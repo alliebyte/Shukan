@@ -51,5 +51,9 @@ for f in J9TraceFormat.dat OMRTraceFormat.dat; do
   cp "$JDK_SRC/build/$HOST_CONF/images/jdk/lib/$f" "$OUT/lib/$f"
 done
 
+# The VM's messages in 17 languages. It picks one by the C locale, which is always "C" in an iPhone app,
+# so only the English ones (java.properties) are ever read there.
+rm -f "$OUT"/lib/java_*.properties
+
 echo "== runtime image: $(du -sh "$OUT" | cut -f1) in $OUT"
 du -sh "$OUT"/lib/modules "$OUT"/lib/security "$OUT"/lib/tzdb.dat 2>/dev/null | sed "s|$OUT/||"

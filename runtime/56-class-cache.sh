@@ -16,7 +16,7 @@
 . "$(dirname "$0")/env.sh"
 
 OUT="$SHARED_RUNTIME_OUT"
-CACHE_SIZE=20m
+CACHE_SIZE=17m
 CACHES="$OUT/host/classes"
 [ -d "$OUT/mac-jre" ] || { echo "run 45-make-jre.sh first" >&2; exit 1; }
 [ -f "$OUT/selftest.jar" ] || { echo "run 50-build-selftest.sh first" >&2; exit 1; }

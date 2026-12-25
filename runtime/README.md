@@ -19,7 +19,7 @@ Run `runtime/build-all.sh` from the repo root (both SDKs; pass `IOS_SDKS=iphoneo
 | `45-make-jre.sh` | `jlink` class library (`build/ios-runtime/jre/`, ~38 MB) |
 | `50-build-selftest.sh` | Build & run `tests/SelfTest.java` on Mac → `build/ios-runtime/selftest.jar` |
 | `55-stage-host.sh` | Build `../host` jars → `build/ios-runtime/host/` + `host-source.stamp`, then run step 56 |
-| `56-class-cache.sh` | Fill the class cache by running the host's offline tests on the Mac VM → `build/ios-runtime/host/classes/` (20 MB) + `class-cache.stamp` |
+| `56-class-cache.sh` | Fill the class cache by running the host's offline tests on the Mac VM → `build/ios-runtime/host/classes/` (17 MB) + `class-cache.stamp` |
 | `60-fetch-bundled-extensions.sh` | Fetch pinned bundled extensions (`app/BundledExtensions.lock`) → `build/bundled-extensions/` |
 
 Steps 30/35 automatically relocate absolute paths if the checkout moved (`relocate_host_file` in `env.sh`).
