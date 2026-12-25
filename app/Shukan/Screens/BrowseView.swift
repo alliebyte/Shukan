@@ -2,7 +2,7 @@
 //  BrowseView.swift
 //  Shukan
 //
-//  The Browse tab: the sources of the installed extensions, grouped by language. Each
+//  The Browse tab: Local Files, then the sources of the installed extensions, grouped by language. Each
 //  extension is loaded on its own (BrowseModel), so a broken or missing one shows its own
 //  message with a way forward and never blocks the others. The Languages button switches
 //  languages' sources on and off; English, Japanese, the device's languages and
@@ -12,23 +12,46 @@
 
 import ShukanBridge
 import ShukanExtensions
+import SwiftData
 import SwiftUI
 
 struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
+    @Environment(ImportInbox.self) private var imports
+    @State private var path = NavigationPath()
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @AppStorage(ExtensionSettings.sourceLanguagesKey) private var storedSourceLanguages = ""
     @AppStorage(ExtensionSettings.alwaysShowGuidesKey) private var alwaysShowGuides = false
     @State private var browse: BrowseModel?
     @State private var showingExtensions = false
+    @State private var showingLanguages = false
     @State private var settingsRow: SourceRow?
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
+                if let browse, showsAddSourceGuide(browse) {
+                    Section { AddSourceGuide() }
+                }
+                Section("Your files") {
+                    NavigationLink(value: LocalFilesRoute()) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Local Files")
+                            Text("CBZ, ZIP and image folders")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
                 if let browse {
-                    if showsAddSourceGuide(browse) {
-                        Section { AddSourceGuide() }
+                    if browse.sections.isEmpty, browse.problems.isEmpty {
+                        // In the list, so it never covers Local Files.
+                        Section {
+                            emptyState(browse)
+                                .frame(maxWidth: .infinity)
+                                .listRowBackground(Color.clear)
+                        }
                     }
                     ForEach(browse.sections, id: \.language) { section in
                         Section(section.title) {
@@ -61,7 +84,6 @@ struct BrowseView: View {
                     }
                 }
             }
-            .overlay { emptyState }
             .mainScreen("Browse")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -86,8 +108,14 @@ struct BrowseView: View {
             .navigationDestination(isPresented: $showingExtensions) {
                 ExtensionsView()
             }
+            .navigationDestination(isPresented: $showingLanguages) {
+                if let browse { SourceLanguagesView(browse: browse) }
+            }
             .navigationDestination(for: SourceRow.self) { row in
                 SourceView(row: row)
+            }
+            .navigationDestination(for: LocalFilesRoute.self) { _ in
+                LocalFilesView()
             }
             .sheet(item: $settingsRow) { row in
                 SourceSettingsView(source: row.source)
@@ -103,6 +131,14 @@ struct BrowseView: View {
             applyLanguageFilter()
             await extensions.loadSaved()
             sync()
+        }
+        .onChange(of: imports.incomingFiles, initial: true) { _, files in
+            // Local Files takes them once it is on screen. During an import it already is, and
+            // going there again would close the import's sheet.
+            guard !files.isEmpty, imports.importing == nil else { return }
+            showingExtensions = false
+            showingLanguages = false
+            path = NavigationPath([LocalFilesRoute()])
         }
         .onChange(of: extensions.installed) { sync() }
         .onChange(of: extensions.missingJars) { sync() }
@@ -161,64 +197,58 @@ struct BrowseView: View {
     }
 
     @ViewBuilder
-    private var emptyState: some View {
-        if let browse, browse.sections.isEmpty, browse.problems.isEmpty {
-            // Languages before adult content: loaded sources hidden only by language can be
-            // switched back on, so that remedy is offered even if a hidden adult extension
-            // is also installed (see SourceListEmptyReason).
-            switch SourceListEmptyReason.resolve(
-                installedCount: extensions.installed.count,
-                isLoading: browse.isLoading,
-                showAdult: showAdult,
-                hasAdultInstalled: extensions.installed.contains(where: { $0.contentWarning.isAdult }),
-                hiddenByLanguageCount: browse.hiddenByLanguageCount
-            ) {
-            case .noInstalledExtensions:
-                if extensions.isPreparingBundled {
-                    ProgressView("Setting up sources…")
-                } else {
-                    ContentUnavailableView {
-                        Label("No sources yet", systemImage: "globe")
-                    } description: {
-                        Text("Install extensions to get sources.")
-                    } actions: {
-                        Button("Extensions") { showingExtensions = true }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
-            case .loading:
-                ProgressView("Loading sources…")
-            case .languagesHidden:
-                ContentUnavailableView {
-                    Label("No sources to show", systemImage: "globe")
-                } description: {
-                    Text("All your installed sources are in languages that are switched off. Choose more in Languages.")
-                } actions: {
-                    NavigationLink {
-                        SourceLanguagesView(browse: browse)
-                    } label: {
-                        Text("Languages")
-                    }
-                    .buttonStyle(.bordered)
-                }
-            case .adultContentHidden:
-                ContentUnavailableView {
-                    Label("No sources to show", systemImage: "globe")
-                } description: {
-                    Text("Your installed extensions have adult content, which is hidden. You can show it in Settings › Extensions.")
-                } actions: {
-                    Button("Extensions") { showingExtensions = true }
-                        .buttonStyle(.bordered)
-                }
-            case .noSourcesOffered:
+    private func emptyState(_ browse: BrowseModel) -> some View {
+        // Languages before adult content: loaded sources hidden only by language can be
+        // switched back on, so that remedy is offered even if a hidden adult extension
+        // is also installed (see SourceListEmptyReason).
+        switch SourceListEmptyReason.resolve(
+            installedCount: extensions.installed.count,
+            isLoading: browse.isLoading,
+            showAdult: showAdult,
+            hasAdultInstalled: extensions.installed.contains(where: { $0.contentWarning.isAdult }),
+            hiddenByLanguageCount: browse.hiddenByLanguageCount
+        ) {
+        case .noInstalledExtensions:
+            if extensions.isPreparingBundled {
+                ProgressView("Setting up sources…")
+            } else {
                 ContentUnavailableView {
                     Label("No sources yet", systemImage: "globe")
                 } description: {
-                    Text("Your extensions offered no sources Browse can show. Open Extensions to check them.")
+                    Text("Install extensions to get sources.")
                 } actions: {
                     Button("Extensions") { showingExtensions = true }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                 }
+            }
+        case .loading:
+            ProgressView("Loading sources…")
+        case .languagesHidden:
+            ContentUnavailableView {
+                Label("No sources to show", systemImage: "globe")
+            } description: {
+                Text("All your installed sources are in languages that are switched off. Choose more in Languages.")
+            } actions: {
+                Button("Languages") { showingLanguages = true }
+                    .buttonStyle(.bordered)
+            }
+        case .adultContentHidden:
+            ContentUnavailableView {
+                Label("No sources to show", systemImage: "globe")
+            } description: {
+                Text("Your installed extensions have adult content, which is hidden. You can show it in Settings › Extensions.")
+            } actions: {
+                Button("Extensions") { showingExtensions = true }
+                    .buttonStyle(.bordered)
+            }
+        case .noSourcesOffered:
+            ContentUnavailableView {
+                Label("No sources yet", systemImage: "globe")
+            } description: {
+                Text("Your extensions offered no sources Browse can show. Open Extensions to check them.")
+            } actions: {
+                Button("Extensions") { showingExtensions = true }
+                    .buttonStyle(.bordered)
             }
         }
     }
@@ -237,8 +267,12 @@ private struct AddSourceGuide: View {
 }
 
 #Preview {
+    let library = try! LibraryStore(folder: URL.temporaryDirectory.appending(path: UUID().uuidString))
     BrowseView()
-        .environment(ExtensionsModel.live())
+        .environment(ImportInbox())
+        .environment(library)
+        .environment(library.extensions)
+        .modelContainer(library.database)
 }
 
 extension BrowseModel {

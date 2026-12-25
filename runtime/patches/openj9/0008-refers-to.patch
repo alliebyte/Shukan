@@ -1,0 +1,18 @@
+Reference.refersTo was a JNI function that compares a field. ThreadLocal calls it for every get.
+In Java it does the same without the detour.
+
+diff --git a/jcl/src/java.base/share/classes/java/lang/ref/Reference.java b/jcl/src/java.base/share/classes/java/lang/ref/Reference.java
+index ea59f71..155d2e2 100644
+--- a/jcl/src/java.base/share/classes/java/lang/ref/Reference.java
++++ b/jcl/src/java.base/share/classes/java/lang/ref/Reference.java
+@@ -305,7 +305,9 @@ public abstract sealed class Reference<T> extends Object permits PhantomReferenc
+ 	 * @return true if this object refers to {@code target}
+ 	 * @since 16
+ 	 */
+-	public final native boolean refersTo(T target);
++	public final boolean refersTo(T target) {
++		return referent == target;
++	}
+ 
+ 	/*[ENDIF] JAVA_SPEC_VERSION >= 16 */
+ }

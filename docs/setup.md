@@ -26,6 +26,7 @@ How to set up a macOS machine (Apple Silicon) to build and test 週刊 Shūkan.
 
 - Sign in to Xcode (`Settings › Accounts`) with your Apple Developer account.
 - For builds on a physical device, create `app/Signing.local.xcconfig` (gitignored) containing your own team, for example `DEVELOPMENT_TEAM = ABCDE12345`. `app/Signing.xcconfig` includes it if present. Never commit a team ID. Simulator builds need no team.
+- Local Files uses iCloud Drive, in the container `iCloud.<bundle identifier>`. With your own bundle identifier, change the container name under `NSUbiquitousContainers` in `app/Shukan-Info.plist` too. Free Apple accounts cannot sign apps that use iCloud: add `SHUKAN_ENTITLEMENTS =` to `Signing.local.xcconfig`, and Local Files keeps to the folder on the device.
 - Automatic signing creates Development certificates; TestFlight / App Store uploads require a valid Apple Distribution certificate in your keychain.
 - **Physical devices:** Pair and trust the Mac; enable Developer Mode on the device. Devices lock during multi-minute builds and refuse `devicectl ... process launch` while locked — unlock the device before launching from the CLI.
 
@@ -34,7 +35,7 @@ How to set up a macOS machine (Apple Silicon) to build and test 週刊 Shūkan.
 App and Simulator builds link static archives from `build/ios-runtime/` (device) and `build/ios-runtime-iphonesimulator/` (Simulator), both gitignored.
 
 - **Fresh checkout (first time):** Run `runtime/build-all.sh` (fetches ~1 GB of OpenJ9/OpenJDK/OMR sources into `vendor/` and builds both `iphoneos` and `iphonesimulator` runtimes; takes a while). To build only one SDK, pass `IOS_SDKS=iphoneos` or `IOS_SDKS=iphonesimulator`.
-- **Host-only changes:** If `build/ios-runtime/` already exists, run only `runtime/55-stage-host.sh` to rebuild and restage the Kotlin host jars.
+- **Host-only changes:** If `build/ios-runtime/` already exists, run only `runtime/55-stage-host.sh` to rebuild and restage the Kotlin host jars and their class cache.
 - **Pure Swift package or Kotlin host work:** `swift test` and `host/contract-tests.sh` (HotSpot) work without building `runtime/`.
 
 ## 4. Verify the Setup

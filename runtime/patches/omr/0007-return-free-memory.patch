@@ -1,0 +1,48 @@
+Give free heap memory back to the system. On Apple systems madvise(MADV_DONTNEED) leaves the
+pages in the footprint of the process, so new empty pages replace them. With
+-XX:+IdleTuningGcOnIdle a System.gc() also returns the free pages of the heap, as the VM's own
+idle collection does; that one only runs with the JIT.
+
+diff --git a/gc/base/MemorySubSpace.cpp b/gc/base/MemorySubSpace.cpp
+index 2f59193..c0d6e86 100644
+--- a/gc/base/MemorySubSpace.cpp
++++ b/gc/base/MemorySubSpace.cpp
+@@ -939,7 +939,7 @@ MM_MemorySubSpace::systemGarbageCollect(MM_EnvironmentBase* env, uint32_t gcCode
+ 
+ 		if (isCheckpointGC
+ #if defined(OMR_GC_IDLE_HEAP_MANAGER)
+-		|| ((J9MMCONSTANT_EXPLICIT_GC_IDLE_GC == gcCode) && (_extensions->gcOnIdle))
++		|| (((J9MMCONSTANT_EXPLICIT_GC_IDLE_GC == gcCode) || (J9MMCONSTANT_EXPLICIT_GC_SYSTEM_GC == gcCode)) && (_extensions->gcOnIdle))
+ #endif
+ 		) {
+ 			OMRPORT_ACCESS_FROM_ENVIRONMENT(env);
+@@ -947,7 +947,7 @@ MM_MemorySubSpace::systemGarbageCollect(MM_EnvironmentBase* env, uint32_t gcCode
+ 
+ 			uintptr_t releaseMemoryType = MEMORY_TYPE_OLD;
+ 
+-			if (isCheckpointGC) {
++			if (isCheckpointGC || (J9MMCONSTANT_EXPLICIT_GC_SYSTEM_GC == gcCode)) {
+ 				releaseMemoryType |= MEMORY_TYPE_NEW;
+ 			}
+ 
+diff --git a/port/osx/omrvmem.c b/port/osx/omrvmem.c
+index 5b467cc..05ecf00 100644
+--- a/port/osx/omrvmem.c
++++ b/port/osx/omrvmem.c
+@@ -246,8 +246,14 @@ omrvmem_decommit_memory(struct OMRPortLibrary *portLibrary, void *address, uintp
+ 			ASSERT_VALUE_IS_PAGE_SIZE_ALIGNED(byteAmount, identifier->pageSize);
+ 
+ 			if (0 < byteAmount) {
+-				if (OMRPORT_VMEM_RESERVE_USED_MMAP == identifier->allocator) {
+-					result  = (intptr_t)madvise((void *)address, (size_t) byteAmount, MADV_DONTNEED);
++				if (OMR_ARE_ANY_BITS_SET(identifier->mode, OMRPORT_VMEM_MEMORY_MODE_EXECUTE | OMRPORT_VMEM_MEMORY_MODE_SHARE_FILE_OPEN)) {
++					result = (intptr_t)madvise((void *)address, (size_t) byteAmount, MADV_DONTNEED);
++				} else if (OMRPORT_VMEM_RESERVE_USED_MMAP == identifier->allocator) {
++					/* Here MADV_DONTNEED would leave the pages in the footprint of the process.
++					 * New empty pages in the same place really give the old ones back.
++					 */
++					void *fresh = mmap(address, (size_t)byteAmount, get_protectionBits(identifier->mode), MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0);
++					result = (MAP_FAILED == fresh) ? -1 : 0;
+ 				} else {
+ 					/* OSX cannot use shmat/shmget to allocate large parges. It uses mmap to allocate superpages. */
+ 					result = -1;

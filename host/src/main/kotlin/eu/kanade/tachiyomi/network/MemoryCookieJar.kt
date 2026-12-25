@@ -36,7 +36,8 @@ class MemoryCookieJar : CookieJar {
 
         cache.removeAll(cookiesToRemove)
 
-        return validCookies.toList().map(WrappedCookie::unwrap)
+        // The most specific path first, as browsers send them: many servers read only the first of a name.
+        return validCookies.map(WrappedCookie::unwrap).sortedByDescending { it.path.length }
     }
 
     override fun saveFromResponse(
@@ -51,10 +52,12 @@ class MemoryCookieJar : CookieJar {
     fun addAll(cookies: List<Cookie>) {
         if (cookies.isEmpty()) return
         synchronized(this) {
-            val cookiesToAdd = cookies.map { WrappedCookie.wrap(it) }
-            cache.removeAll(cookiesToAdd)
-            // A cookie that arrives already expired deletes the one it names, as in a browser.
-            cache.addAll(cookiesToAdd.filterNot { it.isExpired() })
+            // One by one, so of two with the same name in one answer the later counts.
+            for (cookie in cookies.map { WrappedCookie.wrap(it) }) {
+                cache.remove(cookie)
+                // A cookie that arrives already expired deletes the one it names, as in a browser.
+                if (!cookie.isExpired()) cache.add(cookie)
+            }
         }
         onChange?.invoke()
     }
@@ -108,13 +111,14 @@ class WrappedCookie private constructor(
 
     fun matches(url: HttpUrl) = cookie.matches(url)
 
+    // What tells cookies apart in a browser. Not the Secure flag: a site that sets or deletes its cookie
+    // with another flag means the same cookie.
     override fun equals(other: Any?): Boolean {
         if (other !is WrappedCookie) return false
 
         return other.cookie.name == cookie.name &&
             other.cookie.domain == cookie.domain &&
             other.cookie.path == cookie.path &&
-            other.cookie.secure == cookie.secure &&
             other.cookie.hostOnly == cookie.hostOnly
     }
 
@@ -123,7 +127,6 @@ class WrappedCookie private constructor(
         hash = 31 * hash + cookie.name.hashCode()
         hash = 31 * hash + cookie.domain.hashCode()
         hash = 31 * hash + cookie.path.hashCode()
-        hash = 31 * hash + if (cookie.secure) 0 else 1
         hash = 31 * hash + if (cookie.hostOnly) 0 else 1
         return hash
     }

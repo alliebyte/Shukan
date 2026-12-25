@@ -28,13 +28,13 @@ typedef struct {
 	CGFloat letterSpacing;
 } TextShape;
 
-static CTFontRef createPlainFont(JNIEnv *env, jstring family, jstring path, jint style, CGFloat size);
+static CTFontRef createPlainFont(JNIEnv *env, jstring family, jobject file, jint style, CGFloat size);
 
 /// The font with the paint's horizontal scale and skew in its matrix (Android's skew is x += skewX * y
 /// with y down; a font matrix works with y up, hence the sign).
-static CTFontRef createFont(JNIEnv *env, jstring family, jstring path, jint style, CGFloat size, TextShape shape)
+static CTFontRef createFont(JNIEnv *env, jstring family, jobject file, jint style, CGFloat size, TextShape shape)
 {
-	CTFontRef font = createPlainFont(env, family, path, style, size);
+	CTFontRef font = createPlainFont(env, family, file, style, size);
 
 	if ((NULL != font) && ((1 != shape.scaleX) || (0 != shape.skewX))) {
 		CGAffineTransform matrix = CGAffineTransformMake(shape.scaleX, 0, -shape.skewX, 1, 0, 0);
@@ -48,7 +48,7 @@ static CTFontRef createFont(JNIEnv *env, jstring family, jstring path, jint styl
 	return font;
 }
 
-static CTFontRef createPlainFont(JNIEnv *env, jstring family, jstring path, jint style, CGFloat size)
+static CTFontRef createPlainFont(JNIEnv *env, jstring family, jobject file, jint style, CGFloat size)
 {
 	CTFontRef font = NULL;
 	CTFontSymbolicTraits traits = 0;
@@ -56,19 +56,12 @@ static CTFontRef createPlainFont(JNIEnv *env, jstring family, jstring path, jint
 	if (size <= 0) {
 		size = 12;
 	}
-	if (NULL != path) {
-		const char *file = (*env)->GetStringUTFChars(env, path, NULL);
-		if (NULL != file) {
-			CGDataProviderRef provider = CGDataProviderCreateWithFilename(file);
-			if (NULL != provider) {
-				CGFontRef graphicsFont = CGFontCreateWithDataProvider(provider);
-				if (NULL != graphicsFont) {
-					font = CTFontCreateWithGraphicsFont(graphicsFont, size, NULL, NULL);
-					CGFontRelease(graphicsFont);
-				}
-				CGDataProviderRelease(provider);
-			}
-			(*env)->ReleaseStringUTFChars(env, path, file);
+	if (NULL != file) {
+		jfieldID field = (*env)->GetFieldID(env, (*env)->GetObjectClass(env, file), "font", "J");
+		CGFontRef graphicsFont = (NULL != field) ? (CGFontRef)(intptr_t)(*env)->GetLongField(env, file, field) : NULL;
+
+		if (NULL != graphicsFont) {
+			font = CTFontCreateWithGraphicsFont(graphicsFont, size, NULL, NULL);
 		}
 	}
 	if ((NULL == font) && (NULL != family)) {
@@ -157,20 +150,48 @@ static void throwJava(JNIEnv *env, const char *className, const char *message)
 	}
 }
 
-/// Natives.textMeasure(String text, String family, String path, int style, float size, float[] out)
-static void textMeasure(JNIEnv *env, jclass unused, jstring text, jstring family, jstring path, jint style,
+/// Natives.fontOpen(String path) -> CGFontRef
+static jlong fontOpen(JNIEnv *env, jclass unused, jstring path)
+{
+	const char *file = (NULL != path) ? (*env)->GetStringUTFChars(env, path, NULL) : NULL;
+	CGDataProviderRef provider;
+	CGFontRef font = NULL;
+
+	(void)unused;
+	if (NULL == file) {
+		return 0;
+	}
+	provider = CGDataProviderCreateWithFilename(file);
+	(*env)->ReleaseStringUTFChars(env, path, file);
+	if (NULL != provider) {
+		font = CGFontCreateWithDataProvider(provider);
+		CGDataProviderRelease(provider);
+	}
+	return (jlong)(intptr_t)font;
+}
+
+/// Natives.fontClose(long font)
+static void fontClose(JNIEnv *env, jclass unused, jlong font)
+{
+	(void)env;
+	(void)unused;
+	CGFontRelease((CGFontRef)(intptr_t)font);
+}
+
+/// Natives.textMeasure(String text, String family, FontFile file, int style, float size, ..., float[] out)
+static void textMeasure(JNIEnv *env, jclass unused, jstring text, jstring family, jobject file, jint style,
                         jfloat size, jfloat scaleX, jfloat skewX, jfloat letterSpacing, jfloatArray outArray)
 {
-	jfloat out[6] = { 0 };
+	jfloat out[10] = { 0 };
 	TextShape shape = { scaleX, skewX, letterSpacing };
 	CTFontRef font;
 
 	(void)unused;
-	if ((NULL == text) || (NULL == outArray) || ((*env)->GetArrayLength(env, outArray) < 6)) {
+	if ((NULL == text) || (NULL == outArray) || ((*env)->GetArrayLength(env, outArray) < 10)) {
 		throwJava(env, "java/lang/IllegalArgumentException", "textMeasure");
 		return;
 	}
-	font = createFont(env, family, path, style, size, shape);
+	font = createFont(env, family, file, style, size, shape);
 	if (NULL == font) {
 		throwJava(env, "java/lang/RuntimeException", "no font");
 		return;
@@ -192,18 +213,27 @@ static void textMeasure(JNIEnv *env, jclass unused, jstring text, jstring family
 		if (NULL != string) {
 			CTLineRef line = CTLineCreateWithAttributedString(string);
 			if (NULL != line) {
+				CGRect ink = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+
 				out[0] = (jfloat)CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+				if (!CGRectIsEmpty(ink) && !CGRectIsInfinite(ink)) {
+					/* Left, top, right, bottom, with y down. */
+					out[6] = (jfloat)CGRectGetMinX(ink);
+					out[7] = (jfloat)-CGRectGetMaxY(ink);
+					out[8] = (jfloat)CGRectGetMaxX(ink);
+					out[9] = (jfloat)-CGRectGetMinY(ink);
+				}
 				CFRelease(line);
 			}
 			CFRelease(string);
 		}
 	}
 	CFRelease(font);
-	(*env)->SetFloatArrayRegion(env, outArray, 0, 6, out);
+	(*env)->SetFloatArrayRegion(env, outArray, 0, 10, out);
 }
 
-/// Natives.textBreak(String text, String family, String path, int style, float size, float width) -> int[]
-static jintArray textBreak(JNIEnv *env, jclass unused, jstring text, jstring family, jstring path, jint style,
+/// Natives.textBreak(String text, String family, FontFile file, int style, float size, float width) -> int[]
+static jintArray textBreak(JNIEnv *env, jclass unused, jstring text, jstring family, jobject file, jint style,
                            jfloat size, jfloat scaleX, jfloat skewX, jfloat letterSpacing, jfloat width)
 {
 	TextShape shape = { scaleX, skewX, letterSpacing };
@@ -225,7 +255,7 @@ static jintArray textBreak(JNIEnv *env, jclass unused, jstring text, jstring fam
 	if (0 == length) {
 		return (*env)->NewIntArray(env, 0);
 	}
-	font = createFont(env, family, path, style, size, shape);
+	font = createFont(env, family, file, style, size, shape);
 	if (NULL == font) {
 		throwJava(env, "java/lang/RuntimeException", "no font");
 		return NULL;
@@ -264,8 +294,8 @@ static jintArray textBreak(JNIEnv *env, jclass unused, jstring text, jstring fam
 	return result;
 }
 
-/// Natives.textHasGlyph(String text, String family, String path, int style) -> boolean
-static jboolean textHasGlyph(JNIEnv *env, jclass unused, jstring text, jstring family, jstring path, jint style)
+/// Natives.textHasGlyph(String text, String family, FontFile file, int style) -> boolean
+static jboolean textHasGlyph(JNIEnv *env, jclass unused, jstring text, jstring family, jobject file, jint style)
 {
 	CTFontRef font;
 	CTFontRef used = NULL;
@@ -284,7 +314,7 @@ static jboolean textHasGlyph(JNIEnv *env, jclass unused, jstring text, jstring f
 	if (0 == length) {
 		return JNI_FALSE;
 	}
-	font = createPlainFont(env, family, path, style, 12);
+	font = createPlainFont(env, family, file, style, 12);
 	if (NULL == font) {
 		throwJava(env, "java/lang/RuntimeException", "no font");
 		return JNI_FALSE;
@@ -324,7 +354,7 @@ static jboolean textHasGlyph(JNIEnv *env, jclass unused, jstring text, jstring f
 
 /// Natives.textDraw(...): see shukan.host.natives.Natives.
 static void textDraw(JNIEnv *env, jclass unused, jintArray pixelArray, jint bitmapWidth, jint left, jint top,
-                     jint right, jint bottom, jstring text, jstring family, jstring path, jint style, jfloat size,
+                     jint right, jint bottom, jstring text, jstring family, jobject file, jint style, jfloat size,
                      jfloat scaleX, jfloat skewX, jfloat letterSpacing, jint color, jint paintStyle,
                      jfloat strokeWidth, jint join, jboolean antiAlias,
                      jfloat x, jfloat y, jfloatArray matrixArray)
@@ -376,7 +406,7 @@ static void textDraw(JNIEnv *env, jclass unused, jintArray pixelArray, jint bitm
 	}
 
 	/* The skew goes in the text matrix below rather than the font, where it would act after the flip. */
-	font = createFont(env, family, path, style, size, (TextShape){ scaleX, 0, letterSpacing });
+	font = createFont(env, family, file, style, size, (TextShape){ scaleX, 0, letterSpacing });
 	string = (NULL != font) ? createText(env, text, font, shape) : NULL;
 	line = (NULL != string) ? CTLineCreateWithAttributedString(string) : NULL;
 	space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -444,10 +474,12 @@ static void textDraw(JNIEnv *env, jclass unused, jintArray pixelArray, jint bitm
 int shukan_text_register(JNIEnv *env, jclass natives)
 {
 	static const JNINativeMethod methods[] = {
-		{ "textMeasure", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFFF[F)V", (void *)textMeasure },
-		{ "textBreak", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFFFF)[I", (void *)textBreak },
-		{ "textHasGlyph", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Z", (void *)textHasGlyph },
-		{ "textDraw", "([IIIIIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFFFIIFIZFF[F)V", (void *)textDraw },
+		{ "fontOpen", "(Ljava/lang/String;)J", (void *)fontOpen },
+		{ "fontClose", "(J)V", (void *)fontClose },
+		{ "textMeasure", "(Ljava/lang/String;Ljava/lang/String;Lshukan/host/natives/FontFile;IFFFF[F)V", (void *)textMeasure },
+		{ "textBreak", "(Ljava/lang/String;Ljava/lang/String;Lshukan/host/natives/FontFile;IFFFFF)[I", (void *)textBreak },
+		{ "textHasGlyph", "(Ljava/lang/String;Ljava/lang/String;Lshukan/host/natives/FontFile;I)Z", (void *)textHasGlyph },
+		{ "textDraw", "([IIIIIILjava/lang/String;Ljava/lang/String;Lshukan/host/natives/FontFile;IFFFFIIFIZFF[F)V", (void *)textDraw },
 	};
 
 	return (0 == (*env)->RegisterNatives(env, natives, methods, sizeof(methods) / sizeof(methods[0]))) ? 0 : -1;

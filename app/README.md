@@ -31,6 +31,12 @@ Settings → Downloads has two switches, both off at first. **Download New Chapt
 
 The queue runs one chapter at a time. Interrupted work starts over on launch. Failed chapters wait for manual retry. Pages live in backup-excluded `Application Support/Downloads/<UUID>/` and become readable only after every image passes validation. The reader links them into its temporary cache. Removing a series from the library deletes its downloads. Settings → Storage lists downloads by series and chapter (largest first) with swipe and bulk deletion, and clears `Library/Caches`.
 
+## Local Files
+
+Browse → Local Files reads CBZ, ZIP and image folders from Shūkan's folder in the Files app: `Documents` on the device and, when the app is signed with iCloud, the public folder of its iCloud Drive container. A folder is a series; each archive or image folder in it is a chapter. Import copies into the iCloud folder when there is one, and never replaces a file.
+
+`LocalLibrary` and `ZipArchive` (`Packages/ShukanBridge`) read the files, and `LocalSource` answers like an extension's source without starting the VM. A series and its chapters are identified by their path in the folder, so renaming one makes it a new series or chapter.
+
 ## Code Layout
 
 - `Shukan/ShukanJava.c` & `JNIHostTransport.swift` — VM boot, JNI worker pool (`shukan_java_call`), `HostTransport`.
@@ -39,6 +45,7 @@ The queue runs one chapter at a time. Interrupted work starts over on launch. Fa
 - `Packages/ShukanExtensions` — Repo index parsing, extension install/update/remove, host signature verification & on-device APK→jar conversion cache.
 - `Shukan/Screens/` — `RootView` (tabs on iPhone; top bar/sidebar on iPad), `MainScreen`, `SourceView`, `SeriesView`, Settings. (Search tab's bottom bar is custom due to iOS 27 overlap.)
 - `Shukan/Reader/` — RTL, LTR, vertical paged (`ReaderPager`), and webtoon (`ReaderWebtoon`) modes; tap zones, chapter transitions, `PageDecoder` (off-main-thread, ≤12 MP), temp cache in `Caches/shukan-reader/`.
+- `Shukan/Local/` — Local Files: the built-in source, its Browse screen and Import.
 - `Shukan/Web/` — `WebBridge`, `CloudflareSolve`, `HostWebView` (Safari UA), `SiteBrowserView` (persists cookies to `Application Support/host`).
 - `Shukan/HostRuntime.swift` — Process-wide VM/host singleton.
 - `Shukan/Diagnostics/` — Settings › Developer diagnostics (hide/remove before App Store release) & `DebugLaunch.swift`.

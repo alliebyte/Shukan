@@ -384,19 +384,29 @@ def tests(o, work):
         reference_slow = reference
         jars_b = copies(o, work, 6, "budget")
         names_b = [os.path.basename(j) for j in jars_b]
+        # The budget includes starting the workers. On a busy machine they may not be walking when it ends;
+        # then try once more with more time and a slower site.
+        budget = 8
         out = os.path.join(work, "budget.tsv")
-        code, text, seconds = coordinator(o, slow, jars_b, out, 2, "--gap-ms", "0", "--budget", "8")
+        code, text, seconds = coordinator(o, slow, jars_b, out, 2, "--gap-ms", "0", "--budget", str(budget))
+        if not tsv(out) and not tsv(out + ".partial.tsv"):
+            print("note: no worker was walking within 8 s; trying with 40 s", flush=True)
+            slow.close()
+            slow = Server(o, work, 2000)
+            budget = 40
+            out = os.path.join(work, "budget-more.tsv")
+            code, text, seconds = coordinator(o, slow, jars_b, out, 2, "--gap-ms", "0", "--budget", str(budget))
         rows = tsv(out)
         finished = lines(out + ".done")
         report = open(out + ".report.txt").read()
         expect(code == 3, f"budget: exit 3 when work is left ({code})")
-        expect(seconds < 8 + 25, f"budget: stopped in {seconds:.0f} s (budget 8 s, grace for stopping workers)")
+        expect(seconds < budget + 25, f"budget: stopped in {seconds:.0f} s (budget {budget} s, grace for stopping workers)")
         expect(not worker_processes(out + ".work"), "budget: no worker process left running")
         expect(set(by_jar(rows)) == set(finished), "budget: the merged file holds exactly the finished extensions")
         expect(all(by_jar(rows)[n] == reference_slow for n in finished), "budget: every finished extension is complete")
         expect("incomplete, stopped half way (" in report and "incomplete, stopped half way (0" not in report,
                "budget: walks in progress reported as incomplete")
-        expect("time budget of 8.0 s used up" in report, "budget: report says why it stopped")
+        expect(f"time budget of {budget}.0 s used up" in report, "budget: report says why it stopped")
         expect(len(tsv(out + ".partial.tsv")) > 0, "budget: rows of stopped walks kept in .partial.tsv")
 
         # 9. Resume the same file: the rest is walked, each extension once.

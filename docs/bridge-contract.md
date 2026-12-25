@@ -87,10 +87,12 @@ A **response** is exactly one of:
 
 - Calls **may overlap**. The reader preloads several pages at once and the Updates screen will
   refresh several series at once, so one-call-at-a-time is not enough.
-- Each call blocks its worker thread until the answer is ready. Swift wraps that in `async`.
+- Each call blocks its worker thread in the glue until the answer is ready. No thread of the app waits:
+  the glue hands the answer to a function, which resumes the Swift task.
 - `host.cancel {"target": "<id>"}` cancels the call with that `id`. The cancelled call returns
   `error.code = "cancelled"`. Cancelling an unknown or finished `id` is not an error (it returns
-  `{"cancelled": false}`). Swift calls it when a `Task` is cancelled, for example when the user leaves
+  `{"cancelled": false}`). A cancel can overtake a call that still waits for a worker: the host remembers
+  unknown ids, so such a call answers `cancelled` when it arrives. So do not use an id twice. Swift calls it when a `Task` is cancelled, for example when the user leaves
   a screen.
 - Control calls (`host.cancel`) are served by a worker of their own so they never queue behind slow
   calls.
@@ -111,7 +113,8 @@ version 1 needs: a small **pool of worker threads** created by the glue and atta
 call never runs on, or blocks, an ordinary Swift thread), a queue in front of them, and a response
 that is **allocated by the glue and freed by the caller**
 (`shukan_java_call(const char *request, char **response)`), because a chapter list can be hundreds
-of kilobytes. Proposed pool size: **4**, a named constant that M15's measurements can change. The
+of kilobytes. Pool size: **4**, growing to 24 while calls are waiting (a few calls to a site that does
+not answer would otherwise hold up every other source) and back after 20 idle seconds. The
 pool's threads only wait: **extension code runs on the host's own threads with 16 MB stacks**
 (Java code such as Jsoup recurses deeply), so the glue does not need to provide big stacks for it.
 
@@ -316,6 +319,8 @@ honoured.
   it stays and `unloaded` is `false`. Without `retiredJar` the unload is the plain one: whatever jar
   is loaded is unloaded, and any jar may be loaded again. The app retires a jar only after its
   records no longer name it, and gives every installed version its own file name.
+- Calls that are running when their extension is unloaded finish normally. If two loaded extensions
+  have a source with the same id, the one loaded last answers, and the other once that one is unloaded.
 - `extension.load` runs the extension's constructor, so it can fail with `extensionFailed`.
 - APK conversion verifies the APK with Android's signature verifier before translating the DEX.
   The host caches converted jars by the SHA-256 of the APK bytes within the supplied cache directory.
@@ -392,9 +397,12 @@ Mihon does.
 ```
 
 - **The image goes to a file, not through the JSON.** The app names `destination`; the host writes
-  to `destination + ".tmp"` and renames it on success, creating folders as needed, so a half-written
+  to `destination + ".tmp"` (`".1.tmp"` and so on while a cancelled call for the same destination is
+  still ending) and renames it on success, creating folders as needed, so a half-written
   file is never mistaken for an image. Bytes inside JSON would need base64 (a third larger) and extra
   string copies in an interpreter that hashes at about 8 MB/s.
+- A body over 128 MB is refused as `network` (`kind: "other"`): before reading when the server
+  announces its length, otherwise as soon as it passes the limit. No file is left behind.
 - The file is fetched **through the extension's own HTTP client** with its headers and interceptors,
   because some sources un-scramble images in an interceptor. This is the page-image decision of
   2026-10-08 (Java first, behind an interface).
@@ -453,7 +461,7 @@ Mac tests, a VM with no app) the call fails with `cloudflare` as before.
 
 How the host decides (so Swift can rely on it): Mihon's `HttpException` becomes `http`;
 `UnknownHostException`, `SocketTimeoutException`, `ConnectException`, `SSLException` become
-`network`; coroutine cancellation becomes `cancelled`; any other exception thrown from inside
+`network`; a call the app stopped becomes `cancelled` (an extension's own time limit does not); any other exception thrown from inside
 extension code becomes `extensionFailed`; anything thrown by host code itself becomes `internal`.
 With the experimental URLSession transport switched on (M8a, opt-in, see [host/README.md](../host/README.md)) eligible HTTP exchanges through the host's OkHttp client go through URLSession. Its failures are turned into the same exception types first (a timeout into `SocketTimeoutException`, a host not found into `UnknownHostException`, a refused connection into `ConnectException`, a TLS or certificate failure into `SSLException`, anything else into `IOException`), so the codes and kinds above do not depend on the transport. Native network error messages omit URLs and headers. A slow reader can continue using bounded temporary response storage. If that storage fails or exceeds its limit, the bridge reports `network` with `kind: other`, and an incomplete image is discarded. The experimental stage routes unsafe methods, request bodies and incompatible client policies through Java. Early TLS or ATS fallback uses the same Java trust and cleartext policy as the default transport.
 The exact exception type also goes into `exception` so a bug report is useful. For `extensionFailed` and `internal`, `stack` lists the failure and each of its causes as `ClassName: message` lines, each followed by its first eight frames (`  at …`), at most 40 lines; it is for logs and diagnosing extensions, never shown to the reader, and the app must not depend on its content. A missing or broken class (`NoClassDefFoundError` and other `LinkageError`s) is `extensionFailed` even when an I/O wrapper carries it, not `network`.

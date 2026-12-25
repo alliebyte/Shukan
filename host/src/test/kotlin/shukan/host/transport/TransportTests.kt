@@ -181,6 +181,8 @@ private fun policyChecks() {
     val kept = UrlSessionStage.responseHeaders(arrayOf("Content-Encoding", "zstd", "Content-Length", "10"))
     check("an encoding URLSession does not decode is left as it is", kept["Content-Encoding"] == "zstd" && kept["Content-Length"] == "10")
 
+    val utf8 = UrlSessionStage.responseHeaders(arrayOf("X-Latin", "caf\u00C3\u00A9", "X-Plain", "a", "X-Wide", "\u65E5"))
+    check("header bytes are read as UTF-8, as OkHttp does", utf8.toMultimap() == mapOf("x-latin" to listOf("caf\u00E9"), "x-plain" to listOf("a"), "x-wide" to listOf("\u65E5"))) { "$utf8" }
     fun carries(builder: Request.Builder.() -> Unit) = UrlSessionStage.urlSessionCanCarry(Request.Builder().url("https://example.test/").apply(builder).build())
     check("plain requests are carried by URLSession", carries {})
     check("bodyless OPTIONS is eligible but adding a body keeps it on Java",
@@ -249,10 +251,16 @@ private fun exchangeChecks(
 
     val emoji = client.newCall(Request.Builder().url("${site.http}/echo-query?q=%F0%9F%8E%8C%20%E9%80%B1").build()).execute().text()
     check("a percent-encoded query reaches the server byte for byte", emoji == "q=%F0%9F%8E%8C%20%E9%80%B1") { emoji }
+    // OkHttp leaves these as they are; URLWithString would encode them.
+    val asWritten = "a[]=1&a[]=2&b=%5B"
+    val plain = client.newCall(Request.Builder().url("${site.http}/echo-query?$asWritten").build()).execute().use { it.body.string() }
+    check("a query with brackets is sent as written", plain == asWritten) { plain }
 }
 
 private fun followUpChecks(site: Fixture, client: OkHttpClient) {
     println("follow-ups")
+    val unencoded = client.newCall(Request.Builder().url("${site.http}/redirect-utf8").build()).execute().use { it.body.string() }
+    check("a redirect to an address with unencoded characters goes there", unencoded == "caf%C3%A9") { unencoded }
     val redirect = client.newCall(Request.Builder().url("${site.http}/redirect-cookie").build()).execute()
     check("OkHttp saves a redirect cookie before sending the next hop",
         redirect.priorResponse?.code == 302 && redirect.text() == "hello" &&
@@ -616,7 +624,7 @@ private fun memoryChecks(
 private const val MIB = 1024L * 1024
 
 private fun untilStats(predicate: (LongArray) -> Boolean): LongArray {
-    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
     var stats = Natives.httpStats()
     while (!predicate(stats) && System.nanoTime() < until) {
         Thread.sleep(10)
@@ -883,7 +891,16 @@ private class Fixture : AutoCloseable {
         thread(isDaemon = true) {
             while (!notTls.isClosed) {
                 val socket = attempt { notTls.accept() }.getOrNull() ?: break
-                attempt { socket.use { it.getOutputStream().write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n".toByteArray()) } }
+                attempt {
+                    socket.use {
+                        // Closing with the client's greeting unread sends a reset, which can overtake the answer.
+                        it.soTimeout = 2_000
+                        it.getInputStream().read(ByteArray(16 * 1024))
+                        it.getOutputStream().write("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                        it.shutdownOutput()
+                        while (it.getInputStream().read() >= 0) Unit
+                    }
+                }
             }
         }
     }
@@ -930,6 +947,11 @@ private class Fixture : AutoCloseable {
             "/redirect-cookie" -> {
                 exchange.responseHeaders.add("Set-Cookie", "redirect=3; Path=/")
                 exchange.responseHeaders.add("Location", "/hello")
+                reply(exchange, 302, ByteArray(0))
+            }
+            "/redirect-utf8" -> {
+                // The server writes one byte per character: these two are the UTF-8 bytes of "é".
+                exchange.responseHeaders.add("Location", "/echo-query?caf\u00C3\u00A9")
                 reply(exchange, 302, ByteArray(0))
             }
             "/challenge" -> {

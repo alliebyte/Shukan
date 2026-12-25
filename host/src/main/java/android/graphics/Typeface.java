@@ -6,6 +6,8 @@ package android.graphics;
 
 import java.io.File;
 
+import shukan.host.natives.FontFile;
+
 public class Typeface {
     public static final int NORMAL = 0;
     public static final int BOLD = 1;
@@ -19,12 +21,12 @@ public class Typeface {
     public static final Typeface MONOSPACE = new Typeface("monospace", null, NORMAL);
 
     final String family;
-    final String path;
+    final FontFile file;
     final int style;
 
-    Typeface(String family, String path, int style) {
+    Typeface(String family, FontFile file, int style) {
         this.family = family;
-        this.path = path;
+        this.file = file;
         this.style = style;
     }
 
@@ -52,7 +54,7 @@ public class Typeface {
         if (family == null) {
             family = DEFAULT;
         }
-        return new Typeface(family.family, family.path, style & BOLD_ITALIC);
+        return new Typeface(family.family, family.file, style & BOLD_ITALIC);
     }
 
     public static Typeface create(Typeface family, int weight, boolean italic) {
@@ -68,7 +70,7 @@ public class Typeface {
         if (file == null || !file.isFile() || !file.canRead()) {
             throw new RuntimeException("Font not found " + file);
         }
-        return new Typeface(null, file.getAbsolutePath(), NORMAL);
+        return new Typeface(null, new FontFile(file.getAbsolutePath()), NORMAL);
     }
 
     public static Typeface createFromFile(String path) {
@@ -80,11 +82,11 @@ public class Typeface {
         if (this == o) return true;
         if (!(o instanceof Typeface)) return false;
         Typeface t = (Typeface) o;
-        return style == t.style && java.util.Objects.equals(family, t.family) && java.util.Objects.equals(path, t.path);
+        return style == t.style && java.util.Objects.equals(family, t.family) && file == t.file;
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(family, path, style);
+        return java.util.Objects.hash(family, file, style);
     }
 }

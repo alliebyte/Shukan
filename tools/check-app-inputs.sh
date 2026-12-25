@@ -3,7 +3,8 @@
 #
 # 1. Refuses to build with staged host jars older than the host sources. The app bundles
 #    build/ios-runtime/host as it is; a stale copy lacks bridge methods the app calls
-#    (for example source.preferences), so features fail only at run time.
+#    (for example source.preferences), so features fail only at run time. The same goes for the class
+#    cache made from them (runtime/56-class-cache.sh).
 # 2. Verifies the pinned bundled extension files (app/BundledExtensions.lock) and copies them
 #    into the app as BundledExtensions/. Release builds fail if any is missing; Debug builds
 #    warn and build without them (no extension is then preinstalled).
@@ -21,6 +22,11 @@ stamp_file="$root/build/ios-runtime/host-source.stamp"
 expected="$("$root/runtime/host-stamp.sh")"
 [ "$(cat "$stamp_file")" = "$expected" ] \
   || fail "The staged host jars are older than host/. Run runtime/55-stage-host.sh, then build again."
+
+# The class cache in the same folder must fit these jars, the class library and the VM.
+[ -f "$root/build/ios-runtime/class-cache.stamp" ] \
+  && [ "$(cat "$root/build/ios-runtime/class-cache.stamp")" = "$("$root/runtime/class-cache-stamp.sh")" ] \
+  || fail "The class cache is missing or older than the runtime or the host. Run runtime/56-class-cache.sh, then build again."
 
 # 2. Bundled extensions
 lock="$root/app/BundledExtensions.lock"

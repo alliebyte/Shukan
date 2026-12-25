@@ -559,6 +559,14 @@ fun main() {
     HostCookies.detachForTests()
     HostCookies.clear()
     check("forgotten in memory", get("/member").first == 401)
+    file.setReadable(false)
+    HostCookies.configure(persistent)
+    get("/cf/persist")
+    HostCookies.flush()
+    file.setReadable(true)
+    check("a cookies.json that cannot be read for a moment is not overwritten", "\"sid\"" in file.readText())
+    HostCookies.detachForTests()
+    HostCookies.clear()
     HostCookies.configure(persistent)
     check("after reading cookies.json again the login is kept", get("/member").first == 200)
     val solvesBeforeRestart = fake.solves.get()
@@ -601,6 +609,27 @@ fun main() {
     check("Dispatchers.Main.immediate too", immediateOk)
 
     CookieManager.getInstance().setCookie(site.base, "pre=1; Path=/")
+    // As in Android's CookieManager (a browser's): name, domain and path tell cookies apart, not their flags.
+    val shop = "https://shop.invalid/list/one"
+    fun sent(vararg cookies: String): String? {
+        cookies.forEach { CookieManager.getInstance().setCookie(shop, it) }
+        return CookieManager.getInstance().getCookie(shop)
+    }
+    val replaced = sent("login=old; Path=/", "login=new; Path=/; Secure")
+    check("a cookie that comes back as Secure replaces the old one", replaced == "login=new") { "$replaced" }
+    val deleted = sent("login=; Path=/; Max-Age=0")
+    check("a cookie is deleted without repeating its flags", deleted == null) { "$deleted" }
+    HostCookies.jar.addAll(listOf("twice=1; Path=/", "twice=2; Path=/").map { okhttp3.Cookie.parse(shop.toHttpUrl(), it)!! })
+    check("of two cookies with one name in an answer the later counts", sent() == "twice=2") { "${sent()}" }
+    sent("twice=; Path=/; Max-Age=0")
+    val ordered = sent("place=root; Path=/", "place=list; Path=/list")
+    check("the cookie of the longer path is sent first", ordered == "place=list; place=root") { "$ordered" }
+    val bare = site.base.removePrefix("http://")
+    check("CookieManager takes an address without http://, like Android", CookieManager.getInstance().getCookie(bare)?.contains("pre=1") == true)
+    CookieManager.getInstance().setCookie("bare.invalid", "bare=1")
+    check("CookieManager stores for an address without http://", CookieManager.getInstance().getCookie("http://bare.invalid/x") == "bare=1") {
+        "${CookieManager.getInstance().getCookie("http://bare.invalid/x")}"
+    }
     val finished = CountDownLatch(1)
     var finishedOnMain = false
     var finishedUrl: String? = null

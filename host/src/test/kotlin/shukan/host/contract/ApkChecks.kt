@@ -24,7 +24,7 @@ internal fun checkApkConversion(published: File) {
         val pkg = signedInfo.packageName
         val version = checkNotNull(signedInfo.versionCode)
         fun fixture(scheme: Int) = File(folder, "fixture-v$scheme.apk").apply {
-            checkNotNull(Bridge::class.java.getResourceAsStream("/apk/$name")).use { input ->
+            checkNotNull(TestServer::class.java.getResourceAsStream("/apk/$name")).use { input ->
                 outputStream().use { input.copyTo(it) }
             }
         }

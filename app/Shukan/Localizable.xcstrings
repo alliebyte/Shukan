@@ -4,6 +4,72 @@
     "" : {
 
     },
+    "Artist" : {
+
+    },
+    "Author" : {
+
+    },
+    "Change Cover" : {
+
+    },
+    "Chapters are read in the order of their names." : {
+
+    },
+    "Choose File" : {
+
+    },
+    "Choose Photo" : {
+
+    },
+    "Couldn’t Delete" : {
+
+    },
+    "Couldn’t Edit" : {
+
+    },
+    "Delete Series" : {
+
+    },
+    "Delete “%@”?" : {
+
+    },
+    "Details" : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit Series" : {
+
+    },
+    "Genres, separated by commas" : {
+
+    },
+    "Its files are deleted for good, from iCloud Drive and your other devices too if they are there." : {
+
+    },
+    "Rename Chapter" : {
+
+    },
+    "That image couldn’t be read." : {
+
+    },
+    "That name can’t be used. Choose another." : {
+
+    },
+    "The first page will be the cover once you save." : {
+
+    },
+    "The name is also the name in the Files app. Details and the cover are saved beside the chapters, so a single file is moved into a folder of its own for them." : {
+
+    },
+    "There is already something with that name. Choose another." : {
+
+    },
+    "Use First Page" : {
+
+    },
     "“%@” did not accept that value." : {
 
     },
@@ -82,6 +148,12 @@
     "^[%lld downloaded chapter](inflect: true) will also be deleted." : {
 
     },
+    "^[%lld item](inflect: true) already there, so not copied again." : {
+
+    },
+    "^[%lld item](inflect: true) couldn’t be copied. Shūkan reads CBZ and ZIP files and folders of images." : {
+
+    },
     "^[%lld page](inflect: true)" : {
 
     },
@@ -128,6 +200,9 @@
 
     },
     "Add Repository" : {
+
+    },
+    "Add to" : {
 
     },
     "Add to Library" : {
@@ -257,6 +332,9 @@
 
     },
     "Category" : {
+
+    },
+    "CBZ, ZIP and image folders" : {
 
     },
     "Chapter %@" : {
@@ -512,6 +590,12 @@
     "Dual pages apply to horizontal reading. First Page Alone pairs pages 2–3, 4–5 and so on. Turn it off to pair 1–2, 3–4 instead." : {
 
     },
+    "Each file becomes a chapter of this series." : {
+
+    },
+    "Each folder becomes a series, with its CBZ and ZIP files and folders of images as chapters." : {
+
+    },
     "Edit Category" : {
 
     },
@@ -554,6 +638,9 @@
     "Fetch" : {
 
     },
+    "Files" : {
+
+    },
     "Filter" : {
 
     },
@@ -584,6 +671,9 @@
     "Fit Width" : {
 
     },
+    "Folders" : {
+
+    },
     "Forward" : {
 
     },
@@ -612,6 +702,18 @@
 
     },
     "Image Scaling" : {
+
+    },
+    "Import" : {
+
+    },
+    "Import CBZ or ZIP files, or put them in Shūkan’s folder in the Files app. Each folder there is a series." : {
+
+    },
+    "Import Files" : {
+
+    },
+    "Import Folder" : {
 
     },
     "Include" : {
@@ -732,6 +834,12 @@
     "Loading…" : {
 
     },
+    "Local Files" : {
+
+    },
+    "Local files stay in Shūkan’s folder in the Files app: on this device, or in iCloud Drive, which Apple syncs between your devices. Removing a series from your library never deletes its files." : {
+
+    },
     "Manage Categories" : {
 
     },
@@ -786,6 +894,9 @@
     "New chapters of series in your library appear here." : {
 
     },
+    "New Series" : {
+
+    },
     "Newest first" : {
 
     },
@@ -820,6 +931,9 @@
 
     },
     "No languages yet" : {
+
+    },
+    "No local files yet" : {
 
     },
     "No matching filters" : {
@@ -1163,6 +1277,12 @@
     "Sends grouped notifications when new chapters are found. Hidden adult extensions are excluded unless shown in Extension settings." : {
 
     },
+    "Series" : {
+
+    },
+    "Series name" : {
+
+    },
     "Series Reader Settings" : {
 
     },
@@ -1358,6 +1478,12 @@
     "The file is far too large to be an extension, so it wasn't installed." : {
 
     },
+    "The file is no longer in Shūkan’s folder. Put it back in the Files app, then try again." : {
+
+    },
+    "The files couldn’t be opened." : {
+
+    },
     "The repository it comes from has been removed. Add the repository again to install or update this extension." : {
 
     },
@@ -1422,6 +1548,21 @@
 
     },
     "This extension isn't signed, so Shūkan can't tell who made it and didn't install it." : {
+
+    },
+    "This file has no images Shūkan can read." : {
+
+    },
+    "This file is damaged or isn’t a real CBZ or ZIP file." : {
+
+    },
+    "This file is in iCloud Drive and couldn’t be downloaded. Check your connection, then try again." : {
+
+    },
+    "This file is locked with a password, which Shūkan can’t open." : {
+
+    },
+    "This kind of ZIP file isn’t supported. Pack it again as a normal CBZ or ZIP file." : {
 
     },
     "This page's image could not be read." : {
@@ -1586,6 +1727,9 @@
     "Your extensions offered no sources Browse can show. Open Extensions to check them." : {
 
     },
+    "Your files" : {
+
+    },
     "Your installed extensions have adult content, which is hidden. Add a repository to see more extensions." : {
 
     },
@@ -1601,7 +1745,7 @@
     "Your library series and reading progress will stay." : {
 
     },
-    "Your library, including covers and chapter lists, reading history and reader settings are stored on this device. iCloud sync is off." : {
+    "Your library, including covers and chapter lists, reading history and reader settings are stored on this device and don’t sync." : {
 
     },
     "Your read chapters and bookmarks will stay." : {

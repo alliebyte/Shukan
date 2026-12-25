@@ -248,6 +248,17 @@ struct BehaviourTests {
         }
     }
 
+    /// Screens show nothing for a cancelled call, so they would go on loading for good.
+    @Test("a call the host stopped by itself is a failure, not a cancelled one")
+    func cancelledByTheHostAlone() async throws {
+        let service = ExtensionService(transport: ScriptedTransport { _ in
+            Data(#"{"id":"c-1","error":{"code":"cancelled","message":"The call was cancelled."}}"#.utf8)
+        })
+        let error = await #expect(throws: ExtensionServiceError.self) { try await service.popular("1", page: 1) }
+        guard case .host(let failure)? = error else { throw try #require(error) }
+        #expect(failure.code == .cancelled)
+    }
+
     @Test("a transport that cannot reach the host is reported as such")
     func transportFailure() async {
         struct Unreachable: Error {}

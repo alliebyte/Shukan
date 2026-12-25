@@ -42,21 +42,32 @@ int shukan_java_selftest(const char *tmpDir, char *report, size_t reportSize);
 int shukan_java_run_static(const char *className, const char *methodName, const char *argument,
                            char *output, size_t outputSize);
 
-/// Sends one request document of the bridge contract (docs/bridge-contract.md) to the Kotlin host
-/// (`shukan.host.Bridge`) and waits for the response document.
+/// Receives the answer to `shukan_java_call_async`, on a thread of the VM's: hand it on and return.
 ///
-/// - request: the request as a NUL-terminated UTF-8 JSON string.
+/// - status: 0 if the host answered, -1 if the call could not be made (the VM is not running, for example).
+/// - response: a NUL-terminated UTF-8 string to release with `shukan_java_free`; set on failure too (a
+///   response document describing the problem), NULL only when memory ran out.
+typedef void (*ShukanJavaAnswer)(void *context, int status, char *response);
+
+/// Sends one request document of the bridge contract (docs/bridge-contract.md) to the Kotlin host
+/// (`shukan.host.Bridge`). Returns at once and calls `answered` exactly once with the response document
+/// (before it returns, if the VM is not running).
+///
+/// - request: the request as a NUL-terminated UTF-8 JSON string; it is copied.
 /// - control: nonzero for `host.cancel`; it is served by a worker of its own, so it never waits
 ///   behind slow calls.
-/// - response: receives a NUL-terminated UTF-8 string allocated by this function; release it with
-///   `shukan_java_free`. It is set on failure too (a response document describing the problem).
 ///
-/// Several calls may be in flight at once (from different threads); each blocks only its own
-/// caller, so call it off the main thread. Returns 0 if the host answered, -1 if the call could
-/// not be made (the VM is not running, for example).
+/// Many calls may be in flight at once; none of them holds a thread of the app.
+void shukan_java_call_async(const char *request, int control, ShukanJavaAnswer answered, void *context);
+
+/// `shukan_java_call_async`, waiting for the answer. Returns its status and sets `response`.
 int shukan_java_call(const char *request, int control, char **response);
 
-/// Releases a response returned by `shukan_java_call`.
+/// Collects the VM's garbage and gives the free memory back to the system. Blocks for some
+/// milliseconds, so call it off the main thread. Does nothing while the VM is not running.
+void shukan_java_release_memory(void);
+
+/// Releases a response of `shukan_java_call` or `shukan_java_call_async`.
 void shukan_java_free(char *text);
 
 #endif /* ShukanJava_h */

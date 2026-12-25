@@ -1,0 +1,14 @@
+OpenJ9 replaces jlink's plugin for ready-made method handle classes with an empty one, from the time
+when its method handles were its own. With OpenJDK's method handles, which this build uses, the
+original plugin works. 45-make-jre.sh uses it.
+
+diff --git a/jcl/src/jdk.jlink/share/classes/jdk/tools/jlink/internal/plugins/GenerateJLIClassesPlugin.java b/jcl/src/jdk.jlink/share/classes/jdk/tools/jlink/internal/plugins/GenerateJLIClassesPlugin.java
+index 87d1ac4..a7d78e3 100644
+--- a/jcl/src/jdk.jlink/share/classes/jdk/tools/jlink/internal/plugins/GenerateJLIClassesPlugin.java
++++ b/jcl/src/jdk.jlink/share/classes/jdk/tools/jlink/internal/plugins/GenerateJLIClassesPlugin.java
+@@ -1,4 +1,4 @@
+-/*[INCLUDE-IF JAVA_SPEC_VERSION >= 9]*/
++/*[INCLUDE-IF (JAVA_SPEC_VERSION >= 9) & !OPENJDK_METHODHANDLES]*/
+ /*
+  * Copyright IBM Corp. and others 2018
+  *

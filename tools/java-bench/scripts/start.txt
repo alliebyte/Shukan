@@ -1,0 +1,5 @@
+# Only the start: VM, host, one extension, one list.
+host-init	1	call	{"id":"b1","method":"host.init","args":{"dataDirectory":"@WORK@/data","persistentDirectory":"@WORK@/data","contractVersion":1}}
+load-bench-ext	1	call	{"id":"b3","method":"extension.load","args":{"jar":"@OUT@/bench-extension.jar"}}
+popular 1st	1	call	{"id":"b18","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+idle 3 s	3000	sleep	

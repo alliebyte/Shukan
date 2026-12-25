@@ -300,7 +300,9 @@ public enum SmartUpdatePlanner {
         if settings.useFetchInterval,
            candidate.fetchIntervalDays > 0,
            let nextUpdate = candidate.nextUpdate,
-           nextUpdate > now {
+           nextUpdate > now,
+           // Later than any schedule reaches: set while the device's clock was ahead.
+           nextUpdate.timeIntervalSince(now) <= Double(FetchIntervalConfig.default.maxDays + 1) * 86_400 {
             return .skipped(.outsideReleaseWindow)
         }
 
@@ -344,7 +346,9 @@ public enum SmartUpdatePlanner {
         minimumInterval: TimeInterval
     ) -> Bool {
         guard let lastChecked else { return true }
-        return now.timeIntervalSince(lastChecked) >= max(minimumInterval, 0)
+        let elapsed = now.timeIntervalSince(lastChecked)
+        // A check in the future was made while the device's clock was ahead.
+        return elapsed < 0 || elapsed >= max(minimumInterval, 0)
     }
 }
 

@@ -30,8 +30,15 @@ class FileSharedPreferences(
     private val values = LinkedHashMap<String, Any>()
     private val listeners = LinkedHashSet<SharedPreferences.OnSharedPreferenceChangeListener>()
 
+    /** The file is there but could not be read, so [values] lacks what it holds. */
+    private var unread = false
+
+    /** Removals made while [unread]: they also count against what the file holds. */
+    private val removed = HashSet<String>()
+    private var cleared = false
+
     init {
-        loadFromDisk()
+        values.putAll(loadFromDisk())
     }
 
     @Synchronized
@@ -78,13 +85,22 @@ class FileSharedPreferences(
         listeners -= listener
     }
 
-    private fun loadFromDisk() {
-        if (!file.isFile) return
+    private fun loadFromDisk(): Map<String, Any> {
+        val stored = LinkedHashMap<String, Any>()
+        unread = false
+        if (!file.isFile) return stored
+        val text =
+            try {
+                file.readText(Charsets.UTF_8)
+            } catch (_: IOException) {
+                unread = true
+                return stored
+            }
         val root =
             try {
-                Json.parseToJsonElement(file.readText(Charsets.UTF_8)) as? JsonObject ?: return
-            } catch (_: Throwable) {
-                return
+                Json.parseToJsonElement(text) as? JsonObject ?: return stored
+            } catch (_: IllegalArgumentException) {
+                return stored // damaged: replaced at the next write
             }
         for ((key, element) in root) {
             val entry = element as? JsonObject ?: continue
@@ -112,11 +128,21 @@ class FileSharedPreferences(
                     }
                     else -> null
                 }
-            if (decoded != null) values[key] = decoded
+            if (decoded != null) stored[key] = decoded
         }
+        return stored
+    }
+
+    private fun recoverLocked() {
+        val stored = loadFromDisk()
+        if (unread) return
+        if (!cleared) stored.forEach { (key, value) -> if (key !in removed) values.putIfAbsent(key, value) }
+        removed.clear()
+        cleared = false
     }
 
     private fun saveToDiskLocked(): Boolean {
+        if (unread) return false // what the file holds would be lost
         val document =
             buildJsonObject {
                 for ((key, value) in values) {
@@ -200,6 +226,7 @@ class FileSharedPreferences(
             val written: Boolean
             synchronized(this@FileSharedPreferences) {
                 if (!clearFirst && pending.isEmpty()) return true
+                if (unread) recoverLocked()
                 if (clearFirst) {
                     changed += values.keys
                     values.clear()
@@ -208,6 +235,13 @@ class FileSharedPreferences(
                     if (value == null) values.remove(key) else values[key] = value
                     changed += key
                 }
+                if (unread) {
+                    cleared = cleared || clearFirst
+                    for ((key, value) in pending) if (value == null) removed += key
+                }
+                // As on Android: an editor that is used again starts without its earlier changes.
+                pending.clear()
+                clearFirst = false
                 written = saveToDiskLocked()
                 toNotify = listeners.toList()
             }

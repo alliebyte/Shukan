@@ -12,6 +12,7 @@ import Foundation
 import ShukanBridge
 import ShukanExtensions
 import Synchronization
+import UIKit
 
 nonisolated final class HostRuntime: Sendable {
     static let shared = HostRuntime()
@@ -38,10 +39,21 @@ nonisolated final class HostRuntime: Sendable {
                 let dataFolder = URL.applicationSupportDirectory.appending(path: "Host", directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: dataFolder, withIntermediateDirectories: true)
                 let info = try await service.start(dataDirectory: dataFolder, persistentDirectory: dataFolder)
+                Self.releaseMemoryWhenAsked()
                 return Startup(report: start.report, service: service, info: info)
             }
             current = task
             return (task, false)
+        }
+    }
+
+    /// The host gives memory back by itself after a pause (IdleMemory.kt). In the background there may be
+    /// no time for a pause, and iOS ends the apps with the most memory first.
+    private static func releaseMemoryWhenAsked() {
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.didReceiveMemoryWarningNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                DispatchQueue.global(qos: .userInitiated).async { shukan_java_release_memory() }
+            }
         }
     }
 

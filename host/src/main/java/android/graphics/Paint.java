@@ -16,6 +16,8 @@ public class Paint {
     public static final int LINEAR_TEXT_FLAG = 0x40;
     public static final int SUBPIXEL_TEXT_FLAG = 0x80;
     public static final int EMBEDDED_BITMAP_TEXT_FLAG = 0x400;
+    /** Set on every new or reset paint, whatever flags were passed, as on Android 10 and later. */
+    private static final int HIDDEN_DEFAULT_PAINT_FLAGS = 0x100 /* DEV_KERN_TEXT_FLAG */ | EMBEDDED_BITMAP_TEXT_FLAG | FILTER_BITMAP_FLAG;
 
     public enum Style {
         FILL(0),
@@ -96,11 +98,11 @@ public class Paint {
     private Align textAlign = Align.LEFT;
 
     public Paint() {
-        this(0);
+        this(ANTI_ALIAS_FLAG);
     }
 
     public Paint(int flags) {
-        this.flags = flags;
+        this.flags = flags | HIDDEN_DEFAULT_PAINT_FLAGS;
     }
 
     public Paint(Paint paint) {
@@ -317,11 +319,11 @@ public class Paint {
         return t;
     }
 
-    /** [width, ascent, descent, leading, top, bottom] of text at this paint's size and font. */
+    /** What Natives.textMeasure writes (width, ascent, descent, ...) for text at this paint's size and font. */
     float[] measure(String text) {
         Typeface t = font();
-        float[] out = new float[6];
-        Natives.textMeasure(text, t.family, t.path, t.style, textSize, textScaleX, textSkewX, letterSpacing, out);
+        float[] out = new float[10];
+        Natives.textMeasure(text, t.family, t.file, t.style, textSize, textScaleX, textSkewX, letterSpacing, out);
         return out;
     }
 
@@ -331,7 +333,7 @@ public class Paint {
      */
     public int[] shukanLineBreaks(String text, float width) {
         Typeface t = font();
-        return Natives.textBreak(text, t.family, t.path, t.style, textSize, textScaleX, textSkewX, letterSpacing,
+        return Natives.textBreak(text, t.family, t.file, t.style, textSize, textScaleX, textSkewX, letterSpacing,
             Math.max(width, 0));
     }
 
@@ -344,7 +346,7 @@ public class Paint {
     public boolean hasGlyph(String string) {
         if (string == null) throw new IllegalArgumentException("string cannot be null");
         Typeface t = font();
-        return Natives.textHasGlyph(string, t.family, t.path, t.style);
+        return Natives.textHasGlyph(string, t.family, t.file, t.style);
     }
 
     public float measureText(String text) {
@@ -413,8 +415,9 @@ public class Paint {
         return measure("")[2];
     }
 
+    /** The smallest whole-pixel box around the drawn text, for a baseline starting at (0, 0). */
     public void getTextBounds(String text, int start, int end, Rect bounds) {
         float[] m = measure(text.substring(start, end));
-        bounds.set(0, (int) Math.floor(m[1]), (int) Math.ceil(m[0]), (int) Math.ceil(m[2]));
+        bounds.set((int) Math.floor(m[6]), (int) Math.floor(m[7]), (int) Math.ceil(m[8]), (int) Math.ceil(m[9]));
     }
 }

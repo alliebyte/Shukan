@@ -72,8 +72,8 @@ tool (AltStore and SideStore: **My Apps**, then **+**; Feather: **+** on the Fil
 IPA installer works too, such as Sideloadly.
 
 > [!NOTE]
-> A sideloaded copy may not have iCloud sync, which needs the paid developer programme. TestFlight
-> builds are the full version.
+> A sideloaded copy may not have iCloud, which needs the paid developer programme. Local files then
+> stay in the folder on the device. TestFlight builds are the full version.
 
 ## Features
 
@@ -98,6 +98,13 @@ IPA installer works too, such as Sideloadly.
       Cover, details, description and the full chapter list for every series.
     </td>
     <td width="50%" valign="top">
+      <h3>📁 Local files</h3>
+      Read your own CBZ and ZIP files and folders of images. Import them, or put them in Shūkan's
+      folder in the Files app, on the device or in iCloud Drive, where each folder is a series.
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
       <h3>🗞️ Reader</h3>
       Four reading modes, pinch and double-tap zoom, tap zones, page preloading, a page slider and
       seamless moves to the next or previous chapter.

@@ -107,7 +107,19 @@ relocate_host_file() {
   fi
 }
 
+# Native code of our own that belongs in the JDK's libjava. Patches in patches/jdk/ declare
+# its methods; the JDK's build compiles every C file it finds in this folder.
+copy_natives() {
+  local f dest
+  for f in "$RUNTIME_DIR"/natives/*.c; do
+    dest="$JDK_SRC/src/java.base/share/native/libjava/$(basename "$f")"
+    # Only when it changed, so make does not rebuild without a reason.
+    cmp -s "$f" "$dest" || cp "$f" "$dest"
+  done
+}
+
 apply_all_patches() {
+  copy_natives
   apply_patches jdk "$JDK_SRC"
   apply_patches openj9 "$JDK_SRC/openj9"
   apply_patches omr "$JDK_SRC/omr"

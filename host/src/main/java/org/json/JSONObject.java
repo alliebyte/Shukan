@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
-// Shūkan's stand-in for Android's org.json.JSONObject.
+// Shūkan's stand-in for Android's org.json.JSONObject. It answers as Android's class does, also where
+// that differs from other org.json versions: getString converts, optDouble falls back to NaN, put keeps
+// the given object as it is, and the two-argument constructor copies the names it is given.
 package org.json;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -16,29 +19,42 @@ public class JSONObject {
         }
 
         @Override
+        public int hashCode() {
+            return 0;
+        }
+
+        @Override
         public String toString() {
             return "null";
         }
     };
 
-    private final Map<String, Object> nameValuePairs = new LinkedHashMap<>();
+    private final LinkedHashMap<String, Object> nameValuePairs;
 
     public JSONObject() {
+        nameValuePairs = new LinkedHashMap<>();
     }
 
-    public JSONObject(Map<?, ?> copyFrom) throws JSONException {
-        for (Map.Entry<?, ?> entry : copyFrom.entrySet()) {
-            put(entry.getKey().toString(), entry.getValue());
+    /** Values are wrapped (see wrap), so null stays, as NULL. */
+    @SuppressWarnings("rawtypes")
+    public JSONObject(Map copyFrom) {
+        this();
+        for (Map.Entry<?, ?> entry : ((Map<?, ?>) copyFrom).entrySet()) {
+            String key = (String) entry.getKey();
+            if (key == null) {
+                throw new NullPointerException("key == null");
+            }
+            nameValuePairs.put(key, wrap(entry.getValue()));
         }
     }
 
-    public JSONObject(JSONObject copyFrom, String[] remove) {
-        if (copyFrom != null) {
-            nameValuePairs.putAll(copyFrom.nameValuePairs);
-        }
-        if (remove != null) {
-            for (String name : remove) {
-                nameValuePairs.remove(name);
+    /** Copies the listed names; those copyFrom does not have are left out. */
+    public JSONObject(JSONObject copyFrom, String[] names) throws JSONException {
+        this();
+        for (String name : names) {
+            Object value = copyFrom.opt(name);
+            if (value != null) {
+                nameValuePairs.put(name, value);
             }
         }
     }
@@ -48,137 +64,90 @@ public class JSONObject {
     }
 
     public JSONObject(JSONTokener readFrom) throws JSONException {
-        char c = readFrom.nextClean();
-        if (c != '{') {
-            throw readFrom.syntaxError("A JSONObject text must begin with '{'");
+        Object object = readFrom.nextValue();
+        if (!(object instanceof JSONObject)) {
+            throw JSON.mismatch(object, "JSONObject");
         }
-        while (true) {
-            c = readFrom.nextClean();
-            if (c == '}') {
-                return;
-            }
-            readFrom.back();
-            Object keyObject = readFrom.nextValue();
-            if (!(keyObject instanceof String)) {
-                throw readFrom.syntaxError("Names must be strings, but got " + keyObject);
-            }
-            String name = (String) keyObject;
-            char separator = readFrom.nextClean();
-            if (separator == '=') {
-                // Accept "=>" as well as "=" as the separator.
-                try {
-                    char peeked = readFrom.next();
-                    if (peeked != '>') {
-                        readFrom.back();
-                    }
-                } catch (JSONException e) {
-                    // At the end of the input; nextValue below will report it.
-                }
-            } else if (separator != ':') {
-                throw readFrom.syntaxError("Expected a ':' after a key");
-            }
-            Object value = readFrom.nextValue();
-            nameValuePairs.put(name, value);
-            c = readFrom.nextClean();
-            if (c == '}') {
-                return;
-            }
-            if (c != ',' && c != ';') {
-                throw readFrom.syntaxError("Expected a ',' or '}'");
-            }
-        }
+        nameValuePairs = ((JSONObject) object).nameValuePairs;
     }
 
     public int length() {
         return nameValuePairs.size();
     }
 
-    public JSONObject put(String name, boolean value) throws JSONException {
+    private static String checkName(String name) throws JSONException {
         if (name == null) {
-            throw new JSONException("Null name");
+            throw new JSONException("Names must be non-null");
         }
-        nameValuePairs.put(name, value);
+        return name;
+    }
+
+    public JSONObject put(String name, boolean value) throws JSONException {
+        nameValuePairs.put(checkName(name), value);
         return this;
     }
 
     public JSONObject put(String name, double value) throws JSONException {
-        if (name == null) {
-            throw new JSONException("Null name");
-        }
-        testValidity(value);
-        nameValuePairs.put(name, value);
+        nameValuePairs.put(checkName(name), JSON.checkDouble(value));
         return this;
     }
 
     public JSONObject put(String name, int value) throws JSONException {
-        if (name == null) {
-            throw new JSONException("Null name");
-        }
-        nameValuePairs.put(name, value);
+        nameValuePairs.put(checkName(name), value);
         return this;
     }
 
     public JSONObject put(String name, long value) throws JSONException {
-        if (name == null) {
-            throw new JSONException("Null name");
-        }
-        nameValuePairs.put(name, value);
+        nameValuePairs.put(checkName(name), value);
         return this;
     }
 
+    /** Null removes the name. Other values are kept as they are; only numbers are checked. */
     public JSONObject put(String name, Object value) throws JSONException {
-        if (name == null) {
-            throw new JSONException("Null name");
-        }
         if (value == null) {
             nameValuePairs.remove(name);
             return this;
         }
-        testValidity(value);
-        nameValuePairs.put(name, wrap(value));
+        JSON.checkNumber(value);
+        nameValuePairs.put(checkName(name), value);
         return this;
     }
 
     public JSONObject putOpt(String name, Object value) throws JSONException {
-        if (name == null || value == null) {
-            return this;
-        }
-        return put(name, value);
+        return name == null || value == null ? this : put(name, value);
     }
 
     public JSONObject accumulate(String name, Object value) throws JSONException {
-        if (name == null) {
-            throw new JSONException("Null name");
-        }
-        Object current = opt(name);
+        Object current = nameValuePairs.get(checkName(name));
         if (current == null) {
-            put(name, value);
-        } else if (current instanceof JSONArray) {
-            ((JSONArray) current).put(value);
+            return put(name, value);
+        }
+        if (current instanceof JSONArray) {
+            ((JSONArray) current).checkedPut(value);
         } else {
-            put(name, new JSONArray().put(current).put(value));
+            JSONArray array = new JSONArray();
+            array.checkedPut(current);
+            array.checkedPut(value);
+            nameValuePairs.put(name, array);
         }
         return this;
     }
 
     public JSONObject append(String name, Object value) throws JSONException {
-        if (name == null) {
-            throw new JSONException("Null name");
-        }
-        Object current = opt(name);
+        Object current = nameValuePairs.get(checkName(name));
         if (current == null) {
-            put(name, new JSONArray().put(value));
-        } else if (current instanceof JSONArray) {
-            ((JSONArray) current).put(value);
-        } else {
-            put(name, new JSONArray().put(current).put(value));
+            current = new JSONArray();
+            nameValuePairs.put(name, current);
+        } else if (!(current instanceof JSONArray)) {
+            throw new JSONException("Key " + name + " is not a JSONArray");
         }
+        ((JSONArray) current).checkedPut(value);
         return this;
     }
 
-    public JSONObject remove(String name) {
-        nameValuePairs.remove(name);
-        return this;
+    /** Returns the value the name had, or null. */
+    public Object remove(String name) {
+        return nameValuePairs.remove(name);
     }
 
     public boolean has(String name) {
@@ -204,73 +173,9 @@ public class JSONObject {
 
     public boolean getBoolean(String name) throws JSONException {
         Object object = get(name);
-        if (object instanceof Boolean) {
-            return (Boolean) object;
-        } else if (object instanceof String) {
-            return stringToBoolean((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + name
-                + " of type " + object.getClass().getName() + " cannot be converted to boolean");
-    }
-
-    public double getDouble(String name) throws JSONException {
-        Object object = get(name);
-        if (object instanceof Number) {
-            return ((Number) object).doubleValue();
-        } else if (object instanceof String) {
-            return stringToDouble((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + name
-                + " of type " + object.getClass().getName() + " cannot be converted to double");
-    }
-
-    public int getInt(String name) throws JSONException {
-        Object object = get(name);
-        if (object instanceof Number) {
-            return ((Number) object).intValue();
-        } else if (object instanceof String) {
-            return stringToInt((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + name
-                + " of type " + object.getClass().getName() + " cannot be converted to int");
-    }
-
-    public long getLong(String name) throws JSONException {
-        Object object = get(name);
-        if (object instanceof Number) {
-            return ((Number) object).longValue();
-        } else if (object instanceof String) {
-            return stringToLong((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + name
-                + " of type " + object.getClass().getName() + " cannot be converted to long");
-    }
-
-    public String getString(String name) throws JSONException {
-        Object object = get(name);
-        if (object instanceof String) {
-            return (String) object;
-        }
-        throw new JSONException("Value " + object + " at " + name
-                + " of type " + object.getClass().getName() + " cannot be converted to string");
-    }
-
-    public JSONArray getJSONArray(String name) throws JSONException {
-        Object object = get(name);
-        if (object instanceof JSONArray) {
-            return (JSONArray) object;
-        }
-        throw new JSONException("Value " + object + " at " + name
-                + " of type " + object.getClass().getName() + " cannot be converted to JSONArray");
-    }
-
-    public JSONObject getJSONObject(String name) throws JSONException {
-        Object object = get(name);
-        if (object instanceof JSONObject) {
-            return (JSONObject) object;
-        }
-        throw new JSONException("Value " + object + " at " + name
-                + " of type " + object.getClass().getName() + " cannot be converted to JSONObject");
+        Boolean result = JSON.toBoolean(object);
+        if (result == null) throw JSON.mismatch(name, object, "boolean");
+        return result;
     }
 
     public boolean optBoolean(String name) {
@@ -278,29 +183,31 @@ public class JSONObject {
     }
 
     public boolean optBoolean(String name, boolean fallback) {
-        Object object = opt(name);
-        if (object != null) {
-            try {
-                return getBoolean(name);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Boolean result = JSON.toBoolean(opt(name));
+        return result != null ? result : fallback;
+    }
+
+    public double getDouble(String name) throws JSONException {
+        Object object = get(name);
+        Number result = JSON.toNumber(object);
+        if (result == null) throw JSON.mismatch(name, object, "double");
+        return result.doubleValue();
     }
 
     public double optDouble(String name) {
-        return optDouble(name, 0.0);
+        return optDouble(name, Double.NaN);
     }
 
     public double optDouble(String name, double fallback) {
-        Object object = opt(name);
-        if (object != null) {
-            try {
-                return getDouble(name);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Number result = JSON.toNumber(opt(name));
+        return result != null ? result.doubleValue() : fallback;
+    }
+
+    public int getInt(String name) throws JSONException {
+        Object object = get(name);
+        Number result = JSON.toNumber(object);
+        if (result == null) throw JSON.mismatch(name, object, "int");
+        return result.intValue();
     }
 
     public int optInt(String name) {
@@ -308,14 +215,15 @@ public class JSONObject {
     }
 
     public int optInt(String name, int fallback) {
-        Object object = opt(name);
-        if (object != null) {
-            try {
-                return getInt(name);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Number result = JSON.toNumber(opt(name));
+        return result != null ? result.intValue() : fallback;
+    }
+
+    public long getLong(String name) throws JSONException {
+        Object object = get(name);
+        Number result = JSON.toNumber(object);
+        if (result == null) throw JSON.mismatch(name, object, "long");
+        return result.longValue();
     }
 
     public long optLong(String name) {
@@ -323,14 +231,16 @@ public class JSONObject {
     }
 
     public long optLong(String name, long fallback) {
-        Object object = opt(name);
-        if (object != null) {
-            try {
-                return getLong(name);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Number result = JSON.toNumber(opt(name));
+        return result != null ? result.longValue() : fallback;
+    }
+
+    /** The value as text; numbers, booleans, objects and even null ("null") are converted. */
+    public String getString(String name) throws JSONException {
+        Object object = get(name);
+        String result = object.toString();
+        if (result == null) throw JSON.mismatch(name, object, "String");
+        return result;
     }
 
     public String optString(String name) {
@@ -338,16 +248,25 @@ public class JSONObject {
     }
 
     public String optString(String name, String fallback) {
-        Object object = opt(name);
-        if (object != null) {
-            return String.valueOf(object);
-        }
-        return fallback;
+        String result = JSON.toString(opt(name));
+        return result != null ? result : fallback;
+    }
+
+    public JSONArray getJSONArray(String name) throws JSONException {
+        Object object = get(name);
+        if (object instanceof JSONArray) return (JSONArray) object;
+        throw JSON.mismatch(name, object, "JSONArray");
     }
 
     public JSONArray optJSONArray(String name) {
         Object object = opt(name);
         return object instanceof JSONArray ? (JSONArray) object : null;
+    }
+
+    public JSONObject getJSONObject(String name) throws JSONException {
+        Object object = get(name);
+        if (object instanceof JSONObject) return (JSONObject) object;
+        throw JSON.mismatch(name, object, "JSONObject");
     }
 
     public JSONObject optJSONObject(String name) {
@@ -360,20 +279,17 @@ public class JSONObject {
     }
 
     public JSONArray names() {
-        JSONArray result = new JSONArray();
-        for (String name : nameValuePairs.keySet()) {
-            result.put(name);
-        }
-        return result.length() == 0 ? null : result;
+        return nameValuePairs.isEmpty() ? null : new JSONArray(new ArrayList<>(nameValuePairs.keySet()));
     }
 
+    /** The values of the names, null where there is none; null without names. */
     public JSONArray toJSONArray(JSONArray names) throws JSONException {
-        if (names == null) {
+        if (names == null || names.length() == 0) {
             return null;
         }
         JSONArray result = new JSONArray();
         for (int i = 0; i < names.length(); i++) {
-            result.put(opt(names.getString(i)));
+            result.put(opt(JSON.toString(names.opt(i))));
         }
         return result;
     }
@@ -381,12 +297,12 @@ public class JSONObject {
     void writeTo(JSONStringer writer) throws JSONException {
         writer.object();
         for (Map.Entry<String, Object> entry : nameValuePairs.entrySet()) {
-            writer.key(entry.getKey());
-            writer.value(entry.getValue());
+            writer.key(entry.getKey()).value(entry.getValue());
         }
         writer.endObject();
     }
 
+    /** The JSON text, or null if a value cannot be written (a number that is not finite). */
     @Override
     public String toString() {
         try {
@@ -399,232 +315,65 @@ public class JSONObject {
     }
 
     public String toString(int indentSpaces) throws JSONException {
-        if (indentSpaces <= 0) {
-            return toString();
-        }
         JSONStringer writer = new JSONStringer(indentSpaces);
         writeTo(writer);
         return writer.toString();
     }
 
-    public static String quote(String string) {
-        if (string == null) {
+    public static String quote(String data) {
+        if (data == null) {
             return "\"\"";
         }
-        StringBuilder sb = new StringBuilder(string.length() + 2);
-        sb.append('"');
-        for (int i = 0; i < string.length(); i++) {
-            char c = string.charAt(i);
-            switch (c) {
-                case '"':
-                    sb.append("\\\"");
-                    break;
-                case '\\':
-                    sb.append("\\\\");
-                    break;
-                case '/':
-                    sb.append("\\/");
-                    break;
-                case '\b':
-                    sb.append("\\b");
-                    break;
-                case '\f':
-                    sb.append("\\f");
-                    break;
-                case '\n':
-                    sb.append("\\n");
-                    break;
-                case '\r':
-                    sb.append("\\r");
-                    break;
-                case '\t':
-                    sb.append("\\t");
-                    break;
-                case '\u2028':
-                    sb.append("\\u2028");
-                    break;
-                case '\u2029':
-                    sb.append("\\u2029");
-                    break;
-                default:
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-                    break;
-            }
-        }
-        sb.append('"');
-        return sb.toString();
+        StringBuilder out = new StringBuilder(data.length() + 2);
+        JSONStringer.quoteTo(out, data);
+        return out.toString();
     }
 
     public static String numberToString(Number number) throws JSONException {
         if (number == null) {
-            throw new JSONException("Null input");
+            throw new JSONException("Number must be non-null");
         }
-        double dvalue = number.doubleValue();
-        if (Double.isNaN(dvalue) || Double.isInfinite(dvalue)) {
-            throw new JSONException("Forbidden lite. " + number + " is not finite!");
+        double value = JSON.checkDouble(number.doubleValue());
+        if (value == 0 && number instanceof Double && 1 / value < 0) {
+            return "-0";
         }
-        if (number instanceof Integer || number instanceof Long
-                || number instanceof Byte || number instanceof Short) {
-            return number.toString();
-        }
-        if (dvalue == (long) dvalue) {
-            return Long.toString((long) dvalue);
-        }
-        return Double.toString(dvalue);
+        long whole = number.longValue();
+        return value == (double) whole ? Long.toString(whole) : number.toString();
     }
 
+    /**
+     * The value as something JSON can hold: null becomes NULL, collections, arrays and maps become
+     * JSONArray and JSONObject, other java.* objects their text. Null for anything else.
+     */
+    @SuppressWarnings("rawtypes")
     public static Object wrap(Object o) {
-        if (o == null || o == NULL) {
+        if (o == null) {
             return NULL;
         }
-        if (o instanceof JSONObject || o instanceof JSONArray
-                || o instanceof Boolean || o instanceof Number
-                || o instanceof String) {
+        if (o instanceof JSONArray || o instanceof JSONObject || o == NULL) {
             return o;
         }
         try {
-            if (o instanceof Map) {
-                return new JSONObject((Map<?, ?>) o);
-            }
             if (o instanceof Collection) {
-                return new JSONArray((Collection<?>) o);
+                return new JSONArray((Collection) o);
             }
             if (o.getClass().isArray()) {
                 return new JSONArray(o);
             }
-        } catch (JSONException e) {
-            return o.toString();
-        }
-        return o.toString();
-    }
-
-    static boolean testValidity(Object o) throws JSONException {
-        if (o instanceof Float) {
-            Float f = (Float) o;
-            if (f.isNaN() || f.isInfinite()) {
-                throw new JSONException("Forbidden lite. " + f + " is not finite!");
+            if (o instanceof Map) {
+                return new JSONObject((Map) o);
             }
-        } else if (o instanceof Double) {
-            Double d = (Double) o;
-            if (d.isNaN() || d.isInfinite()) {
-                throw new JSONException("Forbidden lite. " + d + " is not finite!");
+            if (o instanceof String || o instanceof Boolean || o instanceof Character
+                    || o instanceof Integer || o instanceof Long || o instanceof Double
+                    || o instanceof Float || o instanceof Short || o instanceof Byte) {
+                return o;
             }
-        }
-        return true;
-    }
-
-    static Object stringToValue(String string) {
-        if (string.equals("")) {
-            return string;
-        } else if (string.equalsIgnoreCase("true")) {
-            return Boolean.TRUE;
-        } else if (string.equalsIgnoreCase("false")) {
-            return Boolean.FALSE;
-        } else if (string.equalsIgnoreCase("null")) {
-            return NULL;
-        }
-        char initial = string.charAt(0);
-        if ((initial >= '0' && initial <= '9') || initial == '-') {
-            if (string.equals("0") || string.equals("-0")) {
-                return Integer.valueOf(0);
+            if (o.getClass().getName().startsWith("java.")) {
+                return o.toString();
             }
-            try {
-                return Integer.decode(string);
-            } catch (NumberFormatException ignored) {
-            }
-            try {
-                return Long.decode(string);
-            } catch (NumberFormatException ignored) {
-            }
-            try {
-                Double d = Double.valueOf(string);
-                if (d.isNaN() || d.isInfinite()) {
-                    throw new NumberFormatException("Not finite! " + string);
-                }
-                return d;
-            } catch (NumberFormatException ignored) {
-            }
+        } catch (Exception e) {
+            // Not something JSON can hold.
         }
-        return string;
-    }
-
-    static boolean stringToBoolean(String string) throws JSONException {
-        if ("true".equalsIgnoreCase(string)) {
-            return true;
-        } else if ("false".equalsIgnoreCase(string)) {
-            return false;
-        }
-        throw new JSONException("\"" + string + "\" is not a boolean");
-    }
-
-    static int stringToInt(String string) throws JSONException {
-        try {
-            try {
-                return Integer.parseInt(string);
-            } catch (NumberFormatException e) {
-                return (int) Double.parseDouble(string);
-            }
-        } catch (NumberFormatException e) {
-            throw new JSONException("\"" + string + "\" is not an int", e);
-        }
-    }
-
-    static long stringToLong(String string) throws JSONException {
-        try {
-            try {
-                return Long.parseLong(string);
-            } catch (NumberFormatException e) {
-                return (long) Double.parseDouble(string);
-            }
-        } catch (NumberFormatException e) {
-            throw new JSONException("\"" + string + "\" is not a long", e);
-        }
-    }
-
-    static double stringToDouble(String string) throws JSONException {
-        try {
-            double value = Double.parseDouble(string);
-            if (Double.isNaN(value) || Double.isInfinite(value)) {
-                throw new JSONException("\"" + string + "\" is not a finite number");
-            }
-            return value;
-        } catch (NumberFormatException e) {
-            throw new JSONException("\"" + string + "\" is not a double", e);
-        }
-    }
-
-    static String valueToString(Object value, int indentSpaces) throws JSONException {
-        if (value == null || value == NULL) {
-            return "null";
-        }
-        if (value instanceof String) {
-            return quote((String) value);
-        }
-        if (value instanceof Number) {
-            return numberToString((Number) value);
-        }
-        if (value instanceof Boolean) {
-            return value.toString();
-        }
-        if (value instanceof JSONObject) {
-            return ((JSONObject) value).toString(indentSpaces);
-        }
-        if (value instanceof JSONArray) {
-            return ((JSONArray) value).toString(indentSpaces);
-        }
-        if (value instanceof Map) {
-            return new JSONObject((Map<?, ?>) value).toString(indentSpaces);
-        }
-        if (value instanceof Collection) {
-            return new JSONArray((Collection<?>) value).toString(indentSpaces);
-        }
-        if (value.getClass().isArray()) {
-            return new JSONArray(value).toString(indentSpaces);
-        }
-        return value.toString();
+        return null;
     }
 }

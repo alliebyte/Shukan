@@ -247,7 +247,7 @@ internal class UrlSessionStage(
         /** Only bodyless, safe requests are eligible for an exchange. */
         val SAFE_METHODS = setOf("GET", "HEAD", "OPTIONS")
 
-        private val CLEANER: Cleaner = Cleaner.create()
+        private val CLEANER: Cleaner get() = Natives.Leftovers.CLEANER
 
         /** Headers URLSession documents as reserved: it may drop or replace them, so Java sends these. */
         private val RESERVED = setOf("authorization", "proxy-authorization", "proxy-authenticate", "www-authenticate")
@@ -309,7 +309,7 @@ internal class UrlSessionStage(
             var index = 0
             while (index + 1 < pairs.size) {
                 val name = pairs[index]
-                val value = pairs[index + 1]
+                val value = asUtf8(pairs[index + 1])
                 index += 2
                 val values = if (name.equals("Set-Cookie", ignoreCase = true)) splitSetCookie(value) else listOf(value)
                 for (one in values) {
@@ -327,6 +327,14 @@ internal class UrlSessionStage(
             }
             return builder.build()
         }
+
+        /** URLSession reads header bytes as Latin-1, OkHttp as UTF-8 (a Location with Japanese in it). */
+        private fun asUtf8(value: String): String =
+            if (value.all { it.code < 0x80 } || value.any { it.code > 0xFF }) {
+                value
+            } else {
+                String(value.toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)
+            }
 
         private val DECODED_ENCODINGS = setOf("gzip", "x-gzip", "deflate", "br")
 

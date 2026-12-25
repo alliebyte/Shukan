@@ -8,10 +8,12 @@ unset GH_TOKEN OPENCODE_API_KEY "${!APPLE_@}" "${!APP_STORE_@}" "${!ASC_@}"
 
 out=build/ios-runtime
 parts=()
-for file in libopenj9-runtime.a link-flags.txt include jre/lib/modules selftest.jar; do
+for file in libopenj9-runtime.a link-flags.txt include jre/lib/modules mac-jre mac-jre-httpserver selftest.jar; do
   [ -e "$out/$file" ] || { parts=(vm); break; }
 done
-{ [ -f "$out/host-source.stamp" ] && [ -d build/bundled-extensions ]; } || parts+=(host)
+# The class cache fits only the VM build it was made with, and the two caches can expire apart.
+{ [ -f "$out/host-source.stamp" ] && [ -d build/bundled-extensions ] \
+  && [ "$(cat "$out/class-cache.stamp" 2>/dev/null)" = "$(runtime/class-cache-stamp.sh 2>/dev/null)" ]; } || parts+=(host)
 if [ "${#parts[@]}" -eq 0 ]; then
   echo "The caches hold the whole runtime; nothing to build."
   exit 0

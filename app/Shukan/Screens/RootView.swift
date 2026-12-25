@@ -16,12 +16,10 @@ enum AppTab: Hashable {
 struct RootView: View {
     @Environment(LibraryUpdateManager.self) private var updater
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
-    @Binding var selectedTab: AppTab
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: AppTab = .library
+    @State private var imports = ImportInbox()
     @State private var showingSettings = false
-
-    init(selectedTab: Binding<AppTab> = .constant(.library)) {
-        _selectedTab = selectedTab
-    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -38,11 +36,27 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
+        .environment(imports)
+        .onOpenURL { url in
+            guard url.isFileURL else { return }
+            InboxCopies.shared.received(url)
+            imports.incomingFiles.append(url)
+            selectedTab = .browse
+        }
+        .onChange(of: updater.opensUpdates, initial: true) { openUpdates() }
+        .onChange(of: scenePhase) { openUpdates() }
         .environment(\.showSettings, ShowSettingsAction { showingSettings = true })
         .sheet(isPresented: $showingSettings) {
             SettingsView()
         }
         .debugLaunch()
+    }
+
+    /// Of several windows, only one in use follows a tapped notification.
+    private func openUpdates() {
+        guard updater.opensUpdates, scenePhase == .active else { return }
+        updater.opensUpdates = false
+        selectedTab = .updates
     }
 }
 

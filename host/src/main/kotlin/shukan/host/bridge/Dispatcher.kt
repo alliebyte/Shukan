@@ -2,12 +2,14 @@
 package shukan.host.bridge
 
 import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,9 +30,19 @@ import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 const val CONTRACT_VERSION = 1
 const val HOST_VERSION = "0.1.3"
+
+/** How much of a page image goes to its file at a time. */
+private const val WRITE_BYTES = 64 * 1024
+
+/** The largest image saved. A page is a few megabytes; this stops an endless answer from filling the storage. */
+private const val MAX_IMAGE_BYTES = 128L * 1024 * 1024
+
+private const val MAX_EARLY_CANCELS = 256
 
 /** Everything the host keeps between calls: the loaded extensions and the calls in flight. */
 internal object HostState {
@@ -58,6 +70,29 @@ internal object HostState {
     /** Calls in flight by request `id`, so `host.cancel` can find them. */
     val calls = ConcurrentHashMap<String, CallState>()
 
+    /**
+     * Calls cancelled before they arrived: `host.cancel` has a worker of its own, so it can overtake
+     * a call that still waits for a free one. The newest [MAX_EARLY_CANCELS]; most name calls that
+     * had just finished.
+     */
+    private val earlyCancels = LinkedHashSet<String>()
+
+    fun cancel(target: String): Boolean {
+        calls[target]?.let { it.cancel(); return true }
+        synchronized(earlyCancels) {
+            earlyCancels.add(target)
+            if (earlyCancels.size > MAX_EARLY_CANCELS) earlyCancels.remove(earlyCancels.first())
+        }
+        // It may have arrived in between and looked before the line above.
+        val state = calls[target] ?: return false
+        synchronized(earlyCancels) { earlyCancels.remove(target) }
+        state.cancel()
+        return true
+    }
+
+    /** Whether the call [id], now registered in [calls], was cancelled before; answers so once. */
+    fun wasCancelledEarly(id: String): Boolean = synchronized(earlyCancels) { earlyCancels.remove(id) }
+
     private fun keyOf(jar: File) = "${jar.canonicalPath}|${jar.length()}|${jar.lastModified()}"
 
     /** Loading and unloading are rare, so they take one lock rather than one per extension. */
@@ -80,7 +115,10 @@ internal object HostState {
             }
         val key = keyOf(jar)
         val existing = extensions[info.packageName]
-        if (existing != null && existing.jarKey == key) return describe(existing)
+        if (existing != null && existing.jarKey == key) {
+            existing.sources.forEach { sources[it.id] = it }
+            return describe(existing)
+        }
         if (existing != null) unloadLocked(info.packageName)
 
         val loaded =
@@ -134,11 +172,14 @@ internal object HostState {
 
     private fun unloadLocked(packageName: String): Boolean {
         val entry = extensions.remove(packageName) ?: return false
-        entry.sources.forEach { sources.remove(it.id) }
-        try {
-            entry.loaded.loader?.close()
-        } catch (_: IOException) {
+        for (source in entry.sources) {
+            // Another extension may carry the same source; what it loaded stays, or takes over.
+            if (!sources.remove(source.id, source)) continue
+            extensions.values.firstNotNullOfOrNull { other -> other.sources.lastOrNull { it.id == source.id } }
+                ?.let { sources[source.id] = it }
         }
+        // The class loader is not closed: a call that is still running may need another of the
+        // extension's classes. The collector closes the jar once nothing uses the extension.
         return true
     }
 
@@ -201,6 +242,9 @@ internal object Dispatcher {
         HostEnvironment.start(dataDirectory)
         args.optString("persistentDirectory")?.let { HostCookies.configure(File(it)) }
         HostState.initialized = true
+        // The first request needs the network client, and building it (the trusted certificates, TLS) takes
+        // a third of the time of a first list page. Do it while the app loads the extension.
+        HostThreads.scope.launch { runCatching { Injekt.get<NetworkHelper>().client } }
         return buildJsonObject {
             put("contractVersion", CONTRACT_VERSION)
             put("hostVersion", HOST_VERSION)
@@ -232,9 +276,8 @@ internal object Dispatcher {
     }
 
     private fun cancel(args: JsonObject): JsonElement {
-        val state = HostState.calls[args.requireString("target")]
-        state?.cancel()
-        return buildJsonObject { put("cancelled", state != null) }
+        val cancelled = HostState.cancel(args.requireString("target"))
+        return buildJsonObject { put("cancelled", cancelled) }
     }
 
     private fun inspect(args: JsonObject): JsonElement {
@@ -363,19 +406,34 @@ internal object Dispatcher {
         return saveBody(response, destination, url)
     }
 
-    /** Writes the body to `destination.tmp`, then renames it, so a half-written file is never taken for an image. */
+    /**
+     * Writes the body to a temporary file next to it, then renames it, so a half-written file is never taken for an image.
+     * A body over [MAX_IMAGE_BYTES] ends the request.
+     */
     private suspend fun saveBody(
         response: okhttp3.Response,
         destination: File,
         imageUrl: String?,
     ): JsonElement {
-        val temporary = File(destination.path + ".tmp")
+        val temporary = reserveTemporary(destination)
         destination.parentFile?.mkdirs()
         val contentType = response.header("Content-Type")
         try {
             response.use { r ->
                 HttpTransport.observeImageRoute(destination.name, r)
-                temporary.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+                if (r.body.contentLength() > MAX_IMAGE_BYTES) throw imageTooLarge()
+                temporary.outputStream().use { out ->
+                    val input = r.body.byteStream()
+                    val buffer = ByteArray(WRITE_BYTES)
+                    var written = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        written += count
+                        if (written > MAX_IMAGE_BYTES) throw imageTooLarge()
+                        out.write(buffer, 0, count)
+                    }
+                }
             }
             if (temporary.length() == 0L) {
                 throw BridgeException("network", "The site sent an empty file.", buildJsonObject { put("kind", "other") })
@@ -386,6 +444,8 @@ internal object Dispatcher {
         } catch (e: Throwable) {
             temporary.delete()
             throw e
+        } finally {
+            temporaries.remove(temporary.path)
         }
         return buildJsonObject {
             put("path", destination.path)
@@ -394,6 +454,21 @@ internal object Dispatcher {
             if (imageUrl != null) put("imageUrl", imageUrl)
         }
     }
+
+    /** Temporary files being written. */
+    private val temporaries = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * `destination.tmp`, or `destination.1.tmp` and so on while a cancelled call for the same
+     * destination has not let go of the first. Few names, so what a killed app leaves is overwritten.
+     */
+    private fun reserveTemporary(destination: File): File =
+        generateSequence(0) { it + 1 }
+            .map { if (it == 0) "${destination.path}.tmp" else "${destination.path}.$it.tmp" }
+            .first { temporaries.add(it) }.let(::File)
+
+    private fun imageTooLarge() =
+        BridgeException("network", "The site sent a file too large for an image.", buildJsonObject { put("kind", "other") })
 
     private fun mangaUrl(args: JsonObject): JsonElement {
         val source = httpSourceOf(args)

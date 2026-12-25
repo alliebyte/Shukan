@@ -1,0 +1,107 @@
+A ZipFile kept the decompressors it had used, each with a window of 32 KB, for as long as it was
+open. The app has more than 20 jars open that are read once. Now all files share one spare.
+
+diff --git a/src/java.base/share/classes/java/util/zip/ZipFile.java b/src/java.base/share/classes/java/util/zip/ZipFile.java
+index 17a8015dc..45c584971 100644
+--- a/src/java.base/share/classes/java/util/zip/ZipFile.java
++++ b/src/java.base/share/classes/java/util/zip/ZipFile.java
+@@ -43,11 +43,9 @@ import java.nio.charset.Charset;
+ import java.nio.file.InvalidPathException;
+ import java.nio.file.attribute.BasicFileAttributes;
+ import java.nio.file.Files;
+-import java.util.ArrayDeque;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Collections;
+-import java.util.Deque;
+ import java.util.Enumeration;
+ import java.util.HashMap;
+ import java.util.Iterator;
+@@ -716,8 +714,9 @@ public class ZipFile implements ZipConstants, Closeable {
+         // The outstanding inputstreams that need to be closed
+         final Set<InputStream> istreams;
+ 
+-        // List of cached Inflater objects for decompression
+-        Deque<Inflater> inflaterCache;
++        // One spare Inflater for all files (guarded by the class): each has a window of 32 KB,
++        // and most files are read once and then stay open.
++        private static Inflater spareInflater;
+ 
+         final Cleanable cleanable;
+ 
+@@ -726,7 +725,6 @@ public class ZipFile implements ZipConstants, Closeable {
+         CleanableResource(ZipFile zf, ZipCoder zc, File file, int mode) throws IOException {
+             this.cleanable = CleanerFactory.cleaner().register(zf, this);
+             this.istreams = Collections.newSetFromMap(new WeakHashMap<>());
+-            this.inflaterCache = new ArrayDeque<>();
+             this.zsrc = Source.get(file, (mode & OPEN_DELETE) != 0, zc);
+         }
+ 
+@@ -735,13 +733,13 @@ public class ZipFile implements ZipConstants, Closeable {
+         }
+ 
+         /*
+-         * Gets an inflater from the list of available inflaters or allocates
+-         * a new one.
++         * Gets the spare inflater or allocates a new one.
+          */
+         Inflater getInflater() {
+-            Inflater inf;
+-            synchronized (inflaterCache) {
+-                if ((inf = inflaterCache.poll()) != null) {
++            synchronized (CleanableResource.class) {
++                Inflater inf = spareInflater;
++                if (inf != null) {
++                    spareInflater = null;
+                     return inf;
+                 }
+             }
+@@ -749,42 +747,22 @@ public class ZipFile implements ZipConstants, Closeable {
+         }
+ 
+         /*
+-         * Releases the specified inflater to the list of available inflaters.
++         * Keeps the specified inflater as the spare one, or ends it if there is one.
+          */
+         void releaseInflater(Inflater inf) {
+-            Deque<Inflater> inflaters = this.inflaterCache;
+-            if (inflaters != null) {
+-                synchronized (inflaters) {
+-                    // double checked!
+-                    if (inflaters == this.inflaterCache) {
+-                        inf.reset();
+-                        inflaters.add(inf);
+-                        return;
+-                    }
++            inf.reset();
++            synchronized (CleanableResource.class) {
++                if (spareInflater == null) {
++                    spareInflater = inf;
++                    return;
+                 }
+             }
+-            // inflaters cache already closed - just end it.
+             inf.end();
+         }
+ 
+         public void run() {
+             IOException ioe = null;
+ 
+-            // Release cached inflaters and close the cache first
+-            Deque<Inflater> inflaters = this.inflaterCache;
+-            if (inflaters != null) {
+-                synchronized (inflaters) {
+-                    // no need to double-check as only one thread gets a
+-                    // chance to execute run() (Cleaner guarantee)...
+-                    Inflater inf;
+-                    while ((inf = inflaters.poll()) != null) {
+-                        inf.end();
+-                    }
+-                    // close inflaters cache
+-                    this.inflaterCache = null;
+-                }
+-            }
+-
+             // Close streams, release their inflaters
+             if (istreams != null) {
+                 synchronized (istreams) {

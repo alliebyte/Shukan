@@ -1,0 +1,12 @@
+# Four calls at a time, as in a library update or while reading: what running together costs and gains.
+host-init	1	call	{"id":"b1","method":"host.init","args":{"dataDirectory":"@WORK@/data","persistentDirectory":"@WORK@/data","contractVersion":1}}
+*	1	call	{"id":"b3","method":"extension.load","args":{"jar":"@OUT@/bench-extension.jar"}}
+*	5	call	{"id":"b5","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+*	5	call	{"id":"b7","method":"source.search","args":{"sourceId":"1441373392861797173","page":1,"query":"moon"}}
+*	5	call	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+details one by one x20	20	call	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+details 4 at a time x20	20	parallel	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+search one by one x40	40	call	{"id":"b7","method":"source.search","args":{"sourceId":"1441373392861797173","page":1,"query":"moon"}}
+search 4 at a time x40	40	parallel	{"id":"b7","method":"source.search","args":{"sourceId":"1441373392861797173","page":1,"query":"moon"}}
+image one by one x20	20	call	{"id":"b15","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?n=1"},"destination":"@WORK@/page.jpg"}}
+image 4 at a time x20	20	parallel	{"id":"b15","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?n=1"},"destination":"@WORK@/page#N.jpg"}}

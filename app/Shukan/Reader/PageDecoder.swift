@@ -3,7 +3,7 @@
 //  Shukan
 //
 //  Turns a fetched page file into an image the reader can show, off the main thread, and keeps
-//  the last few in a small memory cache so turning to a preloaded page shows it at once.
+//  those next to the shown page in memory so turning to a preloaded page shows it at once.
 //
 //  Pages are decoded at full resolution, so zooming in stays sharp, unless the page is very
 //  large: anything over `maxPixels` is scaled down to that many pixels, which keeps one page's
@@ -32,8 +32,12 @@ final class PageDecoder {
     #if DEBUG
     var timings: ReaderTimings?
     #endif
-    /// The files of the shown page and its neighbours; only these are decoded.
-    var wanted: Set<URL> = []
+    /// The files of the shown page and its neighbours; only these are decoded and kept.
+    var wanted: Set<URL> = [] {
+        didSet {
+            for file in oldValue.subtracting(wanted) { cache.removeObject(forKey: file.path as NSString) }
+        }
+    }
 
     private let cache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
@@ -117,7 +121,7 @@ final class PageDecoder {
         if let start { timings?.decode.append(ReaderTimings.milliseconds(start.duration(to: .now))) }
         #endif
         let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
-        cache.setObject(image, forKey: file.path as NSString, cost: cost)
+        if wanted.contains(file) { cache.setObject(image, forKey: file.path as NSString, cost: cost) }
         return .image(image)
     }
 

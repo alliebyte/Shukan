@@ -51,14 +51,17 @@ final class SeriesModel {
         details = SeriesDetails(initial: snapshot ?? manga)
     }
 
-    /// Loads once; a model coming back after `cancelAll` mid-load starts again.
-    func start(cached: SeriesDetails?) {
+    /// Loads once; a model coming back after `cancelAll` mid-load starts again. A saved copy is
+    /// shown at once, and is enough unless `refreshing`.
+    func start(cached: SeriesDetails?, refreshing: Bool = false) {
         guard phase == .idle else { return }
         if let cached {
             details = cached
             hasLoaded = true
-            phase = .loaded
-            return
+            guard refreshing else {
+                phase = .loaded
+                return
+            }
         }
         load()
     }
@@ -141,11 +144,60 @@ private struct SeriesSynopsis: View {
     }
 }
 
+/// One series. A local one whose files are renamed or edited here is shown afresh under its new path.
 struct SeriesView: View {
+    private let route: SeriesRoute
+    private let snapshot: Manga?
+    private let fromLibrary: Bool
+    private let provider: @Sendable () async throws -> any SourceServing
+    private let readerBackend: (@Sendable () async throws -> ReaderBackend)?
+    @State private var moved: SeriesRoute?
+    @State private var changes = 0
+    @State private var editing = false
+    @State private var renaming: Chapter?
+    @State private var deleting: Chapter?
+
+    init(route: SeriesRoute, snapshot: Manga? = nil, fromLibrary: Bool = false,
+         provider: @escaping @Sendable () async throws -> any SourceServing,
+         readerBackend: (@Sendable () async throws -> ReaderBackend)? = nil) {
+        self.route = route
+        self.snapshot = snapshot
+        self.fromLibrary = fromLibrary
+        self.provider = provider
+        self.readerBackend = readerBackend
+    }
+
+    var body: some View {
+        let shown = moved ?? route
+        SeriesScreen(route: shown, snapshot: changes == 0 ? snapshot : nil, fromLibrary: fromLibrary,
+                     provider: provider, readerBackend: changes == 0 ? readerBackend : nil,
+                     editing: $editing, renaming: $renaming, deleting: $deleting)
+            .id(changes)
+            .modifier(LocalSeriesEditing(route: shown, editing: $editing, renaming: $renaming,
+                                         removing: $deleting) { outcome in
+                guard case .changed(let path) = outcome else { return }
+                moved = LocalFiles.route(Manga(url: path, title: LocalLibrary.displayName(of: path)))
+                changes += 1
+            })
+    }
+
+    static func statusText(_ status: MangaStatus) -> String {
+        switch status {
+        case .unknown: String(localized: "Unknown")
+        case .ongoing: String(localized: "Ongoing")
+        case .completed: String(localized: "Completed")
+        case .licensed: String(localized: "Licensed")
+        case .publishingFinished: String(localized: "Publishing finished")
+        case .cancelled: String(localized: "Cancelled")
+        case .onHiatus: String(localized: "On hiatus")
+        }
+    }
+}
+
+private struct SeriesScreen: View {
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryUpdateManager.self) private var updater: LibraryUpdateManager?
     @Query private var saved: [LibraryEntry]
-    @Query private var chapterStates: [ChapterState]
     @State private var showingInfo: Bool
     @State private var showingAllGenres = false
     @State private var readerSettings = false
@@ -163,10 +215,17 @@ struct SeriesView: View {
     @State private var pendingCommitTarget: (entryID: UUID?, revision: Int)?
     private let provider: @Sendable () async throws -> any SourceServing
     private let readerBackend: (@Sendable () async throws -> ReaderBackend)?
+    @Binding private var editing: Bool
+    @Binding private var renaming: Chapter?
+    @Binding private var deleting: Chapter?
 
-    init(route: SeriesRoute, snapshot: Manga? = nil, fromLibrary: Bool = false,
+    init(route: SeriesRoute, snapshot: Manga?, fromLibrary: Bool,
          provider: @escaping @Sendable () async throws -> any SourceServing,
-         readerBackend: (@Sendable () async throws -> ReaderBackend)? = nil) {
+         readerBackend: (@Sendable () async throws -> ReaderBackend)?,
+         editing: Binding<Bool>, renaming: Binding<Chapter?>, deleting: Binding<Chapter?>) {
+        _editing = editing
+        _renaming = renaming
+        _deleting = deleting
         self.provider = provider
         self.readerBackend = readerBackend
         self.route = route
@@ -174,7 +233,6 @@ struct SeriesView: View {
         let source = route.source.id.rawValue
         let url = route.manga.url
         _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
-        _chapterStates = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
         _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, snapshot: snapshot, provider: provider))
     }
 
@@ -189,14 +247,7 @@ struct SeriesView: View {
     }
 
     private var progressByURL: [String: ChapterProgress] {
-        var latest: [String: ChapterState] = [:]
-        for state in chapterStates {
-            if let existing = latest[state.chapterURL], existing.updatedAt >= state.updatedAt {
-                continue
-            }
-            latest[state.chapterURL] = state
-        }
-        return latest.mapValues(\.progress)
+        library.progress.series(.init(sourceID: route.source.id.rawValue, seriesURL: route.manga.url)).chapters
     }
 
     /// The series' page on the site from the extension, or the source's site if it has none.
@@ -257,8 +308,9 @@ struct SeriesView: View {
         .task {
             if model.phase == .idle {
                 let cached = matchingSavedEntry?.cachedDetails
-                if cached == nil { captureCommitTarget() }
-                model.start(cached: cached)
+                // Local files may have changed since, and reading them again takes no network.
+                if cached == nil || route.isLocal { captureCommitTarget() }
+                model.start(cached: cached, refreshing: route.isLocal)
             }
         }
         .onChange(of: model.phase) { _, newPhase in
@@ -350,7 +402,11 @@ struct SeriesView: View {
                         }
                     }
                 }
-                Button("Open Website", systemImage: "globe") { openWebsite() }
+                if route.isLocal {
+                    Button("Edit Series", systemImage: "pencil") { editing = true }
+                } else {
+                    Button("Open Website", systemImage: "globe") { openWebsite() }
+                }
             }
         }
         .sheet(item: $website) { route in
@@ -368,18 +424,19 @@ struct SeriesView: View {
             let source = model.source.id
             let package = route.package
 
-            if let entry = matchingSavedEntry, let data = entry.coverData, let local = UIImage(data: data) {
-                cover = local
-                displayedCoverURL = entry.cachedCoverURL
+            if let entry = matchingSavedEntry, let local = await LibraryCovers.image(of: entry) {
+                cover = local.image
+                displayedCoverURL = local.url
                 if displayedCoverURL == preferredURL { return }
             }
+            guard !Task.isCancelled else { return }
             if let image = await CoverCache.load(source: source, package: package,
                                                  urlString: preferredURL, provider: provider) {
                 guard !Task.isCancelled, let url = preferredURL else { return }
                 cover = image
                 displayedCoverURL = url
-                if let entry = matchingSavedEntry, entry.cover == url, let data = image.pngData() {
-                    library.write { _ in entry.saveCover(data, url: url) }
+                if let entry = matchingSavedEntry {
+                    await LibraryCovers.save(image, url: url, of: entry, in: library)
                 }
             } else if !Task.isCancelled, cover == nil, originalURL != preferredURL,
                       let image = await CoverCache.load(source: source, package: package,
@@ -389,16 +446,16 @@ struct SeriesView: View {
                 // replacement fails and there is no cover on screen yet.
                 // The updater may have saved the preferred image during the fallback request.
                 if let entry = matchingSavedEntry, entry.cachedCoverURL == preferredURL,
-                   let data = entry.coverData, let current = UIImage(data: data) {
-                    cover = current
+                   let current = await LibraryCovers.image(of: entry) {
+                    cover = current.image
                     displayedCoverURL = preferredURL
                     return
                 }
                 cover = image
                 displayedCoverURL = originalURL
                 if let entry = matchingSavedEntry, entry.cover == preferredURL,
-                   let url = originalURL, let data = image.pngData() {
-                    library.write { _ in entry.saveCover(data, url: url) }
+                   let url = originalURL {
+                    await LibraryCovers.save(image, url: url, of: entry, in: library)
                 }
             }
         }
@@ -450,10 +507,10 @@ struct SeriesView: View {
                         .accessibilityLabel(Text("Artist: \(artist)"))
                 }
                 if let status = details.status {
-                    Label(Self.statusText(status), systemImage: Self.statusIcon(status))
-                        .accessibilityLabel(Text("Status: \(Self.statusText(status))"))
+                    Label(SeriesView.statusText(status), systemImage: Self.statusIcon(status))
+                        .accessibilityLabel(Text("Status: \(SeriesView.statusText(status))"))
                 }
-                Label(model.source.name, systemImage: "globe")
+                Label(model.source.name, systemImage: route.isLocal ? "folder" : "globe")
                     .accessibilityLabel(Text("Source: \(model.source.name)"))
             }
             .font(.subheadline)
@@ -476,6 +533,7 @@ struct SeriesView: View {
         }
         let sourceID = route.source.id.rawValue
         let seriesURL = route.manga.url
+        let previous = ChapterBatch.Previous(in: details.chapters, progressByURL: progressMap)
         let primaryAction = ChapterBatch.primaryAction(in: details.chapters, progressByURL: progressMap)
 
         Section {
@@ -490,8 +548,10 @@ struct SeriesView: View {
                         model.retry()
                     }
                         .buttonStyle(.borderedProminent)
-                    Button("Open Website") { openWebsite() }
-                        .buttonStyle(.bordered)
+                    if !route.isLocal {
+                        Button("Open Website") { openWebsite() }
+                            .buttonStyle(.bordered)
+                    }
                 }
             }
             if model.hasLoaded {
@@ -525,9 +585,7 @@ struct SeriesView: View {
                     let progress = progressMap[row.chapter.url]
                     let isRead = progress?.isRead ?? false
                     let isBookmarked = progress?.isBookmarked ?? false
-                    let previousURLs = ChapterBatch.previousChapterURLs(from: row, in: details.chapters)
-                    let allPreviousRead = !previousURLs.isEmpty
-                        && previousURLs.allSatisfy { progressMap[$0]?.isRead == true }
+                    let (hasPrevious, allPreviousRead) = previous.state(of: row)
 
                     let download = downloads.item(series: route, chapter: row.chapter)
 
@@ -580,13 +638,21 @@ struct SeriesView: View {
                             Label(isBookmarked ? "Remove Bookmark" : "Bookmark",
                                   systemImage: isBookmarked ? "bookmark.slash" : "bookmark")
                         }
+                        if route.isLocal {
+                            Divider()
+                            // The images straight in a folder are named with their series.
+                            if row.chapter.url != seriesURL {
+                                Button("Rename", systemImage: "pencil") { renaming = row.chapter }
+                            }
+                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = row.chapter }
+                        }
                         Divider()
                         downloadMenuItems(row: row, item: download)
-                        if !previousURLs.isEmpty {
+                        if hasPrevious {
                             Divider()
                             Button {
                                 library.setRead(!allPreviousRead, sourceID: sourceID, seriesURL: seriesURL,
-                                                chapterURLs: previousURLs)
+                                                chapterURLs: ChapterBatch.previousChapterURLs(from: row, in: details.chapters))
                             } label: {
                                 Label(allPreviousRead ? "Mark Previous as Unread" : "Mark Previous as Read",
                                       systemImage: allPreviousRead ? "circle" : "checkmark.circle.badge.plus")
@@ -617,8 +683,8 @@ struct SeriesView: View {
 
     private var downloads: DownloadManager { library.downloads }
 
-    /// Downloads are offered only for series saved in the library.
-    private var canDownload: Bool { matchingSavedEntry != nil }
+    /// Downloads are offered only for series saved in the library, and never for local files.
+    private var canDownload: Bool { matchingSavedEntry != nil && !route.isLocal }
 
     private func enqueueDownload(_ row: ChapterRow) {
         guard canDownload else { return }
@@ -754,18 +820,6 @@ struct SeriesView: View {
         }
         .font(.subheadline.weight(.medium))
         .textCase(nil)
-    }
-
-    static func statusText(_ status: MangaStatus) -> String {
-        switch status {
-        case .unknown: String(localized: "Unknown")
-        case .ongoing: String(localized: "Ongoing")
-        case .completed: String(localized: "Completed")
-        case .licensed: String(localized: "Licensed")
-        case .publishingFinished: String(localized: "Publishing finished")
-        case .cancelled: String(localized: "Cancelled")
-        case .onHiatus: String(localized: "On hiatus")
-        }
     }
 
     private static func statusIcon(_ status: MangaStatus) -> String {

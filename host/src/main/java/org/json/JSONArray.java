@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-// Shūkan's stand-in for Android's org.json.JSONArray.
+// Shūkan's stand-in for Android's org.json.JSONArray. It answers as Android's class does: a null put
+// here stays null (get refuses it, optString falls back), other values are kept as they are.
 package org.json;
 
 import java.lang.reflect.Array;
@@ -9,26 +10,30 @@ import java.util.List;
 
 public class JSONArray {
 
-    private final List<Object> values = new ArrayList<>();
+    private final List<Object> values;
 
     public JSONArray() {
+        values = new ArrayList<>();
     }
 
-    public JSONArray(Collection<?> copyFrom) {
+    @SuppressWarnings("rawtypes")
+    public JSONArray(Collection copyFrom) {
         this();
-        for (Object o : copyFrom) {
-            put(o);
+        if (copyFrom != null) {
+            for (Object o : copyFrom) {
+                values.add(JSONObject.wrap(o));
+            }
         }
     }
 
     public JSONArray(Object array) throws JSONException {
         this();
         if (!array.getClass().isArray()) {
-            throw new JSONException("Not an array: " + array.getClass());
+            throw new JSONException("Not a primitive array: " + array.getClass());
         }
         int length = Array.getLength(array);
         for (int i = 0; i < length; i++) {
-            put(Array.get(array, i));
+            values.add(JSONObject.wrap(Array.get(array, i)));
         }
     }
 
@@ -37,25 +42,11 @@ public class JSONArray {
     }
 
     public JSONArray(JSONTokener readFrom) throws JSONException {
-        char c = readFrom.nextClean();
-        if (c != '[') {
-            throw readFrom.syntaxError("A JSONArray text must begin with '['");
+        Object object = readFrom.nextValue();
+        if (!(object instanceof JSONArray)) {
+            throw JSON.mismatch(object, "JSONArray");
         }
-        while (true) {
-            c = readFrom.nextClean();
-            if (c == ']') {
-                return;
-            }
-            readFrom.back();
-            values.add(readFrom.nextValue());
-            c = readFrom.nextClean();
-            if (c == ']') {
-                return;
-            }
-            if (c != ',' && c != ';') {
-                throw readFrom.syntaxError("Expected a ',' or ']'");
-            }
-        }
+        values = ((JSONArray) object).values;
     }
 
     public int length() {
@@ -68,8 +59,7 @@ public class JSONArray {
     }
 
     public JSONArray put(double value) throws JSONException {
-        JSONObject.testValidity(value);
-        values.add(value);
+        values.add(JSON.checkDouble(value));
         return this;
     }
 
@@ -84,8 +74,13 @@ public class JSONArray {
     }
 
     public JSONArray put(Object value) {
-        values.add(JSONObject.wrap(value));
+        values.add(value);
         return this;
+    }
+
+    void checkedPut(Object value) throws JSONException {
+        JSON.checkNumber(value);
+        values.add(value);
     }
 
     public JSONArray put(int index, boolean value) throws JSONException {
@@ -93,7 +88,6 @@ public class JSONArray {
     }
 
     public JSONArray put(int index, double value) throws JSONException {
-        JSONObject.testValidity(value);
         return put(index, (Object) value);
     }
 
@@ -105,14 +99,13 @@ public class JSONArray {
         return put(index, (Object) value);
     }
 
+    /** Sets the value at the index, filling up with nulls if the array is shorter. */
     public JSONArray put(int index, Object value) throws JSONException {
-        if (index < 0) {
-            throw new JSONException("index out of bounds: " + index);
-        }
+        JSON.checkNumber(value);
         while (values.size() <= index) {
-            values.add(JSONObject.NULL);
+            values.add(null);
         }
-        values.set(index, JSONObject.wrap(value));
+        values.set(index, value);
         return this;
     }
 
@@ -122,93 +115,30 @@ public class JSONArray {
     }
 
     public Object get(int index) throws JSONException {
-        Object object = opt(index);
+        if (index < 0 || index >= values.size()) {
+            throw new JSONException("Index " + index + " out of range [0.." + values.size() + ")");
+        }
+        Object object = values.get(index);
         if (object == null) {
-            throw new JSONException("No value at " + index);
+            throw new JSONException("Value at " + index + " is null.");
         }
         return object;
     }
 
     public Object opt(int index) {
-        if (index < 0 || index >= values.size()) {
-            return null;
-        }
-        return values.get(index);
+        return index < 0 || index >= values.size() ? null : values.get(index);
     }
 
+    /** Returns the value that was there, or null if the index is out of range. */
     public Object remove(int index) {
-        return values.remove(index);
+        return index < 0 || index >= values.size() ? null : values.remove(index);
     }
 
     public boolean getBoolean(int index) throws JSONException {
         Object object = get(index);
-        if (object instanceof Boolean) {
-            return (Boolean) object;
-        } else if (object instanceof String) {
-            return JSONObject.stringToBoolean((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + index
-                + " of type " + object.getClass().getName() + " cannot be converted to boolean");
-    }
-
-    public double getDouble(int index) throws JSONException {
-        Object object = get(index);
-        if (object instanceof Number) {
-            return ((Number) object).doubleValue();
-        } else if (object instanceof String) {
-            return JSONObject.stringToDouble((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + index
-                + " of type " + object.getClass().getName() + " cannot be converted to double");
-    }
-
-    public int getInt(int index) throws JSONException {
-        Object object = get(index);
-        if (object instanceof Number) {
-            return ((Number) object).intValue();
-        } else if (object instanceof String) {
-            return JSONObject.stringToInt((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + index
-                + " of type " + object.getClass().getName() + " cannot be converted to int");
-    }
-
-    public long getLong(int index) throws JSONException {
-        Object object = get(index);
-        if (object instanceof Number) {
-            return ((Number) object).longValue();
-        } else if (object instanceof String) {
-            return JSONObject.stringToLong((String) object);
-        }
-        throw new JSONException("Value " + object + " at " + index
-                + " of type " + object.getClass().getName() + " cannot be converted to long");
-    }
-
-    public String getString(int index) throws JSONException {
-        Object object = get(index);
-        if (object instanceof String) {
-            return (String) object;
-        }
-        throw new JSONException("Value " + object + " at " + index
-                + " of type " + object.getClass().getName() + " cannot be converted to string");
-    }
-
-    public JSONArray getJSONArray(int index) throws JSONException {
-        Object object = get(index);
-        if (object instanceof JSONArray) {
-            return (JSONArray) object;
-        }
-        throw new JSONException("Value " + object + " at " + index
-                + " of type " + object.getClass().getName() + " cannot be converted to JSONArray");
-    }
-
-    public JSONObject getJSONObject(int index) throws JSONException {
-        Object object = get(index);
-        if (object instanceof JSONObject) {
-            return (JSONObject) object;
-        }
-        throw new JSONException("Value " + object + " at " + index
-                + " of type " + object.getClass().getName() + " cannot be converted to JSONObject");
+        Boolean result = JSON.toBoolean(object);
+        if (result == null) throw JSON.mismatch(index, object, "boolean");
+        return result;
     }
 
     public boolean optBoolean(int index) {
@@ -216,29 +146,31 @@ public class JSONArray {
     }
 
     public boolean optBoolean(int index, boolean fallback) {
-        Object object = opt(index);
-        if (object != null) {
-            try {
-                return getBoolean(index);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Boolean result = JSON.toBoolean(opt(index));
+        return result != null ? result : fallback;
+    }
+
+    public double getDouble(int index) throws JSONException {
+        Object object = get(index);
+        Number result = JSON.toNumber(object);
+        if (result == null) throw JSON.mismatch(index, object, "double");
+        return result.doubleValue();
     }
 
     public double optDouble(int index) {
-        return optDouble(index, 0.0);
+        return optDouble(index, Double.NaN);
     }
 
     public double optDouble(int index, double fallback) {
-        Object object = opt(index);
-        if (object != null) {
-            try {
-                return getDouble(index);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Number result = JSON.toNumber(opt(index));
+        return result != null ? result.doubleValue() : fallback;
+    }
+
+    public int getInt(int index) throws JSONException {
+        Object object = get(index);
+        Number result = JSON.toNumber(object);
+        if (result == null) throw JSON.mismatch(index, object, "int");
+        return result.intValue();
     }
 
     public int optInt(int index) {
@@ -246,14 +178,15 @@ public class JSONArray {
     }
 
     public int optInt(int index, int fallback) {
-        Object object = opt(index);
-        if (object != null) {
-            try {
-                return getInt(index);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Number result = JSON.toNumber(opt(index));
+        return result != null ? result.intValue() : fallback;
+    }
+
+    public long getLong(int index) throws JSONException {
+        Object object = get(index);
+        Number result = JSON.toNumber(object);
+        if (result == null) throw JSON.mismatch(index, object, "long");
+        return result.longValue();
     }
 
     public long optLong(int index) {
@@ -261,14 +194,16 @@ public class JSONArray {
     }
 
     public long optLong(int index, long fallback) {
-        Object object = opt(index);
-        if (object != null) {
-            try {
-                return getLong(index);
-            } catch (JSONException ignored) {
-            }
-        }
-        return fallback;
+        Number result = JSON.toNumber(opt(index));
+        return result != null ? result.longValue() : fallback;
+    }
+
+    /** The value as text; numbers, booleans, objects and even null ("null") are converted. */
+    public String getString(int index) throws JSONException {
+        Object object = get(index);
+        String result = object.toString();
+        if (result == null) throw JSON.mismatch(index, object, "String");
+        return result;
     }
 
     public String optString(int index) {
@@ -276,11 +211,14 @@ public class JSONArray {
     }
 
     public String optString(int index, String fallback) {
-        Object object = opt(index);
-        if (object != null) {
-            return String.valueOf(object);
-        }
-        return fallback;
+        String result = JSON.toString(opt(index));
+        return result != null ? result : fallback;
+    }
+
+    public JSONArray getJSONArray(int index) throws JSONException {
+        Object object = get(index);
+        if (object instanceof JSONArray) return (JSONArray) object;
+        throw JSON.mismatch(index, object, "JSONArray");
     }
 
     public JSONArray optJSONArray(int index) {
@@ -288,32 +226,38 @@ public class JSONArray {
         return object instanceof JSONArray ? (JSONArray) object : null;
     }
 
+    public JSONObject getJSONObject(int index) throws JSONException {
+        Object object = get(index);
+        if (object instanceof JSONObject) return (JSONObject) object;
+        throw JSON.mismatch(index, object, "JSONObject");
+    }
+
     public JSONObject optJSONObject(int index) {
         Object object = opt(index);
         return object instanceof JSONObject ? (JSONObject) object : null;
     }
 
+    /** The values as JSON text with the separator between them. */
     public String join(String separator) throws JSONException {
-        StringBuilder result = new StringBuilder();
-        for (int i = 0; i < length(); i++) {
+        JSONStringer writer = JSONStringer.loose();
+        for (int i = 0; i < values.size(); i++) {
             if (i > 0) {
-                result.append(separator);
+                writer.raw(separator);
             }
-            result.append(JSONObject.valueToString(get(i), 0));
+            writer.value(values.get(i));
         }
-        return result.toString();
+        return writer.written();
     }
 
+    /** Pairs the names with the values as far as both go; null if there is no pair. */
     public JSONObject toJSONObject(JSONArray names) throws JSONException {
-        if (names == null) {
+        int length = names == null ? 0 : Math.min(names.length(), values.size());
+        if (length == 0) {
             return null;
         }
         JSONObject result = new JSONObject();
-        for (int i = 0; i < length(); i++) {
-            Object value = opt(i);
-            if (value != null) {
-                result.put(names.getString(i), value);
-            }
+        for (int i = 0; i < length; i++) {
+            result.put(JSON.toString(names.opt(i)), opt(i));
         }
         return result;
     }
@@ -326,6 +270,7 @@ public class JSONArray {
         writer.endArray();
     }
 
+    /** The JSON text, or null if a value cannot be written (a number that is not finite). */
     @Override
     public String toString() {
         try {
@@ -338,9 +283,6 @@ public class JSONArray {
     }
 
     public String toString(int indentSpaces) throws JSONException {
-        if (indentSpaces <= 0) {
-            return toString();
-        }
         JSONStringer writer = new JSONStringer(indentSpaces);
         writeTo(writer);
         return writer.toString();
@@ -348,7 +290,7 @@ public class JSONArray {
 
     @Override
     public boolean equals(Object o) {
-        return o instanceof JSONArray && values.equals(((JSONArray) o).values);
+        return o instanceof JSONArray && ((JSONArray) o).values.equals(values);
     }
 
     @Override

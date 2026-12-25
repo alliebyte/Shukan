@@ -1,161 +1,172 @@
 // SPDX-License-Identifier: MPL-2.0
-// Shūkan's stand-in for Android's org.json.JSONStringer.
+// Shūkan's stand-in for Android's org.json.JSONStringer. It writes the same text as Android's class:
+// "/" is escaped, whole doubles have no fraction, and objects of other types are written as strings.
 package org.json;
 
-import java.util.ArrayDeque;
-import java.util.Collection;
-import java.util.Deque;
-import java.util.Map;
+import java.util.Arrays;
 
 public class JSONStringer {
-
-    private static final class Frame {
-        final boolean object;
-        int count;
-        boolean expectingValue;
-
-        Frame(boolean object) {
-            this.object = object;
-        }
-    }
+    // What the innermost open bracket holds so far.
+    private static final char EMPTY_ARRAY = '[';
+    private static final char ARRAY = ']';
+    private static final char EMPTY_OBJECT = '{';
+    private static final char OBJECT = '}';
+    private static final char KEY_WITHOUT_VALUE = ':';
+    /** Values with nothing around or between them (JSONArray.join). */
+    private static final char LOOSE = ' ';
 
     private final StringBuilder out = new StringBuilder();
-    private final Deque<Frame> stack = new ArrayDeque<>();
-    private final int indentFactor;
-    private boolean closed;
+    private char[] stack = new char[8];
+    private int depth;
+    /** Null writes everything on one line; an empty text still breaks lines. */
+    private final String indent;
 
     public JSONStringer() {
-        this.indentFactor = 0;
+        indent = null;
     }
 
     JSONStringer(int indentSpaces) {
-        this.indentFactor = Math.max(0, indentSpaces);
+        indent = " ".repeat(indentSpaces);
     }
 
-    private void indent(int level) {
-        for (int i = 0; i < indentFactor * level; i++) {
-            out.append(' ');
+    static JSONStringer loose() throws JSONException {
+        JSONStringer writer = new JSONStringer();
+        writer.push(LOOSE);
+        return writer;
+    }
+
+    /** Text between loose values. */
+    void raw(String text) {
+        out.append(text);
+    }
+
+    String written() {
+        return out.toString();
+    }
+
+    public JSONStringer array() throws JSONException {
+        return open(EMPTY_ARRAY);
+    }
+
+    public JSONStringer endArray() throws JSONException {
+        return close(EMPTY_ARRAY, ARRAY);
+    }
+
+    public JSONStringer object() throws JSONException {
+        return open(EMPTY_OBJECT);
+    }
+
+    public JSONStringer endObject() throws JSONException {
+        return close(EMPTY_OBJECT, OBJECT);
+    }
+
+    private JSONStringer open(char bracket) throws JSONException {
+        if (depth == 0) {
+            if (out.length() > 0) {
+                throw new JSONException("Nesting problem: multiple top-level roots");
+            }
+        } else {
+            beforeValue();
         }
+        push(bracket);
+        out.append(bracket);
+        return this;
+    }
+
+    private JSONStringer close(char empty, char filled) throws JSONException {
+        char top = top();
+        if (top != empty && top != filled) {
+            throw new JSONException("Nesting problem");
+        }
+        depth--;
+        if (top == filled) {
+            newline();
+        }
+        out.append(filled);
+        return this;
+    }
+
+    private void push(char state) {
+        if (depth == stack.length) {
+            stack = Arrays.copyOf(stack, depth * 2);
+        }
+        stack[depth++] = state;
+    }
+
+    private char top() throws JSONException {
+        if (depth == 0) {
+            throw new JSONException("Nesting problem");
+        }
+        return stack[depth - 1];
+    }
+
+    private void newline() {
+        if (indent == null) {
+            return;
+        }
+        out.append('\n');
+        for (int i = 0; i < depth; i++) {
+            out.append(indent);
+        }
+    }
+
+    public JSONStringer key(String name) throws JSONException {
+        if (name == null) {
+            throw new JSONException("Names must be non-null");
+        }
+        char top = top();
+        if (top == OBJECT) {
+            out.append(',');
+        } else if (top != EMPTY_OBJECT) {
+            throw new JSONException("Nesting problem");
+        }
+        newline();
+        stack[depth - 1] = KEY_WITHOUT_VALUE;
+        quoteTo(out, name);
+        return this;
     }
 
     private void beforeValue() throws JSONException {
-        if (stack.isEmpty()) {
-            if (closed) {
-                throw new JSONException("JSON document must contain exactly one top-level value");
-            }
-            closed = true;
-            return;
-        }
-        Frame frame = stack.peek();
-        if (frame.object) {
-            if (!frame.expectingValue) {
-                throw new JSONException("Object values must be preceded by a key");
-            }
-            out.append(indentFactor > 0 ? ": " : ":");
-            frame.expectingValue = false;
-        } else {
-            if (frame.count > 0) {
+        switch (top()) {
+            case EMPTY_ARRAY:
+                stack[depth - 1] = ARRAY;
+                newline();
+                break;
+            case ARRAY:
                 out.append(',');
-            }
-            if (indentFactor > 0) {
-                out.append('\n');
-                indent(stack.size());
-            }
-            frame.count++;
+                newline();
+                break;
+            case KEY_WITHOUT_VALUE:
+                out.append(indent == null ? ":" : ": ");
+                stack[depth - 1] = OBJECT;
+                break;
+            case LOOSE:
+                break;
+            default:
+                throw new JSONException("Nesting problem");
         }
     }
 
-    private JSONStringer rawValue(String value) throws JSONException {
+    public JSONStringer value(boolean value) throws JSONException {
         beforeValue();
         out.append(value);
         return this;
     }
 
-    private JSONStringer open(boolean object) throws JSONException {
-        beforeValue();
-        stack.push(new Frame(object));
-        out.append(object ? '{' : '[');
-        return this;
-    }
-
-    private JSONStringer close(boolean object) throws JSONException {
-        Frame frame = stack.peek();
-        if (frame == null || frame.object != object) {
-            throw new JSONException(object
-                    ? "End object without a matching 'object'"
-                    : "End array without a matching 'array'");
-        }
-        if (frame.object && frame.expectingValue) {
-            throw new JSONException("Object key without a value");
-        }
-        stack.pop();
-        if (frame.count > 0 && indentFactor > 0) {
-            out.append('\n');
-            indent(stack.size());
-        }
-        out.append(object ? '}' : ']');
-        return this;
-    }
-
-    public JSONStringer array() throws JSONException {
-        return open(false);
-    }
-
-    public JSONStringer endArray() throws JSONException {
-        return close(false);
-    }
-
-    public JSONStringer object() throws JSONException {
-        return open(true);
-    }
-
-    public JSONStringer endObject() throws JSONException {
-        return close(true);
-    }
-
-    public JSONStringer key(String name) throws JSONException {
-        if (name == null) {
-            throw new JSONException("Null name");
-        }
-        Frame frame = stack.peek();
-        if (frame == null || !frame.object || frame.expectingValue) {
-            throw new JSONException("Keys must be written inside an object");
-        }
-        if (frame.count > 0) {
-            out.append(',');
-        }
-        if (indentFactor > 0) {
-            out.append('\n');
-            indent(stack.size());
-        }
-        out.append(JSONObject.quote(name));
-        frame.expectingValue = true;
-        frame.count++;
-        return this;
-    }
-
-    public JSONStringer value(boolean value) throws JSONException {
-        return rawValue(value ? "true" : "false");
-    }
-
     public JSONStringer value(double value) throws JSONException {
-        return rawValue(JSONObject.numberToString(Double.valueOf(value)));
+        beforeValue();
+        out.append(JSONObject.numberToString(value));
+        return this;
     }
 
     public JSONStringer value(long value) throws JSONException {
-        return rawValue(Long.toString(value));
+        beforeValue();
+        out.append(value);
+        return this;
     }
 
     public JSONStringer value(Object value) throws JSONException {
-        if (value == null || value == JSONObject.NULL) {
-            return rawValue("null");
-        }
-        if (value instanceof Number) {
-            return rawValue(JSONObject.numberToString((Number) value));
-        }
-        if (value instanceof Boolean) {
-            return rawValue(value.toString());
-        }
+        top();
         if (value instanceof JSONObject) {
             ((JSONObject) value).writeTo(this);
             return this;
@@ -164,23 +175,58 @@ public class JSONStringer {
             ((JSONArray) value).writeTo(this);
             return this;
         }
-        if (value instanceof Map) {
-            new JSONObject((Map<?, ?>) value).writeTo(this);
-            return this;
+        beforeValue();
+        if (value == null || value == JSONObject.NULL || value instanceof Boolean) {
+            out.append(value);
+        } else if (value instanceof Number) {
+            out.append(JSONObject.numberToString((Number) value));
+        } else {
+            quoteTo(out, value.toString());
         }
-        if (value instanceof Collection) {
-            new JSONArray((Collection<?>) value).writeTo(this);
-            return this;
-        }
-        if (value.getClass().isArray()) {
-            new JSONArray(value).writeTo(this);
-            return this;
-        }
-        return rawValue(JSONObject.quote(value.toString()));
+        return this;
     }
 
+    static void quoteTo(StringBuilder out, String text) {
+        out.append('"');
+        int start = 0;
+        int length = text.length();
+        for (int i = 0; i < length; i++) {
+            char c = text.charAt(i);
+            if (c >= ' ' && c != '"' && c != '\\' && c != '/') {
+                continue;
+            }
+            out.append(text, start, i).append('\\');
+            start = i + 1;
+            switch (c) {
+                case '\t':
+                    out.append('t');
+                    break;
+                case '\b':
+                    out.append('b');
+                    break;
+                case '\n':
+                    out.append('n');
+                    break;
+                case '\r':
+                    out.append('r');
+                    break;
+                case '\f':
+                    out.append('f');
+                    break;
+                default:
+                    if (c < ' ') {
+                        out.append(c < 0x10 ? "u000" : "u00").append(Integer.toHexString(c));
+                    } else {
+                        out.append(c);
+                    }
+            }
+        }
+        out.append(text, start, length).append('"');
+    }
+
+    /** What was written so far, or null if that is nothing. */
     @Override
     public String toString() {
-        return out.toString();
+        return out.length() == 0 ? null : out.toString();
     }
 }

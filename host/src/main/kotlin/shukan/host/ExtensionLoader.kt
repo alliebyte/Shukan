@@ -4,7 +4,6 @@ package shukan.host
 import com.android.apksig.internal.apk.AndroidBinXmlParser
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
-import org.w3c.dom.Element
 import java.io.File
 import java.io.OutputStream
 import java.net.URLClassLoader
@@ -32,7 +31,7 @@ data class ExtensionInfo(
 class LoadedExtension(
     val info: ExtensionInfo,
     val sources: List<Source>,
-    /** The class loader holding the extension's classes; closed when the extension is unloaded. */
+    /** The class loader holding the extension's classes. Closing it breaks calls that are still running. */
     val loader: URLClassLoader? = null,
 )
 
@@ -68,6 +67,27 @@ object ExtensionLoader {
     }
 
     private fun readTextManifest(manifestBytes: ByteArray, signingKey: String?, name: String): ExtensionInfo {
+        val elements =
+            PlainXml.elements(manifestBytes) ?: try {
+                parseXml(manifestBytes)
+            } catch (e: Exception) {
+                error("The manifest of $name is not readable: ${e.message}")
+            }
+        val root = elements.first().attributes
+        val meta = HashMap<String, String>()
+        for (element in elements) {
+            if (element.name == "meta-data") {
+                meta[element.attributes["android:name"].orEmpty()] = element.attributes["android:value"].orEmpty()
+            }
+        }
+        return manifestInfo(
+            root["package"].orEmpty(), root["android:versionName"].orEmpty(),
+            root["android:versionCode"]?.toIntOrNull(), meta, signingKey,
+        )
+    }
+
+    /** The elements in the order they start, the root first. */
+    internal fun parseXml(bytes: ByteArray): List<PlainXml.Element> {
         // The manifest comes from a downloaded file: no DTDs and no external entities.
         val factory =
             DocumentBuilderFactory.newInstance().apply {
@@ -75,23 +95,11 @@ object ExtensionLoader {
                 setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
                 isNamespaceAware = false
             }
-        val document =
-            try {
-                factory.newDocumentBuilder().parse(manifestBytes.inputStream())
-            } catch (e: Exception) {
-                error("The manifest of $name is not readable: ${e.message}")
-            }
-        val root = document.documentElement
-        val meta = HashMap<String, String>()
-        val nodes = document.getElementsByTagName("meta-data")
-        for (i in 0 until nodes.length) {
-            val element = nodes.item(i) as Element
-            meta[element.getAttribute("android:name")] = element.getAttribute("android:value")
+        val nodes = factory.newDocumentBuilder().parse(bytes.inputStream()).getElementsByTagName("*")
+        return List(nodes.length) { i ->
+            val attributes = nodes.item(i).attributes
+            PlainXml.Element(nodes.item(i).nodeName, (0 until attributes.length).associate { attributes.item(it).nodeName to attributes.item(it).nodeValue })
         }
-        return manifestInfo(
-            root.getAttribute("package"), root.getAttribute("android:versionName"),
-            root.getAttribute("android:versionCode").toIntOrNull(), meta, signingKey,
-        )
     }
 
     private val EXTENSION_METADATA = setOf("tachiyomi.extension.class", "tachiyomi.extension.nsfw", "tachiyomix.extensionLib")

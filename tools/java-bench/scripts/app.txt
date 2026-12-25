@@ -1,0 +1,20 @@
+# What the app does in a normal session: start, load two extensions, browse, search, open a series,
+# list pages, fetch pages. First calls and repeats apart, then three idle seconds.
+host-init	1	call	{"id":"b1","method":"host.init","args":{"dataDirectory":"@WORK@/data","persistentDirectory":"@WORK@/data","contractVersion":1}}
+load-large-ext	1	call	{"id":"b2","method":"extension.load","args":{"jar":"@ROOT@/build/bundled-extensions/komga/tachiyomi-all.komga-v1.6.76.jar"}}
+load-bench-ext	1	call	{"id":"b3","method":"extension.load","args":{"jar":"@OUT@/bench-extension.jar"}}
+popular 1st	1	call	{"id":"b4","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+popular x10	10	call	{"id":"b5","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+search 1st	1	call	{"id":"b6","method":"source.search","args":{"sourceId":"1441373392861797173","page":1,"query":"moon"}}
+search x10	10	call	{"id":"b7","method":"source.search","args":{"sourceId":"1441373392861797173","page":1,"query":"moon"}}
+details+chapters 1st	1	call	{"id":"b8","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+details+chapters x10	10	call	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+pages (AES) 1st	1	call	{"id":"b10","method":"source.pages","args":{"sourceId":"1441373392861797173","chapter":{"url":"/chapter.html","name":"c"}}}
+pages (AES) x10	10	call	{"id":"b11","method":"source.pages","args":{"sourceId":"1441373392861797173","chapter":{"url":"/chapter.html","name":"c"}}}
+pages (script) 1st	1	call	{"id":"b12","method":"source.pages","args":{"sourceId":"1441373392861797173","chapter":{"url":"/scripted.html","name":"c"}}}
+pages (script) x10	10	call	{"id":"b13","method":"source.pages","args":{"sourceId":"1441373392861797173","chapter":{"url":"/scripted.html","name":"c"}}}
+image 1st	1	call	{"id":"b14","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?n=1"},"destination":"@WORK@/page.jpg"}}
+image x10	10	call	{"id":"b15","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?n=1"},"destination":"@WORK@/page.jpg"}}
+image shuffled 1st	1	call	{"id":"b16","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?shuffled=1"},"destination":"@WORK@/page.jpg"}}
+image shuffled x5	5	call	{"id":"b17","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?shuffled=1"},"destination":"@WORK@/page.jpg"}}
+idle 4 s	4000	sleep	

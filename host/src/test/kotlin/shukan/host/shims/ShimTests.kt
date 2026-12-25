@@ -222,8 +222,21 @@ private fun graphics() {
     check("createScaledBitmap with filter blends neighbours", Color.red(smooth.getPixel(1, 0)) in 1..254 && smooth.getPixel(0, 0) == Color.BLACK) {
         (0 until 4).joinToString { "%08x".format(smooth.getPixel(it, 0)) }
     }
+    fun stretched(paint: Paint?) =
+        Bitmap.createBitmap(4, 1, Bitmap.Config.ARGB_8888).also {
+            Canvas(it).drawBitmap(Bitmap.createBitmap(intArrayOf(Color.BLACK, Color.WHITE), 2, 1, Bitmap.Config.ARGB_8888), null, Rect(0, 0, 4, 1), paint)
+        }
+    check("a new Paint smooths a scaled bitmap, as on Android 10", listOf(Paint(), Paint(0), Paint().apply { isFilterBitmap = false; reset() }).all { Color.red(stretched(it).getPixel(1, 0)) in 1..254 })
+    check("without a paint, or with the filter off, pixels are repeated", listOf(null, Paint().apply { isFilterBitmap = false }, Paint().apply { flags = 0 }).all { stretched(it).getPixel(1, 0) == Color.BLACK })
+    check("a new Paint is anti-aliased, one made with flags only if they say so", Paint().isAntiAlias && !Paint(0).isAntiAlias && Paint(Paint.ANTI_ALIAS_FLAG).isAntiAlias)
     check("an immutable bitmap at its own size is returned as is", Bitmap.createScaledBitmap(small, 5, 3, true) === small)
     checkThrows("Canvas refuses an immutable bitmap", IllegalStateException::class.java) { Canvas(small) }
+    for ((name, copy) in listOf("a part" to Bitmap.createBitmap(small, 1, 0, 3, 2), "a scaled copy" to Bitmap.createScaledBitmap(small, 10, 6, true))) {
+        check("$name of an immutable bitmap can be drawn on, like Android's", copy.isMutable && runCatching {
+            Canvas(copy).drawColor(Color.RED)
+            copy.getPixel(2, 1)
+        }.getOrNull() == Color.RED)
+    }
     checkThrows("a recycled bitmap cannot be read", IllegalStateException::class.java) {
         noise(1, 1, 4).apply { recycle() }.getPixel(0, 0)
     }
@@ -246,6 +259,17 @@ private fun graphics() {
     check("inSampleSize 2 halves the size and inMutable gives a mutable bitmap", half.width == 32 && half.height == 24 && half.isMutable)
     check("bytes that are not an image decode to null", BitmapFactory.decodeByteArray(ByteArray(100) { it.toByte() }, 0, 100) == null && BitmapFactory.decodeStream(ByteArray(0).inputStream()) == null)
 
+    // A small file that declares 16000 x 16000 pixels is refused before they are allocated.
+    val filler = Random(6)
+    val huge = handMadePng(200, 200, grey = true) { _, _ -> filler.nextInt(256) } // ImageIO wants a file of some size
+    ByteBuffer.wrap(huge).putInt(16, 16_000).putInt(20, 16_000).putInt(29, CRC32().also { it.update(huge, 12, 17) }.value.toInt())
+    for (sample in listOf(1, 4)) {
+        checkThrows("an image with too many pixels is refused (inSampleSize $sample)", OutOfMemoryError::class.java) {
+            BitmapFactory.decodeByteArray(huge, 0, huge.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    }
+    check("its size can still be read", BitmapFactory.decodeByteArray(huge, 0, huge.size, bounds) == null && bounds.outWidth == 16_000 && bounds.outHeight == 16_000)
+
     // Alpha through PNG.
     val translucent = Bitmap.createBitmap(intArrayOf(0x00000000, 0xFF336699.toInt(), 0x80FF0000.toInt()), 3, 1, Bitmap.Config.ARGB_8888)
     val back = decode(png(translucent))
@@ -266,6 +290,11 @@ private fun graphics() {
     }
     val webp = ByteArrayOutputStream().also { original.compress(Bitmap.CompressFormat.WEBP, 80, it) }.toByteArray()
     check("WEBP is written losslessly", pixels(decode(webp)).contentEquals(pixels(original)))
+    val halfRed = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(0x80FF0000.toInt()) }
+    val overBlack = decode(ByteArrayOutputStream().also { halfRed.compress(Bitmap.CompressFormat.JPEG, 100, it) }.toByteArray())
+    check("JPEG shows a translucent picture over black",
+        overBlack.getPixel(8, 8).let { Color.red(it) in 124..132 && Color.green(it) < 4 && Color.alpha(it) == 255 } &&
+            halfRed.getPixel(8, 8) == 0x80FF0000.toInt()) { Integer.toHexString(overBlack.getPixel(8, 8)) }
     checkThrows("compress refuses quality 101", IllegalArgumentException::class.java) { photo.compress(Bitmap.CompressFormat.JPEG, 101, ByteArrayOutputStream()) }
 
     check("Color.parseColor", Color.parseColor("#FF0000") == Color.RED && Color.parseColor("#80112233") == 0x80112233.toInt() && Color.parseColor("navy") == 0xFF000080.toInt())
@@ -421,6 +450,39 @@ private fun text() {
     val outline = Bitmap.createBitmap(100, 60, Bitmap.Config.ARGB_8888)
     Canvas(outline).drawText("O", 20f, 50f, Paint().apply { textSize = 50f; style = Paint.Style.STROKE; strokeWidth = 2f })
     check("Style.STROKE draws an outline (the inside stays empty)", pixels(outline).count { it != 0 } in 50..1500) { "${pixels(outline).count { it != 0 }}" }
+
+    val looks = listOf<Pair<String, Paint.() -> Unit>>("plain" to {}, "slanted" to { textSkewX = -0.4f }, "wide" to { textScaleX = 1.8f }, "spaced" to { letterSpacing = 0.3f }, "bold" to { isFakeBoldText = true })
+    for ((name, look) in looks) {
+        val wrong = listOf("a", "x.", "Ag", "'", "_", "一", " b ", "😀").filter { name == "plain" || it != "😀" }.mapNotNull { sample ->
+            val paint = Paint().apply { textSize = 40f }.apply(look)
+            val sheet = Bitmap.createBitmap(300, 160, Bitmap.Config.ARGB_8888)
+            Canvas(sheet).drawText(sample, 80f, 80f, paint)
+            val drawn = Rect(300, 160, 0, 0)
+            pixels(sheet).forEachIndexed { i, pixel ->
+                if (pixel != 0) drawn.set(minOf(drawn.left, i % 300), minOf(drawn.top, i / 300), maxOf(drawn.right, i % 300 + 1), maxOf(drawn.bottom, i / 300 + 1))
+            }
+            drawn.offset(-80, -80)
+            val told = Rect().also { paint.getTextBounds(sample, 0, sample.length, it) }
+            val off = maxOf(Math.abs(told.left - drawn.left), Math.abs(told.top - drawn.top), Math.abs(told.right - drawn.right), Math.abs(told.bottom - drawn.bottom))
+            // CoreText's box is a little loose around slanted letters.
+            if (off > if (name == "slanted") 8 else 1) "\"$sample\" $told, drawn $drawn" else null
+        }
+        check("getTextBounds is the box around the drawn letters ($name)", wrong.isEmpty()) { wrong.joinToString("; ") }
+    }
+    val fontFile = java.io.File.createTempFile("font", ".ttf")
+    java.io.File("/System/Library/Fonts/Supplemental/Impact.ttf").copyTo(fontFile, overwrite = true)
+    val fromFile = Paint().apply { textSize = 40f; typeface = Typeface.createFromFile(fontFile) }
+    val inItsFont = fromFile.measureText("Hello")
+    val bold = Typeface.create(fromFile.typeface, Typeface.BOLD)
+    val inBold = Paint(fromFile).apply { typeface = bold }.measureText("Hello")
+    check("Typeface.createFromFile uses the file's font", inItsFont != Paint().apply { textSize = 40f }.measureText("Hello"))
+    fontFile.delete()
+    check("a font stays loaded after its file is deleted, also in bold", fromFile.measureText("Hello") == inItsFont &&
+        Paint(fromFile).apply { typeface = bold }.measureText("Hello") == inBold)
+    checkThrows("Typeface.createFromFile refuses a missing file", RuntimeException::class.java) { Typeface.createFromFile(fontFile) }
+
+    val blank = Rect(1, 2, 3, 4).also { Paint().getTextBounds("  ", 0, 2, it) }
+    check("getTextBounds of blank text is empty", blank == Rect()) { "$blank" }
 }
 
 /** A typeface span like the ones extensions set for characters their default font lacks. */

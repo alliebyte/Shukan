@@ -23,13 +23,12 @@ struct UpdatesView: View {
         SortDescriptor(\UpdateEntry.discoveredAt, order: .reverse),
         SortDescriptor(\UpdateEntry.batchPosition, order: .forward),
     ]) private var updates: [UpdateEntry]
-    @Query private var libraryEntries: [LibraryEntry]
-    @Query private var chapterStates: [ChapterState]
 
     @State private var reading: ReaderRoute?
     @State private var selectedSeries: SeriesRoute?
     @State private var showingSettings = false
     @State private var confirmingClear = false
+    @State private var viewer = UUID()
 
     private struct DaySection: Identifiable {
         let day: Date
@@ -37,9 +36,9 @@ struct UpdatesView: View {
         var id: Date { day }
     }
 
-    private var visibleLibraryEntries: [LibraryEntry] {
+    private var visibleLibraryEntries: [LibraryContents.Item] {
         let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        return libraryEntries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+        return library.contents.items.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
     }
 
     private var visibleUpdates: [UpdateEntry] {
@@ -53,27 +52,9 @@ struct UpdatesView: View {
         }
     }
 
-    private struct ChapterKey: Hashable {
-        let sourceID: String
-        let seriesURL: String
-        let chapterURL: String
-    }
-
-    private var progressByChapter: [ChapterKey: ChapterProgress] {
-        var latest: [ChapterKey: ChapterState] = [:]
-        for state in chapterStates {
-            let key = ChapterKey(sourceID: state.sourceID, seriesURL: state.seriesURL, chapterURL: state.chapterURL)
-            if let existing = latest[key], existing.updatedAt >= state.updatedAt {
-                continue
-            }
-            latest[key] = state
-        }
-        return latest.mapValues(\.progress)
-    }
-
     var body: some View {
         let daySections = sections
-        let progressMap = progressByChapter
+        let _ = library.progress.load(daySections.lazy.flatMap(\.items).map(\.seriesKey))
         let hasLibrarySeries = !visibleLibraryEntries.isEmpty
 
         NavigationStack {
@@ -87,12 +68,7 @@ struct UpdatesView: View {
                 ForEach(daySections) { section in
                     Section(Self.dayTitle(for: section.day)) {
                         ForEach(section.items) { entry in
-                            let key = ChapterKey(
-                                sourceID: entry.sourceID,
-                                seriesURL: entry.seriesURL,
-                                chapterURL: entry.chapterURL
-                            )
-                            let progress = progressMap[key]
+                            let progress = library.progress.series(entry.seriesKey).chapters[entry.chapterURL]
                             let isRead = progress?.isRead ?? false
                             let isBookmarked = progress?.isBookmarked ?? false
 
@@ -141,10 +117,10 @@ struct UpdatesView: View {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
             .onAppear {
-                updater.isViewingUpdatesTab = true
+                updater.updatesViewers.insert(viewer)
             }
             .onDisappear {
-                updater.isViewingUpdatesTab = false
+                updater.updatesViewers.remove(viewer)
             }
             .navigationDestination(item: $selectedSeries) { route in
                 let entry = libraryEntry(for: route)
@@ -420,10 +396,10 @@ struct UpdatesView: View {
 
     private func libraryEntry(for series: SeriesRoute) -> LibraryEntry? {
         visibleLibraryEntries.first {
-            $0.sourceID == series.source.id.rawValue
-                && $0.seriesURL == series.manga.url
+            $0.key.sourceID == series.source.id.rawValue
+                && $0.key.seriesURL == series.manga.url
                 && (series.package.isEmpty || $0.package == series.package)
-        }
+        }?.entry
     }
 
     private func chapterRequestManga(for series: SeriesRoute) -> Manga {

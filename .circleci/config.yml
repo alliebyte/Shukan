@@ -55,6 +55,8 @@ commands:
             - build/ios-runtime/link-flags.txt
             - build/ios-runtime/include
             - build/ios-runtime/jre
+            - build/ios-runtime/mac-jre
+            - build/ios-runtime/mac-jre-httpserver
             - build/ios-runtime/selftest.jar
       - save_cache:
           name: Save the Kotlin host
@@ -62,6 +64,7 @@ commands:
           paths:
             - build/ios-runtime/host
             - build/ios-runtime/host-source.stamp
+            - build/ios-runtime/class-cache.stamp
             - build/bundled-extensions
 
 jobs:

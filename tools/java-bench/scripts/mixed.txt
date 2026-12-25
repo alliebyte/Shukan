@@ -1,0 +1,16 @@
+# Reading and browsing in turns, with pauses: whether memory taken for page images comes back.
+host-init	1	call	{"id":"b1","method":"host.init","args":{"dataDirectory":"@WORK@/data","persistentDirectory":"@WORK@/data","contractVersion":1}}
+*	1	call	{"id":"b2","method":"extension.load","args":{"jar":"@ROOT@/build/bundled-extensions/komga/tachiyomi-all.komga-v1.6.76.jar"}}
+*	1	call	{"id":"b3","method":"extension.load","args":{"jar":"@OUT@/bench-extension.jar"}}
+popular x10 (1)	10	call	{"id":"b5","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+details x30 (1)	30	call	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+shuffled x12 (1)	12	call	{"id":"b17","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?shuffled=1"},"destination":"@WORK@/page.jpg"}}
+image x50 (1)	50	call	{"id":"b15","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?n=1"},"destination":"@WORK@/page.jpg"}}
+pause 3.5 s (1)	3500	sleep	
+popular x10 (2)	10	call	{"id":"b5","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+details x30 (2)	30	call	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+shuffled x12 (2)	12	call	{"id":"b17","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?shuffled=1"},"destination":"@WORK@/page.jpg"}}
+image x50 (2)	50	call	{"id":"b15","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?n=1"},"destination":"@WORK@/page.jpg"}}
+pause 3.5 s (2)	3500	sleep	
+popular x10 (3)	10	call	{"id":"b5","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+details x30 (3)	30	call	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}

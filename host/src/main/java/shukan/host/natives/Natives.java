@@ -43,6 +43,13 @@ public final class Natives {
 
     private Natives() {}
 
+    /** Frees native objects whose Java owner was never closed. One for all kinds: each has a thread. */
+    public static final class Leftovers {
+        public static final java.lang.ref.Cleaner CLEANER = java.lang.ref.Cleaner.create();
+
+        private Leftovers() {}
+    }
+
     /**
      * Decodes the first image in data[offset, offset+length). Returns its pixels as Android colour
      * ints (0xAARRGGBB, not premultiplied), row by row, or null if the bytes are not an image or
@@ -60,26 +67,35 @@ public final class Natives {
     public static native byte[] encodeImage(int[] pixels, int width, int height, boolean hasAlpha,
                                             int format, int quality);
 
-    // Text. A font is (family, path, style): a family name ("sans-serif", "serif", "monospace" or a
-    // font's name) or, if path is set, a font file; style is Typeface.BOLD / ITALIC bits. scaleX, skewX
+    // Text. A font is (family, file, style): a family name ("sans-serif", "serif", "monospace" or a
+    // font's name) or, if file is set, that font file; style is Typeface.BOLD / ITALIC bits. scaleX, skewX
     // and letterSpacing are Paint's textScaleX, textSkewX and letterSpacing (in ems).
 
-    /** Writes [width, ascent (negative), descent, leading, top (negative), bottom] of text into out. */
-    public static native void textMeasure(String text, String family, String path, int style, float size,
+    /** Opens a font file for {@link FontFile}: a CGFontRef to give to {@link #fontClose}, or 0 if it is not a font. */
+    static native long fontOpen(String path);
+
+    static native void fontClose(long font);
+
+    /**
+     * Writes [width, ascent (negative), descent, leading, top (negative), bottom] of text into out, then
+     * the box around its drawn glyphs [left, top, right, bottom], y down from the baseline (all 0 for
+     * blank text).
+     */
+    public static native void textMeasure(String text, String family, FontFile file, int style, float size,
                                           float scaleX, float skewX, float letterSpacing, float[] out);
 
     /**
      * Where text breaks into lines no wider than width: the end offset (UTF-16) of each line. Where not
      * even one character fits, each line holds one character.
      */
-    public static native int[] textBreak(String text, String family, String path, int style, float size,
+    public static native int[] textBreak(String text, String family, FontFile file, int style, float size,
                                          float scaleX, float skewX, float letterSpacing, float width);
 
     /**
      * Whether the font, or the font CoreText falls back to for the text, has a glyph for every
      * character of text (false for empty text).
      */
-    public static native boolean textHasGlyph(String text, String family, String path, int style);
+    public static native boolean textHasGlyph(String text, String family, FontFile file, int style);
 
     /**
      * Draws one line of text with its baseline starting at (x, y), transformed by matrix (Canvas's six
@@ -87,7 +103,7 @@ public final class Natives {
      * [left, right) x [top, bottom). paintStyle and join are Paint.Style and Paint.Join ordinals.
      */
     public static native void textDraw(int[] pixels, int bitmapWidth, int left, int top, int right, int bottom,
-                                       String text, String family, String path, int style, float size,
+                                       String text, String family, FontFile file, int style, float size,
                                        float scaleX, float skewX, float letterSpacing, int color,
                                        int paintStyle, float strokeWidth, int join, boolean antiAlias,
                                        float x, float y, float[] matrix);
@@ -99,6 +115,26 @@ public final class Natives {
     public static native Object jsEvaluate(long context, String script, String fileName);
 
     public static native void jsClose(long context);
+
+    // Brotli (app/Shukan/Natives/ShukanBrotli.c, the Compression framework), used by okhttp3.brotli.Brotli.
+    // One handle is one stream; every call on it comes from one thread at a time, brotliClose exactly once.
+
+    /** Values of {@link #brotliDecode} besides a byte count. */
+    public static final int BROTLI_END = -1;
+    public static final int BROTLI_FAILED = -2;
+
+    /** A new decompressor, or 0 if there is no memory for one. */
+    public static native long brotliOpen();
+
+    /**
+     * Decompresses in[inOffset, inOffset+inLength) into out, at most outLength bytes; used[0] is how many
+     * bytes of the input it took. last: no input follows. Returns the bytes written (0: it needs more
+     * input), BROTLI_END after the last ones, or BROTLI_FAILED for data that is not Brotli.
+     */
+    public static native int brotliDecode(long handle, byte[] in, int inOffset, int inLength, boolean last,
+                                          byte[] out, int outLength, int[] used);
+
+    public static native void brotliClose(long handle);
 
     // HTTP over URLSession (app/Shukan/Natives/ShukanHTTP.m), used by shukan.host.network. One handle is
     // one exchange: one request and its response, redirects not followed, no cookies, cache or

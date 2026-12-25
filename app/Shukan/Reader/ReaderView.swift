@@ -188,6 +188,8 @@ struct ReaderView: View {
             .disabled(model.route.series == nil)
             .accessibilityValue(Text(Self.title(of: model.mode)))
         }
+        // Beside the window's own buttons on iPad, which would otherwise cover Close.
+        .containerCornerOffset(.leading, sizeToFit: true)
         .padding(.horizontal)
         .padding(.vertical, 8)
         .foregroundStyle(.primary)

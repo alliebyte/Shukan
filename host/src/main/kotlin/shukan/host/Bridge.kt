@@ -16,8 +16,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import shukan.host.bridge.BridgeException
 import shukan.host.bridge.CallState
 import shukan.host.bridge.Dispatcher
+import shukan.host.bridge.ExtensionFailure
 import shukan.host.bridge.HostState
 import shukan.host.bridge.HostThreads
+import shukan.host.bridge.IdleMemory
 import shukan.host.bridge.describeFailure
 import java.io.File
 
@@ -98,6 +100,7 @@ object Bridge {
                 if (HostState.calls.putIfAbsent(requestId, state) != null) {
                     throw BridgeException.invalid("id", "is already used by a call in flight")
                 }
+                if (method != "host.cancel" && HostState.wasCancelledEarly(requestId)) state.cancel()
                 val result =
                     try {
                         // Start only after CallState has the job, so even early cancellations stop it.
@@ -116,6 +119,8 @@ object Bridge {
                         } catch (t: Throwable) {
                             // The transport can fail before the coroutine receives the cancellation.
                             if (state.cancelled) throw CancellationException("The call was cancelled.", t)
+                            // Not ours: the extension's own time limit ended, or it cancelled its own work.
+                            if (t is CancellationException) throw ExtensionFailure(t)
                             throw t
                         }
                         if (answer == null) {
@@ -128,6 +133,7 @@ object Bridge {
                         answer
                     } finally {
                         HostState.calls.remove(requestId, state)
+                        IdleMemory.callEnded()
                     }
                 JsonObject(mapOf("ok" to result))
             } catch (t: Throwable) {

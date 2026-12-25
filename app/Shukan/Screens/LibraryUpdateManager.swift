@@ -57,33 +57,33 @@ enum UpdateSettingsKeys {
     }
 }
 
-/// Handles foreground notification display and tap routing to the Updates tab.
+/// Handles foreground notification display and tap routing to the Updates tab. Must be in place before
+/// the app has finished launching, or the tap that launched it is lost.
 final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    private let onOpenUpdates: @MainActor () -> Void
-    private let isViewingUpdates: @MainActor () -> Bool
+    var updater: LibraryUpdateManager?
 
-    init(
-        onOpenUpdates: @escaping @MainActor () -> Void,
-        isViewingUpdates: @escaping @MainActor () -> Bool
+    // UIKit crashes when these are answered off the main thread, which is where the `async` forms of
+    // both methods answer from.
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        self.onOpenUpdates = onOpenUpdates
-        self.isViewingUpdates = isViewingUpdates
-        super.init()
+        nonisolated(unsafe) let answer = completionHandler
+        Task { @MainActor in answer(updater?.isViewingUpdatesTab == true ? [] : [.banner, .list, .sound]) }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        let viewing = await MainActor.run { isViewingUpdates() }
-        return viewing ? [] : [.banner, .list, .sound]
-    }
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        await MainActor.run { onOpenUpdates() }
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        nonisolated(unsafe) let answer = completionHandler
+        Task { @MainActor in
+            updater?.opensUpdates = true
+            answer()
+        }
     }
 }
 
@@ -169,8 +169,14 @@ private nonisolated final class OneShotWaitGate: Sendable {
     private(set) var notificationStatus: UNAuthorizationStatus = .notDetermined
     private(set) var unseenDiscoveries: [LibraryStore.DiscoveredChapter] = []
 
-    /// Set by `UpdatesView` while visible so foreground auto-refresh avoids redundant banners.
-    var isViewingUpdatesTab = false {
+    /// Set when a notification was tapped, until the Updates tab is shown.
+    var opensUpdates = false
+
+    /// So foreground auto-refresh avoids redundant banners.
+    var isViewingUpdatesTab: Bool { !updatesViewers.isEmpty }
+
+    /// Each `UpdatesView` that is visible; every window has its own.
+    var updatesViewers: Set<UUID> = [] {
         didSet {
             if isViewingUpdatesTab {
                 unseenDiscoveries.removeAll()
@@ -234,6 +240,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
     func refreshOnOpenIfDue() async {
         let settings = UpdateSettingsKeys.current(from: defaults)
         guard settings.autoRefreshOnOpen else { return }
+        await cancelledRunEnded()
         guard activeTask == nil else { return }
         guard SmartUpdatePlanner.shouldAutoRefresh(
             lastChecked: lastCheckedAt,
@@ -247,8 +254,15 @@ private nonisolated final class OneShotWaitGate: Sendable {
 
     /// Runs a manual Smart Update check from the Updates tab, coalescing onto any active run.
     func refreshManually() async {
+        await cancelledRunEnded()
         let (task, _) = startOrJoinRun(trigger: .manual)
         await task.value
+    }
+
+    /// A run that was cancelled, as iOS does with one in the background, checks nothing more, so a new
+    /// check waits for it to end rather than joining it.
+    private func cancelledRunEnded() async {
+        while let task = activeTask, task.isCancelled { await task.value }
     }
 
     /// Entry point invoked by SwiftUI's `.backgroundTask(.appRefresh(...))`.
@@ -301,7 +315,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
         let minimumDelay: TimeInterval = 3600 // 1 hour minimum
         let fallbackDelay: TimeInterval = 4 * 3600 // 4 hours default
         let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
-        let candidates = library.updateCandidates().map(\.candidate)
+        let candidates = library.updateCandidates(for: settings).map(\.candidate)
         let plan = SmartUpdatePlanner.plan(candidates, settings: settings, showAdult: showAdult, now: now)
 
         let targetDate: Date
@@ -501,7 +515,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
 
         let settings = UpdateSettingsKeys.current(from: defaults)
         let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
-        let pairs = library.updateCandidates()
+        let pairs = library.updateCandidates(for: settings)
         let entriesByID = Dictionary(uniqueKeysWithValues: pairs.map { ($0.entry.uuid, $0.entry) })
         let candidates = pairs.map(\.candidate)
 
@@ -650,17 +664,16 @@ private nonisolated final class OneShotWaitGate: Sendable {
     }
 
     private func hydrateCover(for item: WorkItem) async {
-        let id = item.entryID
-        let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == id })
-        guard let entry = (try? library.database.mainContext.fetch(fetch))?.first,
+        guard let entry = library.contents.entry(item.entryID),
               let url = entry.cover, url != entry.cachedCoverURL,
               let revision = preFetchRevision(for: item) else { return }
         let extensions = library.extensions
         let image = await CoverCache.load(source: item.sourceID, package: item.package, urlString: url) {
             try await extensions.libraryService(package: item.package, source: item.sourceID)
         }
-        guard !Task.isCancelled, preFetchRevision(for: item) == revision,
-              entry.cover == url, entry.cachedCoverURL != url, let data = image?.pngData() else { return }
+        guard !Task.isCancelled, let image, let data = await LibraryCovers.png(image),
+              preFetchRevision(for: item) == revision,
+              entry.cover == url, entry.cachedCoverURL != url else { return }
         library.write { _ in entry.saveCover(data, url: url) }
     }
 
@@ -668,8 +681,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
     /// adult-visibility setting, or `nil` if removed or hidden.
     private func preFetchRevision(for item: WorkItem) -> Int? {
         let entryID = item.entryID
-        let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
-        guard let entry = (try? library.database.mainContext.fetch(fetch))?.first else { return nil }
+        guard let entry = library.contents.entry(entryID) else { return nil }
         let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
         if !showAdult {
             if entry.adult { return nil }
@@ -686,9 +698,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
         case .loaded(let details, let expectedRevision):
             currentSeriesTitle = item.title
             completedCount += 1
-            let entryID = item.entryID
-            let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
-            guard let entry = (try? library.database.mainContext.fetch(fetch))?.first else {
+            guard let entry = library.contents.entry(item.entryID) else {
                 // Entry was removed from the library while this check was in flight.
                 return
             }
