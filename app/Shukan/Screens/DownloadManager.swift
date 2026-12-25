@@ -118,7 +118,8 @@ enum DownloadState {
     }
 
     func enqueue(series: SeriesRoute, title: String, chapter: Chapter, automatic: Bool = false) {
-        guard item(series: series, chapter: chapter) == nil else { return }
+        // Local files are on the device already.
+        guard !series.isLocal, item(series: series, chapter: chapter) == nil else { return }
         do {
             let snapshot = DownloadItem.Snapshot(series: series, title: title, chapter: chapter)
             let record = DownloadRecord(payload: try JSONEncoder().encode(snapshot), automatic: automatic)

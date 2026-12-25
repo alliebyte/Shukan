@@ -7,7 +7,7 @@ Thank you for contributing to **週刊 Shūkan** — an open-source native iOS/i
 ## Principles & Scope
 
 - **Architecture:** Java is only an extension sandbox (`runtime/` + `host/`); everything else is native Swift (`app/`).
-- **Scope:** Follow planned milestones; ask before starting out-of-scope work. Non-goals: local files (CBZ/PDF/EPUB), non-Mihon formats, anime, novels.
+- **Scope:** Follow planned milestones; ask before starting out-of-scope work. Local files are CBZ, ZIP and image folders. Non-goals: PDF, EPUB and CBR files, non-Mihon extensions, anime, novels.
 - **Bundled repo:** Shūkan ships only its own `shukan-extensions` repo and the Komga extension pointing at `demo.komga.org`. No other repo/extension is built in; adult content is opt-in.
 
 ## Licensing & Dependencies

@@ -313,6 +313,8 @@ import SwiftUI
         didSet { UserDefaults.standard.set(sortAscending, forKey: "library.sortAscending") }
     }
     var filter = LibraryFilterState()
+    /// Files another app asked Shūkan to open, until Local Files takes them.
+    var incomingFiles: [URL] = []
     var saveFailed = false
     /// Per-entry monotonic revision counter preventing stale in-flight fetches from overwriting newer commits.
     @ObservationIgnored private var entryRevisions: [UUID: Int] = [:]
@@ -760,6 +762,8 @@ import SwiftUI
                 hasUnread = false
             }
 
+            // Release dates say nothing about when a local file is added, and looking is cheap.
+            let isLocal = entry.package == LocalFiles.package
             let candidate = UpdateCandidate(
                 id: entry.uuid,
                 sourceID: entry.sourceID,
@@ -772,8 +776,8 @@ import SwiftUI
                 hasKnownChapters: nonEmptyKnownURLs != nil || nonEmptySeenURLs != nil,
                 hasUnreadChapters: hasUnread,
                 isStarted: isStarted,
-                fetchIntervalDays: entry.fetchIntervalDays,
-                nextUpdate: entry.nextUpdate
+                fetchIntervalDays: isLocal ? 0 : entry.fetchIntervalDays,
+                nextUpdate: isLocal ? nil : entry.nextUpdate
             )
             return (entry, candidate)
         }

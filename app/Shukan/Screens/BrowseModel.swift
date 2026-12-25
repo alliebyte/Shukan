@@ -58,6 +58,18 @@ nonisolated enum SourceMessages {
             return String(localized: "This source is unavailable. Check its extension in Browse and try again.")
         }
         return switch error {
+        case LocalLibrary.Failure.missing:
+            String(localized: "The file is no longer in Shūkan’s folder. Put it back in the Files app, then try again.")
+        case LocalLibrary.Failure.noPages:
+            String(localized: "This file has no images Shūkan can read.")
+        case LocalLibrary.Failure.notDownloaded:
+            String(localized: "This file is in iCloud Drive and couldn’t be downloaded. Check your connection, then try again.")
+        case ZipArchive.Failure.encrypted:
+            String(localized: "This file is locked with a password, which Shūkan can’t open.")
+        case ZipArchive.Failure.unsupported:
+            String(localized: "This kind of ZIP file isn’t supported. Pack it again as a normal CBZ or ZIP file.")
+        case ZipArchive.Failure.notAnArchive, ZipArchive.Failure.damaged:
+            String(localized: "This file is damaged or isn’t a real CBZ or ZIP file.")
         case ExtensionServiceError.cancelled:
             String(localized: "Cancelled.")
         case ExtensionServiceError.host(let host):

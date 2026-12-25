@@ -2,4 +2,10 @@
 // Put your own Apple Developer Team ID in app/Signing.local.xcconfig (gitignored):
 //     DEVELOPMENT_TEAM = ABCDE12345
 // Simulator builds work without it.
+
+// iCloud Drive for Local Files. Free Apple accounts cannot sign apps that use iCloud: with one, add
+//     SHUKAN_ENTITLEMENTS =
+// to Signing.local.xcconfig, and Local Files keeps to the folder on the device.
+SHUKAN_ENTITLEMENTS = Shukan.entitlements
+
 #include? "Signing.local.xcconfig"

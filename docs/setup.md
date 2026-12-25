@@ -26,6 +26,7 @@ How to set up a macOS machine (Apple Silicon) to build and test 週刊 Shūkan.
 
 - Sign in to Xcode (`Settings › Accounts`) with your Apple Developer account.
 - For builds on a physical device, create `app/Signing.local.xcconfig` (gitignored) containing your own team, for example `DEVELOPMENT_TEAM = ABCDE12345`. `app/Signing.xcconfig` includes it if present. Never commit a team ID. Simulator builds need no team.
+- Local Files uses iCloud Drive, in the container `iCloud.<bundle identifier>`. With your own bundle identifier, change the container name under `NSUbiquitousContainers` in `app/Shukan-Info.plist` too. Free Apple accounts cannot sign apps that use iCloud: add `SHUKAN_ENTITLEMENTS =` to `Signing.local.xcconfig`, and Local Files keeps to the folder on the device.
 - Automatic signing creates Development certificates; TestFlight / App Store uploads require a valid Apple Distribution certificate in your keychain.
 - **Physical devices:** Pair and trust the Mac; enable Developer Mode on the device. Devices lock during multi-minute builds and refuse `devicectl ... process launch` while locked — unlock the device before launching from the CLI.
 

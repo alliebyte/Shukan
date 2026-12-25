@@ -38,6 +38,11 @@ struct ShukanApp: App {
                         await updater.refreshOnOpenIfDue()
                     }
                     .task { await library.downloads.watchNetwork() }
+                    .onOpenURL { url in
+                        guard url.isFileURL else { return }
+                        library.incomingFiles.append(url)
+                        selectedTab = .browse
+                    }
                     .onChange(of: scenePhase, initial: true) { _, newPhase in
                         library.downloads.conditions.isAppOpen = newPhase != .background
                     }

@@ -43,7 +43,8 @@ struct SettingsView: View {
                     LabeledContent("Branch", value: Self.branch)
                     NavigationLink("Privacy & Storage") {
                         List {
-                            Text("Your library, including covers and chapter lists, reading history and reader settings are stored on this device. iCloud sync is off.")
+                            Text("Your library, including covers and chapter lists, reading history and reader settings are stored on this device and don’t sync.")
+                            Text("Local files stay in Shūkan’s folder in the Files app: on this device, or in iCloud Drive, which Apple syncs between your devices. Removing a series from your library never deletes its files.")
                             Text("Browsing, updates and reading contact repositories and sources. Extensions can make network requests. Reader page files are temporary and removed when you leave a chapter.")
                             Text("Downloaded chapters stay on this device until you delete them in Settings > Storage, remove their series from your library, or finish reading them with Delete After Reading turned on.")
                         }

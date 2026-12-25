@@ -20,6 +20,8 @@ struct StorageUsage: Sendable {
     var downloadsTotal: Int64 = 0
     var cache: Int64 = 0
     var data: Int64 = 0
+    /// Local Files kept on this device, outside iCloud Drive.
+    var localFiles: Int64 = 0
     var app: Int64 = 0
     var free: Int64?
 
@@ -31,7 +33,8 @@ struct StorageUsage: Sendable {
         // Everything else in the app's container: the library database, extensions, the
         // extension host's data and temporary files.
         let container = size(of: .homeDirectory)
-        usage.data = max(0, container - usage.cache - usage.downloadsTotal)
+        usage.localFiles = size(of: .documentsDirectory)
+        usage.data = max(0, container - usage.cache - usage.downloadsTotal - usage.localFiles)
         usage.app = size(of: Bundle.main.bundleURL)
         let values = try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         usage.free = values?.volumeAvailableCapacityForImportantUsage
@@ -207,6 +210,7 @@ struct StorageView: View {
             StorageSegment(id: "app", name: "App", bytes: usage.app, color: .gray),
             StorageSegment(id: "data", name: "Library & Data", bytes: usage.data, color: .blue),
             StorageSegment(id: "downloads", name: "Downloads", bytes: usage.downloadsTotal, color: .green),
+            StorageSegment(id: "local", name: "Local Files", bytes: usage.localFiles, color: .purple),
             StorageSegment(id: "cache", name: "Cache", bytes: usage.cache, color: .orange),
         ]
     }

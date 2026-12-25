@@ -51,14 +51,17 @@ final class SeriesModel {
         details = SeriesDetails(initial: snapshot ?? manga)
     }
 
-    /// Loads once; a model coming back after `cancelAll` mid-load starts again.
-    func start(cached: SeriesDetails?) {
+    /// Loads once; a model coming back after `cancelAll` mid-load starts again. A saved copy is
+    /// shown at once, and is enough unless `refreshing`.
+    func start(cached: SeriesDetails?, refreshing: Bool = false) {
         guard phase == .idle else { return }
         if let cached {
             details = cached
             hasLoaded = true
-            phase = .loaded
-            return
+            guard refreshing else {
+                phase = .loaded
+                return
+            }
         }
         load()
     }
@@ -257,8 +260,9 @@ struct SeriesView: View {
         .task {
             if model.phase == .idle {
                 let cached = matchingSavedEntry?.cachedDetails
-                if cached == nil { captureCommitTarget() }
-                model.start(cached: cached)
+                // Local files may have changed since, and reading them again takes no network.
+                if cached == nil || route.isLocal { captureCommitTarget() }
+                model.start(cached: cached, refreshing: route.isLocal)
             }
         }
         .onChange(of: model.phase) { _, newPhase in
@@ -350,7 +354,9 @@ struct SeriesView: View {
                         }
                     }
                 }
-                Button("Open Website", systemImage: "globe") { openWebsite() }
+                if !route.isLocal {
+                    Button("Open Website", systemImage: "globe") { openWebsite() }
+                }
             }
         }
         .sheet(item: $website) { route in
@@ -453,7 +459,7 @@ struct SeriesView: View {
                     Label(Self.statusText(status), systemImage: Self.statusIcon(status))
                         .accessibilityLabel(Text("Status: \(Self.statusText(status))"))
                 }
-                Label(model.source.name, systemImage: "globe")
+                Label(model.source.name, systemImage: route.isLocal ? "folder" : "globe")
                     .accessibilityLabel(Text("Source: \(model.source.name)"))
             }
             .font(.subheadline)
@@ -490,8 +496,10 @@ struct SeriesView: View {
                         model.retry()
                     }
                         .buttonStyle(.borderedProminent)
-                    Button("Open Website") { openWebsite() }
-                        .buttonStyle(.bordered)
+                    if !route.isLocal {
+                        Button("Open Website") { openWebsite() }
+                            .buttonStyle(.bordered)
+                    }
                 }
             }
             if model.hasLoaded {
@@ -617,8 +625,8 @@ struct SeriesView: View {
 
     private var downloads: DownloadManager { library.downloads }
 
-    /// Downloads are offered only for series saved in the library.
-    private var canDownload: Bool { matchingSavedEntry != nil }
+    /// Downloads are offered only for series saved in the library, and never for local files.
+    private var canDownload: Bool { matchingSavedEntry != nil && !route.isLocal }
 
     private func enqueueDownload(_ row: ChapterRow) {
         guard canDownload else { return }

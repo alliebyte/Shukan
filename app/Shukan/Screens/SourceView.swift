@@ -233,7 +233,7 @@ enum CoverCache {
     static func load(source: SourceID, package: String = "", urlString: String?,
                      provider: @Sendable () async throws -> any SourceServing) async -> UIImage? {
         guard let urlString, let url = URL(string: urlString),
-              url.scheme == "http" || url.scheme == "https" else { return nil }
+              ["http", "https", LocalLibrary.coverScheme].contains(url.scheme) else { return nil }
         let key = "\(package)\n\(source.rawValue)\n\(urlString)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         let folder = URL.cachesDirectory.appending(path: "shukan-covers", directoryHint: .isDirectory)

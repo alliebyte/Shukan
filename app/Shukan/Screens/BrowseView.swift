@@ -2,7 +2,7 @@
 //  BrowseView.swift
 //  Shukan
 //
-//  The Browse tab: the sources of the installed extensions, grouped by language. Each
+//  The Browse tab: Local Files, then the sources of the installed extensions, grouped by language. Each
 //  extension is loaded on its own (BrowseModel), so a broken or missing one shows its own
 //  message with a way forward and never blocks the others. The Languages button switches
 //  languages' sources on and off; English, Japanese, the device's languages and
@@ -12,10 +12,13 @@
 
 import ShukanBridge
 import ShukanExtensions
+import SwiftData
 import SwiftUI
 
 struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
+    @Environment(LibraryStore.self) private var library
+    @State private var path = NavigationPath()
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @AppStorage(ExtensionSettings.sourceLanguagesKey) private var storedSourceLanguages = ""
     @AppStorage(ExtensionSettings.alwaysShowGuidesKey) private var alwaysShowGuides = false
@@ -24,12 +27,23 @@ struct BrowseView: View {
     @State private var settingsRow: SourceRow?
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
-                if let browse {
-                    if showsAddSourceGuide(browse) {
-                        Section { AddSourceGuide() }
+                if let browse, showsAddSourceGuide(browse) {
+                    Section { AddSourceGuide() }
+                }
+                Section("Your files") {
+                    NavigationLink(value: LocalFilesRoute()) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Local Files")
+                            Text("CBZ, ZIP and image folders")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
+                }
+                if let browse {
                     ForEach(browse.sections, id: \.language) { section in
                         Section(section.title) {
                             ForEach(section.rows) { row in
@@ -89,6 +103,9 @@ struct BrowseView: View {
             .navigationDestination(for: SourceRow.self) { row in
                 SourceView(row: row)
             }
+            .navigationDestination(for: LocalFilesRoute.self) { _ in
+                LocalFilesView()
+            }
             .sheet(item: $settingsRow) { row in
                 SourceSettingsView(source: row.source)
             }
@@ -103,6 +120,12 @@ struct BrowseView: View {
             applyLanguageFilter()
             await extensions.loadSaved()
             sync()
+        }
+        .onChange(of: library.incomingFiles, initial: true) { _, files in
+            // Local Files takes them once it is on screen.
+            guard !files.isEmpty else { return }
+            showingExtensions = false
+            path = NavigationPath([LocalFilesRoute()])
         }
         .onChange(of: extensions.installed) { sync() }
         .onChange(of: extensions.missingJars) { sync() }
@@ -237,8 +260,11 @@ private struct AddSourceGuide: View {
 }
 
 #Preview {
+    let library = try! LibraryStore(folder: URL.temporaryDirectory.appending(path: UUID().uuidString))
     BrowseView()
-        .environment(ExtensionsModel.live())
+        .environment(library)
+        .environment(library.extensions)
+        .modelContainer(library.database)
 }
 
 extension BrowseModel {

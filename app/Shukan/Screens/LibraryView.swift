@@ -8,8 +8,14 @@ import SwiftUI
 struct LibrarySourceUnavailable: Error {}
 
 extension ExtensionsModel {
+    /// What answers for a saved series: Local Files, or the extension it came from.
+    func libraryService(package: String, source: SourceID) async throws -> any SourceServing {
+        if package == LocalFiles.package { return LocalSource() }
+        return try await extensionService(package: package, source: source)
+    }
+
     /// A cold launch can open a series before Browse has loaded any sources.
-    func libraryService(package: String, source: SourceID) async throws -> ExtensionService {
+    private func extensionService(package: String, source: SourceID) async throws -> ExtensionService {
         await loadSaved()
         func currentVisibleItem() throws -> InstalledExtension {
             guard let item = installed.first(where: { $0.packageName == package }),
@@ -36,10 +42,13 @@ extension ExtensionsModel {
         source: SourceID,
         chaptersRequest: (manga: Manga, fallback: Manga)? = nil
     ) async throws -> ReaderBackend {
-        _ = try await libraryService(package: package, source: source)
+        if package == LocalFiles.package {
+            return LocalFiles.readerBackend(series: chaptersRequest?.manga)
+        }
+        _ = try await extensionService(package: package, source: source)
         let authorize: @Sendable () async throws -> ExtensionService = { [weak self] in
             guard let self else { throw LibrarySourceUnavailable() }
-            return try await self.libraryService(package: package, source: source)
+            return try await self.extensionService(package: package, source: source)
         }
         let chaptersLoader: (@Sendable () async throws -> [ChapterRow])? = if let chaptersRequest {
             {
