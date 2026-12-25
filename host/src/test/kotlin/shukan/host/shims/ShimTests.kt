@@ -266,6 +266,11 @@ private fun graphics() {
     }
     val webp = ByteArrayOutputStream().also { original.compress(Bitmap.CompressFormat.WEBP, 80, it) }.toByteArray()
     check("WEBP is written losslessly", pixels(decode(webp)).contentEquals(pixels(original)))
+    val halfRed = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(0x80FF0000.toInt()) }
+    val overBlack = decode(ByteArrayOutputStream().also { halfRed.compress(Bitmap.CompressFormat.JPEG, 100, it) }.toByteArray())
+    check("JPEG shows a translucent picture over black",
+        overBlack.getPixel(8, 8).let { Color.red(it) in 124..132 && Color.green(it) < 4 && Color.alpha(it) == 255 } &&
+            halfRed.getPixel(8, 8) == 0x80FF0000.toInt()) { Integer.toHexString(overBlack.getPixel(8, 8)) }
     checkThrows("compress refuses quality 101", IllegalArgumentException::class.java) { photo.compress(Bitmap.CompressFormat.JPEG, 101, ByteArrayOutputStream()) }
 
     check("Color.parseColor", Color.parseColor("#FF0000") == Color.RED && Color.parseColor("#80112233") == 0x80112233.toInt() && Color.parseColor("navy") == 0xFF000080.toInt())

@@ -106,15 +106,14 @@ static int hasAlphaChannel(CGImageRef image)
 	}
 }
 
-/// Draws `image` into a premultiplied 32-bit buffer of width x height (scaling if they differ).
-/// On a little-endian machine each pixel read as a uint32_t is 0xAARRGGBB. Returns NULL on failure.
-static uint32_t *drawPixels(CGImageRef image, size_t width, size_t height)
+/// Draws `image` into `pixels`, a zeroed premultiplied 32-bit buffer of width x height (scaling if they
+/// differ). On a little-endian machine each pixel read as a uint32_t is 0xAARRGGBB. Returns 0 on failure.
+static int drawPixels(CGImageRef image, uint32_t *pixels, size_t width, size_t height)
 {
 	CGColorSpaceRef space = decodingColorSpace(image);
-	uint32_t *pixels = calloc(width * height, sizeof(uint32_t));
 	CGContextRef context = NULL;
 
-	if ((NULL != pixels) && (NULL != space)) {
+	if (NULL != space) {
 		context = CGBitmapContextCreate(pixels, width, height, 8, width * 4, space,
 		                                kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
 		if (NULL == context) {
@@ -125,10 +124,7 @@ static uint32_t *drawPixels(CGImageRef image, size_t width, size_t height)
 			                                kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
 		}
 	}
-	if (NULL == context) {
-		free(pixels);
-		pixels = NULL;
-	} else {
+	if (NULL != context) {
 		int scaled = (width != CGImageGetWidth(image)) || (height != CGImageGetHeight(image));
 
 		CGContextSetBlendMode(context, kCGBlendModeCopy);
@@ -139,7 +135,7 @@ static uint32_t *drawPixels(CGImageRef image, size_t width, size_t height)
 	if (NULL != space) {
 		CGColorSpaceRelease(space);
 	}
-	return pixels;
+	return NULL != context;
 }
 
 /// Turns premultiplied pixels into Android colour ints in place. Returns 1 if every pixel is opaque.
@@ -269,20 +265,27 @@ static jintArray decodeImage(JNIEnv *env, jclass unused, jbyteArray data, jint o
 		goto done;
 	}
 	{
-		uint32_t *pixels = drawPixels(image, width, height);
+		jintArray array = (*env)->NewIntArray(env, (jsize)(width * height));
+		/* Drawn straight into the Java array: a page is some 10 MB, too much to have twice. The
+		 * garbage collector waits meanwhile; no JNI call may happen before the release. */
+		uint32_t *pixels = (NULL == array) ? NULL : (*env)->GetPrimitiveArrayCritical(env, array, NULL);
+		int drawn;
 
 		if (NULL == pixels) {
+			goto done;
+		}
+		drawn = drawPixels(image, pixels, width, height);
+		if (drawn) {
+			info[INFO_OPAQUE] = unpremultiply(pixels, width * height);
+		}
+		(*env)->ReleasePrimitiveArrayCritical(env, array, pixels, 0);
+		if (!drawn) {
 			goto done;
 		}
 		info[INFO_WIDTH] = (jint)width;
 		info[INFO_HEIGHT] = (jint)height;
 		info[INFO_HAS_ALPHA] = hasAlphaChannel(image);
-		info[INFO_OPAQUE] = unpremultiply(pixels, width * height);
-		result = (*env)->NewIntArray(env, (jsize)(width * height));
-		if (NULL != result) {
-			(*env)->SetIntArrayRegion(env, result, 0, (jsize)(width * height), (const jint *)pixels);
-		}
-		free(pixels);
+		result = array;
 	}
 
 done:
@@ -302,11 +305,37 @@ done:
 	return result;
 }
 
-static void releasePixels(void *info, const void *data, size_t size)
+/// Android's JPEG encoder takes the premultiplied colours, which is the picture over black. Returns a
+/// copy like that (to be freed), or NULL if there is no memory.
+static uint32_t *copyOverBlack(const uint32_t *pixels, size_t count)
 {
-	(void)info;
-	(void)size;
-	free((void *)data);
+	uint32_t *copy = malloc(count * sizeof(uint32_t));
+	size_t i;
+
+	for (i = 0; (NULL != copy) && (i < count); i++) {
+		uint32_t p = pixels[i];
+		uint32_t a = p >> 24;
+
+		if (a != 255) {
+			uint32_t r = (((p >> 16) & 0xFF) * a + 127) / 255;
+			uint32_t g = (((p >> 8) & 0xFF) * a + 127) / 255;
+			uint32_t b = ((p & 0xFF) * a + 127) / 255;
+			p = 0xFF000000u | (r << 16) | (g << 8) | b;
+		}
+		copy[i] = p;
+	}
+	return copy;
+}
+
+static int allOpaque(const uint32_t *pixels, size_t count)
+{
+	uint32_t all = 0xFFFFFFFFu;
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		all &= pixels[i];
+	}
+	return 255 == all >> 24;
 }
 
 /// Natives.encodeImage(int[] pixels, int width, int height, boolean hasAlpha, int format,
@@ -316,12 +345,14 @@ static jbyteArray encodeImage(JNIEnv *env, jclass unused, jintArray pixelArray, 
 {
 	size_t count;
 	uint32_t *pixels;
+	uint32_t *copy = NULL;
 	CGBitmapInfo bitmapInfo;
-	CGDataProviderRef provider;
+	CGDataProviderRef provider = NULL;
 	CGColorSpaceRef space;
 	CGImageRef image = NULL;
 	CFMutableDataRef output = NULL;
 	CGImageDestinationRef destination = NULL;
+	int written = 0;
 	jbyteArray result = NULL;
 
 	(void)unused;
@@ -335,37 +366,24 @@ static jbyteArray encodeImage(JNIEnv *env, jclass unused, jintArray pixelArray, 
 		return NULL;
 	}
 	count = (size_t)width * (size_t)height;
-	pixels = malloc(count * sizeof(uint32_t));
+	/* ImageIO reads straight from the Java array, as in decodeImage; it is done when the image is
+	 * released below. Only a picture with alpha needs a copy for JPEG, which has none. */
+	pixels = (*env)->GetPrimitiveArrayCritical(env, pixelArray, NULL);
 	if (NULL == pixels) {
 		return NULL;
 	}
-	(*env)->GetIntArrayRegion(env, pixelArray, 0, (jsize)count, (jint *)pixels);
-
-	if (FORMAT_JPEG == format) {
-		/* JPEG has no alpha. Android's encoder takes the premultiplied colours, which is the
-		 * picture over black; do the same. */
-		size_t i;
-
-		for (i = 0; i < count; i++) {
-			uint32_t p = pixels[i];
-			uint32_t a = p >> 24;
-
-			if (a != 255) {
-				uint32_t r = (((p >> 16) & 0xFF) * a + 127) / 255;
-				uint32_t g = (((p >> 8) & 0xFF) * a + 127) / 255;
-				uint32_t b = ((p & 0xFF) * a + 127) / 255;
-				pixels[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
-			}
+	if ((FORMAT_JPEG == format) && !allOpaque(pixels, count)) {
+		copy = copyOverBlack(pixels, count);
+		if (NULL == copy) {
+			goto done;
 		}
-		bitmapInfo = kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little;
-	} else {
-		bitmapInfo = (hasAlpha ? kCGImageAlphaFirst : kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little;
 	}
+	bitmapInfo = ((hasAlpha && (FORMAT_JPEG != format)) ? kCGImageAlphaFirst : kCGImageAlphaNoneSkipFirst) |
+	             kCGBitmapByteOrder32Little;
 
-	provider = CGDataProviderCreateWithData(NULL, pixels, count * sizeof(uint32_t), releasePixels);
+	provider = CGDataProviderCreateWithData(NULL, (NULL != copy) ? copy : pixels, count * sizeof(uint32_t), NULL);
 	if (NULL == provider) {
-		free(pixels);
-		return NULL;
+		goto done;
 	}
 	space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	image = CGImageCreate((size_t)width, (size_t)height, 8, 32, (size_t)width * 4, space, bitmapInfo,
@@ -373,7 +391,7 @@ static jbyteArray encodeImage(JNIEnv *env, jclass unused, jintArray pixelArray, 
 	CGColorSpaceRelease(space);
 	CGDataProviderRelease(provider);
 	if (NULL == image) {
-		return NULL;
+		goto done;
 	}
 
 	output = CFDataCreateMutable(kCFAllocatorDefault, 0);
@@ -396,20 +414,27 @@ static jbyteArray encodeImage(JNIEnv *env, jclass unused, jintArray pixelArray, 
 		if (NULL != properties) {
 			CFRelease(properties);
 		}
-		if (CGImageDestinationFinalize(destination)) {
-			CFIndex size = CFDataGetLength(output);
-
-			result = (*env)->NewByteArray(env, (jsize)size);
-			if (NULL != result) {
-				(*env)->SetByteArrayRegion(env, result, 0, (jsize)size, (const jbyte *)CFDataGetBytePtr(output));
-			}
-		}
+		written = CGImageDestinationFinalize(destination);
 		CFRelease(destination);
+	}
+
+done:
+	if (NULL != image) {
+		CGImageRelease(image);
+	}
+	(*env)->ReleasePrimitiveArrayCritical(env, pixelArray, pixels, JNI_ABORT);
+	free(copy);
+	if (written) {
+		CFIndex size = CFDataGetLength(output);
+
+		result = (*env)->NewByteArray(env, (jsize)size);
+		if (NULL != result) {
+			(*env)->SetByteArrayRegion(env, result, 0, (jsize)size, (const jbyte *)CFDataGetBytePtr(output));
+		}
 	}
 	if (NULL != output) {
 		CFRelease(output);
 	}
-	CGImageRelease(image);
 	return result;
 }
 

@@ -156,7 +156,12 @@ static void *javaThread(void *unused)
 	/* An option that does not fit would be cut off silently (a class path with its last
 	 * jars missing, for instance), so it is an error instead. */
 #define OPTION(...) do { \
-		int written = snprintf(text[count], MAX_OPTION_LENGTH, __VA_ARGS__); \
+		int written; \
+		if (count == MAX_OPTIONS) { \
+			optionTooLong = 1; \
+			break; \
+		} \
+		written = snprintf(text[count], MAX_OPTION_LENGTH, __VA_ARGS__); \
 		if ((written < 0) || (written >= MAX_OPTION_LENGTH)) { \
 			optionTooLong = 1; \
 		} \
@@ -193,6 +198,7 @@ static void *javaThread(void *unused)
 	OPTION("-Xdump:none");         /* no core, heap or thread dump files */
 	OPTION("-Xrs");                /* leave signal handling to iOS where possible */
 	OPTION("-Xmx512m");
+	OPTION("-Xmnx4m");             /* the part for new objects; more made nothing faster */
 	OPTION("-Xgcthreads1");        /* more threads only cost memory and CPU time with heaps this small */
 	OPTION("-XX:+IdleTuningGcOnIdle"); /* System.gc() gives free memory back; the host calls it when idle */
 #undef OPTION
@@ -208,7 +214,8 @@ static void *javaThread(void *unused)
 	if (JNI_OK != result) {
 		request.status = (int)result;
 		if (optionTooLong) {
-			appendReport("a VM option is longer than %d characters (the class path?)\n", MAX_OPTION_LENGTH - 1);
+			appendReport("more than %d VM options, or one longer than %d characters (the class path?)\n",
+			             MAX_OPTIONS, MAX_OPTION_LENGTH - 1);
 		} else {
 			appendReport("JNI_CreateJavaVM failed with code %d\n", (int)result);
 		}
