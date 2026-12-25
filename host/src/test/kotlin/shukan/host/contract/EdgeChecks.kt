@@ -71,6 +71,10 @@ internal fun edgeChecks(
         callId: String = "edge-$id",
     ) = call("source.mangaUpdate", buildJsonObject { put("sourceId", sourceId); put("manga", manga(id)); put("fetchChapters", false) }, callId)
 
+    // An extension's own time limit is a failure to show, not a cancellation by the app.
+    val ownTimeout = details("owntimeout")
+    check("an extension's own timeout is not reported as cancelled", errorCode(ownTimeout) != "cancelled") { ownTimeout.toString() }
+
     // Android's editor starts anew after apply() and commit().
     for (preferences in listOf(MemorySharedPreferences(), FileSharedPreferences(File(folder, "editor.json")))) {
         val name = preferences.javaClass.simpleName

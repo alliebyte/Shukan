@@ -88,7 +88,8 @@ private const val FRAMES_PER_CAUSE = 8
 fun describeFailure(failure: Throwable): JsonObject {
     val chain = generateSequence(failure) { it.cause?.takeIf { cause -> cause !== it } }.take(12).toList()
 
-    chain.firstNotNullOfOrNull { it as? CancellationException }?.let {
+    // Only the bridge itself throws this as it is; one inside an extension's failure is the extension's own.
+    if (failure is CancellationException) {
         return BridgeException("cancelled", "The call was cancelled.").toJson()
     }
     chain.firstNotNullOfOrNull { it as? BridgeException }?.let { return it.toJson() }

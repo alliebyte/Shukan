@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import shukan.host.bridge.BridgeException
 import shukan.host.bridge.CallState
 import shukan.host.bridge.Dispatcher
+import shukan.host.bridge.ExtensionFailure
 import shukan.host.bridge.HostState
 import shukan.host.bridge.HostThreads
 import shukan.host.bridge.IdleMemory
@@ -118,6 +119,8 @@ object Bridge {
                             // The transport can fail before the coroutine receives the cancellation.
                             if (state.cancelled) throw CancellationException("The call was cancelled.", t)
                             throw t
+                            // Not ours: the extension's own time limit ended, or it cancelled its own work.
+                            if (t is CancellationException) throw ExtensionFailure(t)
                         }
                         if (answer == null) {
                             // The timed wait can end even if the worker is still executing.
