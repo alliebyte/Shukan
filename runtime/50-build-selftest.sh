@@ -34,11 +34,12 @@ EXPORTS=(--add-modules jdk.crypto.ec
          --add-exports java.base/sun.security.util.math.intpoly=ALL-UNNAMED
          --add-exports jdk.crypto.ec/sun.security.ec=ALL-UNNAMED
          --add-exports jdk.crypto.ec/sun.security.ec.point=ALL-UNNAMED)
+OPENS=(--add-opens java.base/com.sun.crypto.provider=ALL-UNNAMED)
 rm -rf "$CRYPTO"
 mkdir -p "$CRYPTO"
 "$BOOT_JDK/bin/javac" -Xlint:all "${EXPORTS[@]}" -d "$CRYPTO" "$RUNTIME_DIR/tests/CryptoCompare.java"
-"$BOOT_JDK/bin/java" "${EXPORTS[@]}" -cp "$CRYPTO" CryptoCompare > "$CRYPTO/expected.txt"
-"$HOST_JAVA" -Xdump:none "${EXPORTS[@]}" -cp "$CRYPTO" CryptoCompare > "$CRYPTO/actual.txt"
+"$BOOT_JDK/bin/java" "${EXPORTS[@]}" "${OPENS[@]}" -cp "$CRYPTO" CryptoCompare > "$CRYPTO/expected.txt"
+"$HOST_JAVA" -Xdump:none "${EXPORTS[@]}" "${OPENS[@]}" -cp "$CRYPTO" CryptoCompare > "$CRYPTO/actual.txt"
 diff "$CRYPTO/expected.txt" "$CRYPTO/actual.txt"
 echo "same results in $(wc -l < "$CRYPTO/actual.txt" | tr -d ' ') groups"
 
