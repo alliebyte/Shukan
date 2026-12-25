@@ -461,6 +461,15 @@ static BOOL usesSystemProxy(NSURL *url)
 	       ![proxies.firstObject[(__bridge NSString *)kCFProxyTypeKey] isEqual:(__bridge NSString *)kCFProxyTypeNone];
 }
 
+/// The address byte for byte. OkHttp has already encoded what needs it and leaves characters such as "["
+/// or "|" in a query alone; URLWithString would encode those, and a "%" that starts no escape, once more.
+static NSURL *urlAsWritten(NSString *address)
+{
+	NSData *bytes = [address dataUsingEncoding:NSUTF8StringEncoding];
+
+	return (nil != bytes) ? [NSURL URLWithDataRepresentation:bytes relativeToURL:nil] : nil;
+}
+
 /// Starts one exchange. headers holds name, value pairs. Returns 0 (and starts nothing) if URLSession
 /// cannot express the request or its route, so Java sends it itself.
 static jlong JNICALL httpStart(JNIEnv *env, jclass natives, jstring url, jstring method, jobjectArray headers,
@@ -469,7 +478,7 @@ static jlong JNICALL httpStart(JNIEnv *env, jclass natives, jstring url, jstring
 	@autoreleasepool {
 		NSString *address = stringFromJava(env, url);
 		NSString *verb = stringFromJava(env, method);
-		NSURL *location = (nil != address) ? [NSURL URLWithString:address] : nil;
+		NSURL *location = urlAsWritten(address);
 		NSMutableURLRequest *request;
 		SKHTTPExchange *exchange;
 		NSURLSession *session;

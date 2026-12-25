@@ -249,6 +249,10 @@ private fun exchangeChecks(
 
     val emoji = client.newCall(Request.Builder().url("${site.http}/echo-query?q=%F0%9F%8E%8C%20%E9%80%B1").build()).execute().text()
     check("a percent-encoded query reaches the server byte for byte", emoji == "q=%F0%9F%8E%8C%20%E9%80%B1") { emoji }
+    // OkHttp leaves these as they are; URLWithString would encode them.
+    val asWritten = "a[]=1&a[]=2&b=%5B"
+    val plain = client.newCall(Request.Builder().url("${site.http}/echo-query?$asWritten").build()).execute().use { it.body.string() }
+    check("a query with brackets is sent as written", plain == asWritten) { plain }
 }
 
 private fun followUpChecks(site: Fixture, client: OkHttpClient) {
