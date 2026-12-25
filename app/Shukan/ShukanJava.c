@@ -177,6 +177,7 @@ static void *javaThread(void *unused)
 	OPTION("-Dfile.encoding=UTF-8");
 	OPTION("-Dsun.jnu.encoding=UTF-8");
 	OPTION("-Dcom.ibm.tools.attach.enable=no");
+	OPTION("-Djdk.nativeCrypto=false"); /* OpenJ9 would search for OpenSSL, which iOS does not have */
 	if (urlSessionTransport) {
 		/* Experimental: the host's OkHttp client sends its exchanges through URLSession
 		 * (Natives/ShukanHTTP.m). Off unless shukan_java_use_urlsession asked for it. */
