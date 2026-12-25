@@ -16,6 +16,8 @@ public class Paint {
     public static final int LINEAR_TEXT_FLAG = 0x40;
     public static final int SUBPIXEL_TEXT_FLAG = 0x80;
     public static final int EMBEDDED_BITMAP_TEXT_FLAG = 0x400;
+    /** Set on every new or reset paint, whatever flags were passed, as on Android 10 and later. */
+    private static final int HIDDEN_DEFAULT_PAINT_FLAGS = 0x100 /* DEV_KERN_TEXT_FLAG */ | EMBEDDED_BITMAP_TEXT_FLAG | FILTER_BITMAP_FLAG;
 
     public enum Style {
         FILL(0),
@@ -96,11 +98,11 @@ public class Paint {
     private Align textAlign = Align.LEFT;
 
     public Paint() {
-        this(0);
+        this(ANTI_ALIAS_FLAG);
     }
 
     public Paint(int flags) {
-        this.flags = flags;
+        this.flags = flags | HIDDEN_DEFAULT_PAINT_FLAGS;
     }
 
     public Paint(Paint paint) {

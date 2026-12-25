@@ -222,6 +222,13 @@ private fun graphics() {
     check("createScaledBitmap with filter blends neighbours", Color.red(smooth.getPixel(1, 0)) in 1..254 && smooth.getPixel(0, 0) == Color.BLACK) {
         (0 until 4).joinToString { "%08x".format(smooth.getPixel(it, 0)) }
     }
+    fun stretched(paint: Paint?) =
+        Bitmap.createBitmap(4, 1, Bitmap.Config.ARGB_8888).also {
+            Canvas(it).drawBitmap(Bitmap.createBitmap(intArrayOf(Color.BLACK, Color.WHITE), 2, 1, Bitmap.Config.ARGB_8888), null, Rect(0, 0, 4, 1), paint)
+        }
+    check("a new Paint smooths a scaled bitmap, as on Android 10", listOf(Paint(), Paint(0), Paint().apply { isFilterBitmap = false; reset() }).all { Color.red(stretched(it).getPixel(1, 0)) in 1..254 })
+    check("without a paint, or with the filter off, pixels are repeated", listOf(null, Paint().apply { isFilterBitmap = false }, Paint().apply { flags = 0 }).all { stretched(it).getPixel(1, 0) == Color.BLACK })
+    check("a new Paint is anti-aliased, one made with flags only if they say so", Paint().isAntiAlias && !Paint(0).isAntiAlias && Paint(Paint.ANTI_ALIAS_FLAG).isAntiAlias)
     check("an immutable bitmap at its own size is returned as is", Bitmap.createScaledBitmap(small, 5, 3, true) === small)
     checkThrows("Canvas refuses an immutable bitmap", IllegalStateException::class.java) { Canvas(small) }
     for ((name, copy) in listOf("a part" to Bitmap.createBitmap(small, 1, 0, 3, 2), "a scaled copy" to Bitmap.createScaledBitmap(small, 10, 6, true))) {
