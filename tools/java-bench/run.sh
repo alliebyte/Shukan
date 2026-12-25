@@ -67,6 +67,8 @@ XML
     [ -z "${BENCH_PROFILE:-}" ] || export SIMCTL_CHILD_BENCH_PROFILE="$BENCH_PROFILE"
     [ -n "$SIMCTL_CHILD_BENCH_VERBOSE" ] || unset SIMCTL_CHILD_BENCH_VERBOSE
     [ -n "$SIMCTL_CHILD_OPENJ9_JAVA_OPTIONS" ] || unset SIMCTL_CHILD_OPENJ9_JAVA_OPTIONS
+    # The VM looks for its options and messages in the jre folder next to the program, as in the app.
+    ln -sfn "$shared/jre" "$out/jre"
     xcrun simctl spawn "${BENCH_DEVICE:?set BENCH_DEVICE to a Simulator id}" "$program" \
       "$shared/jre" "$shared/host" "$out/unsigned.jar" "$work" "$work/script.txt"
     ;;
