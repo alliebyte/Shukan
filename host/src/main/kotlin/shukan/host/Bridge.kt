@@ -100,6 +100,7 @@ object Bridge {
                 if (HostState.calls.putIfAbsent(requestId, state) != null) {
                     throw BridgeException.invalid("id", "is already used by a call in flight")
                 }
+                if (method != "host.cancel" && HostState.wasCancelledEarly(requestId)) state.cancel()
                 val result =
                     try {
                         // Start only after CallState has the job, so even early cancellations stop it.

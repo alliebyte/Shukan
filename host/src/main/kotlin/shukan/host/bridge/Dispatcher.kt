@@ -42,6 +42,8 @@ private const val WRITE_BYTES = 64 * 1024
 /** The largest image saved. A page is a few megabytes; this stops an endless answer from filling the storage. */
 private const val MAX_IMAGE_BYTES = 128L * 1024 * 1024
 
+private const val MAX_EARLY_CANCELS = 256
+
 /** Everything the host keeps between calls: the loaded extensions and the calls in flight. */
 internal object HostState {
     @Volatile
@@ -67,6 +69,29 @@ internal object HostState {
 
     /** Calls in flight by request `id`, so `host.cancel` can find them. */
     val calls = ConcurrentHashMap<String, CallState>()
+
+    /**
+     * Calls cancelled before they arrived: `host.cancel` has a worker of its own, so it can overtake
+     * a call that still waits for a free one. The newest [MAX_EARLY_CANCELS]; most name calls that
+     * had just finished.
+     */
+    private val earlyCancels = LinkedHashSet<String>()
+
+    fun cancel(target: String): Boolean {
+        calls[target]?.let { it.cancel(); return true }
+        synchronized(earlyCancels) {
+            earlyCancels.add(target)
+            if (earlyCancels.size > MAX_EARLY_CANCELS) earlyCancels.remove(earlyCancels.first())
+        }
+        // It may have arrived in between and looked before the line above.
+        val state = calls[target] ?: return false
+        synchronized(earlyCancels) { earlyCancels.remove(target) }
+        state.cancel()
+        return true
+    }
+
+    /** Whether the call [id], now registered in [calls], was cancelled before; answers so once. */
+    fun wasCancelledEarly(id: String): Boolean = synchronized(earlyCancels) { earlyCancels.remove(id) }
 
     private fun keyOf(jar: File) = "${jar.canonicalPath}|${jar.length()}|${jar.lastModified()}"
 
@@ -245,9 +270,8 @@ internal object Dispatcher {
     }
 
     private fun cancel(args: JsonObject): JsonElement {
-        val state = HostState.calls[args.requireString("target")]
-        state?.cancel()
-        return buildJsonObject { put("cancelled", state != null) }
+        val cancelled = HostState.cancel(args.requireString("target"))
+        return buildJsonObject { put("cancelled", cancelled) }
     }
 
     private fun inspect(args: JsonObject): JsonElement {

@@ -90,7 +90,8 @@ A **response** is exactly one of:
 - Each call blocks its worker thread until the answer is ready. Swift wraps that in `async`.
 - `host.cancel {"target": "<id>"}` cancels the call with that `id`. The cancelled call returns
   `error.code = "cancelled"`. Cancelling an unknown or finished `id` is not an error (it returns
-  `{"cancelled": false}`). Swift calls it when a `Task` is cancelled, for example when the user leaves
+  `{"cancelled": false}`). A cancel can overtake a call that still waits for a worker: the host remembers
+  unknown ids, so such a call answers `cancelled` when it arrives. So do not use an id twice. Swift calls it when a `Task` is cancelled, for example when the user leaves
   a screen.
 - Control calls (`host.cancel`) are served by a worker of their own so they never queue behind slow
   calls.

@@ -75,6 +75,13 @@ internal fun edgeChecks(
     val ownTimeout = details("owntimeout")
     check("an extension's own timeout is not reported as cancelled", errorCode(ownTimeout) != "cancelled") { ownTimeout.toString() }
 
+    // The app can cancel a call that still waits for a free worker, before the host has seen it.
+    call("host.cancel", buildJsonObject { put("target", "early") })
+    val early = details("alpha", "early")
+    check("a call cancelled before it arrived does not run", errorCode(early) == "cancelled") { early.toString() }
+    val again = details("alpha", "early")
+    check("only that one call is cancelled", "ok" in again) { again.toString() }
+
     // A page asked for again while the cancelled request for it is still ending.
     var lost = 0
     var detail = ""
