@@ -181,6 +181,8 @@ private fun policyChecks() {
     val kept = UrlSessionStage.responseHeaders(arrayOf("Content-Encoding", "zstd", "Content-Length", "10"))
     check("an encoding URLSession does not decode is left as it is", kept["Content-Encoding"] == "zstd" && kept["Content-Length"] == "10")
 
+    val utf8 = UrlSessionStage.responseHeaders(arrayOf("X-Latin", "caf\u00C3\u00A9", "X-Plain", "a", "X-Wide", "\u65E5"))
+    check("header bytes are read as UTF-8, as OkHttp does", utf8.toMultimap() == mapOf("x-latin" to listOf("caf\u00E9"), "x-plain" to listOf("a"), "x-wide" to listOf("\u65E5"))) { "$utf8" }
     fun carries(builder: Request.Builder.() -> Unit) = UrlSessionStage.urlSessionCanCarry(Request.Builder().url("https://example.test/").apply(builder).build())
     check("plain requests are carried by URLSession", carries {})
     check("bodyless OPTIONS is eligible but adding a body keeps it on Java",
@@ -257,6 +259,8 @@ private fun exchangeChecks(
 
 private fun followUpChecks(site: Fixture, client: OkHttpClient) {
     println("follow-ups")
+    val unencoded = client.newCall(Request.Builder().url("${site.http}/redirect-utf8").build()).execute().use { it.body.string() }
+    check("a redirect to an address with unencoded characters goes there", unencoded == "caf%C3%A9") { unencoded }
     val redirect = client.newCall(Request.Builder().url("${site.http}/redirect-cookie").build()).execute()
     check("OkHttp saves a redirect cookie before sending the next hop",
         redirect.priorResponse?.code == 302 && redirect.text() == "hello" &&
@@ -943,6 +947,11 @@ private class Fixture : AutoCloseable {
             "/redirect-cookie" -> {
                 exchange.responseHeaders.add("Set-Cookie", "redirect=3; Path=/")
                 exchange.responseHeaders.add("Location", "/hello")
+                reply(exchange, 302, ByteArray(0))
+            }
+            "/redirect-utf8" -> {
+                // The server writes one byte per character: these two are the UTF-8 bytes of "é".
+                exchange.responseHeaders.add("Location", "/echo-query?caf\u00C3\u00A9")
                 reply(exchange, 302, ByteArray(0))
             }
             "/challenge" -> {
