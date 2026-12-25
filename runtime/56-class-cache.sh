@@ -25,7 +25,8 @@ CACHES="$OUT/host/classes"
 # The same layout as in the app, plus what the class library image needs to run on a Mac.
 WORK="$BUILD_DIR/class-cache"
 APP="$WORK/app"
-rm -rf "$WORK" "$CACHES"
+# The stamp goes too: if this stops half way, the app build must not take the runtime for complete.
+rm -rf "$WORK" "$CACHES" "$OUT/class-cache.stamp"
 mkdir -p "$APP" "$WORK/caches" "$WORK/logs"
 cp -Rc "$OUT/jre" "$APP/jre"
 cp -Rc "$OUT/mac-jre/." "$APP/jre/"
