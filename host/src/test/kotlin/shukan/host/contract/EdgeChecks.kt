@@ -10,10 +10,13 @@ import kotlinx.serialization.json.put
 import shukan.host.FileSharedPreferences
 import shukan.host.MemorySharedPreferences
 import shukan.host.bridge.describeFailure
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
+import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -128,6 +131,8 @@ internal fun edgeChecks(
     val timedOut = describeFailure(IOException("timeout", SocketTimeoutException("timeout")))["kind"]?.jsonPrimitive?.content
     check("a timeout has the kind timeout", timedOut == "timeout") { "$timedOut" }
 
+    oddAnswers(sourceId, images)
+
     // An update or a removal while the old version is still working.
     var late: JsonObject? = null
     val working = thread { late = details("late") }
@@ -158,5 +163,85 @@ internal fun edgeChecks(
         preferences.edit().putString("a", "2").apply()
         editor.putString("b", "1").apply()
         check("$name: an editor used again does not repeat its earlier changes", preferences.getString("a", null) == "2") { "${preferences.all}" }
+    }
+}
+
+/** Answers as broken servers and proxies send them: each must fail (or not) soon, with a cause, and leave no file. */
+private fun oddAnswers(
+    sourceId: String,
+    images: File,
+) {
+    val body = "x".repeat(3000).toByteArray()
+    val gzip = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(body) } }.toByteArray()
+
+    fun answer(
+        vararg headers: String,
+        content: ByteArray = body,
+        status: String = "HTTP/1.1 200 OK",
+    ) = (listOf(status) + headers).joinToString("\r\n", postfix = "\r\n\r\n").toByteArray(Charsets.ISO_8859_1) + content
+
+    // The answer, and the outcome: the bytes that arrive, or the error's code.
+    val cases =
+        listOf(
+            Triple("closed without an answer", ByteArray(0), "network"),
+            Triple("not HTTP", "hello\r\n".toByteArray(), "network"),
+            Triple("shorter than announced", answer("Content-Length: 5000"), "network"),
+            Triple("longer than announced", answer("Content-Length: 1000"), "1000"),
+            Triple("no length", answer("Connection: close"), "3000"),
+            Triple("a chunk cut off", answer("Transfer-Encoding: chunked", content = "bb8\r\nxxxx".toByteArray()), "network"),
+            Triple("a bad chunk size", answer("Transfer-Encoding: chunked", content = "zz\r\nxxxx\r\n0\r\n\r\n".toByteArray()), "network"),
+            Triple("two different lengths", answer("Content-Length: 3000", "Content-Length: 2000"), "any"),
+            Triple("gzip", answer("Content-Encoding: gzip", "Content-Length: ${gzip.size}", content = gzip), "3000"),
+            Triple("gzip that is not", answer("Content-Encoding: gzip", "Content-Length: 3000"), "network"),
+            Triple("gzip cut off", answer("Content-Encoding: gzip", "Content-Length: 20", content = gzip.copyOf(20)), "network"),
+            Triple("empty gzip", answer("Content-Encoding: gzip", "Content-Length: 0", content = ByteArray(0)), "network"),
+            Triple("brotli that is not", answer("Content-Encoding: br", "Content-Length: 3000"), "any"),
+            Triple("an unknown encoding", answer("Content-Encoding: rot13", "Content-Length: 3000"), "3000"),
+            Triple("nothing (204)", answer(status = "HTTP/1.1 204 No Content", content = ByteArray(0)), "network"),
+            Triple("not modified (304)", answer(status = "HTTP/1.1 304 Not Modified", content = ByteArray(0)), "http"),
+            Triple("a status without text", answer("Content-Length: 3000", status = "HTTP/1.1 200"), "3000"),
+            Triple("an unknown status", answer("Content-Length: 3000", status = "HTTP/1.1 799 Odd"), "http"),
+            Triple("a redirect to itself", answer("Location: /", "Content-Length: 0", status = "HTTP/1.1 302 Found", content = ByteArray(0)), "network"),
+            Triple("a redirect to nowhere", answer("Content-Length: 0", status = "HTTP/1.1 302 Found", content = ByteArray(0)), "http"),
+            Triple("a redirect to a file", answer("Location: file:///etc/hosts", "Content-Length: 0", status = "HTTP/1.1 302 Found", content = ByteArray(0)), "error"),
+            Triple("a header that is not ASCII", answer("X-Odd: \u00e9\u00ff", "Content-Length: 3000"), "3000"),
+            Triple("a content type that is none", answer("Content-Type: ;;charset=nope", "Content-Length: 3000"), "3000"),
+        )
+    for ((name, bytes, expected) in cases) {
+        ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { socket ->
+            thread(isDaemon = true) {
+                while (true) {
+                    val connection = try { socket.accept() } catch (_: IOException) { break }
+                    thread(isDaemon = true) {
+                        try {
+                            connection.use {
+                                it.soTimeout = 3_000
+                                val input = it.getInputStream()
+                                var end = 0
+                                while (end < 4) { // up to the empty line
+                                    val c = input.read()
+                                    if (c < 0) return@use
+                                    end = if (c == (if (end % 2 == 0) 13 else 10)) end + 1 else 0
+                                }
+                                it.getOutputStream().write(bytes)
+                                it.shutdownOutput()
+                                while (input.read() >= 0) Unit
+                            }
+                        } catch (_: IOException) {
+                        }
+                    }
+                }
+            }
+            val target = File(images, "odd.png")
+            target.delete()
+            val started = System.nanoTime()
+            val result = call("source.fetchUrl", buildJsonObject {
+                put("sourceId", sourceId); put("url", "http://127.0.0.1:${socket.localPort}/"); put("destination", target.path)
+            })
+            val millis = (System.nanoTime() - started) / 1_000_000
+            val outcome = errorCode(result) ?: "${target.length()}"
+            val clean = !File(target.path + ".tmp").exists() && (errorCode(result) == null) == target.exists()
+            check("odd answer: $name", (outcome == expected || expected == "any" || (expected == "error" && errorCode(result) != null)) && millis < 5_000 && clean) { "$outcome after $millis ms, clean: $clean: $result" }
+        }
     }
 }
