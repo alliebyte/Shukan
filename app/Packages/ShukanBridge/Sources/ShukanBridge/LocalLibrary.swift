@@ -236,7 +236,9 @@ public actor LocalLibrary {
         return visible(normalized(String(trimmed.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
-    private static func visible(_ folder: String) -> String { folder == inbox ? "\(inbox) 2" : folder }
+    private static func visible(_ folder: String) -> String {
+        folder.caseInsensitiveCompare(inbox) == .orderedSame ? "\(folder) 2" : folder
+    }
 
     /// A series name for some chapter files: what their names share, without a trailing chapter or
     /// volume marker. "Example v01.cbz" and "Example v02.cbz" give "Example".

@@ -65,8 +65,19 @@ extension LibraryStore {
                 if let urls = entry.seenChapterURLs { entry.seenChapterURLsData = try encoder.encode(urls.map(moved)) }
             }
 
-            for state in try context.fetch(FetchDescriptor<ChapterState>(
-                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == old })) {
+            // Rows left under the new names give way to those that take their place.
+            func isStale(_ url: String, movedTo targets: Set<String>) -> Bool {
+                (new != old && !entries.isEmpty) || targets.contains(url)
+            }
+
+            let states = try context.fetch(FetchDescriptor<ChapterState>(
+                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == old }))
+                .filter { new != old || move.chapters[$0.chapterURL] != nil }
+            let stateTargets = Set(states.map { moved($0.chapterURL) })
+            for stale in try context.fetch(FetchDescriptor<ChapterState>(
+                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == new }))
+                where !states.contains(stale) && isStale(stale.chapterURL, movedTo: stateTargets) { context.delete(stale) }
+            for state in states {
                 state.seriesURL = new
                 state.chapterURL = moved(state.chapterURL)
             }
@@ -86,8 +97,14 @@ extension LibraryStore {
                 }
             }
 
-            for update in try context.fetch(FetchDescriptor<UpdateEntry>(
-                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == old })) {
+            let updates = try context.fetch(FetchDescriptor<UpdateEntry>(
+                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == old }))
+                .filter { new != old || move.chapters[$0.chapterURL] != nil }
+            let updateTargets = Set(updates.map { moved($0.chapterURL) })
+            for stale in try context.fetch(FetchDescriptor<UpdateEntry>(
+                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == new }))
+                where !updates.contains(stale) && isStale(stale.chapterURL, movedTo: updateTargets) { context.delete(stale) }
+            for update in updates {
                 update.seriesURL = new
                 update.seriesTitle = title
                 update.routeData = routeData

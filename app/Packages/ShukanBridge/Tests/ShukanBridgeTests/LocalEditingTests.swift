@@ -99,6 +99,43 @@ struct LocalEditingTests {
         #expect(await !library.hasCoverFile(series: "Example"))
     }
 
+    @Test func aNewCoverReplacesOneNamedInAnotherCase() async throws {
+        defer { clean() }
+        try write("Example/One.cbz")
+        try write("Example/Cover.jpg")
+        try write("Example/COVER.JPG", in: cloud)
+        _ = try await library().edit(series: "Example", info: LocalSeriesInfo(), cover: .set(Data("jpeg".utf8)))
+        #expect(try Data(contentsOf: cloud.appending(path: "Example/cover.jpg")) == Data("jpeg".utf8))
+        #expect(!has("Example/Cover.jpg"))
+    }
+
+    @Test func aChapterCannotTakeTheDetailsFilesPlace() async throws {
+        defer { clean() }
+        try write("Example/One/1.png")
+        await #expect(throws: LocalLibrary.Failure.invalidName) {
+            try await library().rename(chapter: "Example/One", series: "Example", to: "Details.JSON")
+        }
+        try write("Other/details.json/1.png")
+        #expect(try await library().info(series: "Other") == LocalSeriesInfo())
+    }
+
+    @Test func noCaseOfTheInboxIsASeriesName() {
+        #expect(LocalLibrary.folderName("inbox") == "inbox 2")
+        #expect(LocalLibrary.folderName("Inbox") == "Inbox 2")
+    }
+
+    @Test func aFolderWithACoverStillInICloudGoesWithItsLastChapter() async throws {
+        defer { clean() }
+        try write("Example/One.cbz")
+        try write("Example/.Cover.jpg.icloud")
+        try write("Example/.details.json.icloud")
+        try write("Other/One.cbz")
+        try write("Other/.cover.txt.icloud")
+        try await library().delete(chapter: "Example/One.cbz", series: "Example")
+        try await library().delete(chapter: "Other/One.cbz", series: "Other")
+        #expect(!has("Example") && has("Other/.cover.txt.icloud"))
+    }
+
     @Test func aDetailsFileThatCannotBeReadIsNotReplaced() async throws {
         defer { clean() }
         try write("Example/1.png")

@@ -66,7 +66,7 @@ extension LocalLibrary {
     /// Nil when there is no details file; throws when there is one that cannot be read.
     private static func details(series path: String, in roots: [URL]) async throws -> [String: Any]? {
         for root in roots {
-            guard let file = item(at: "\(path)/\(detailsFile)", in: root) else { continue }
+            guard let file = item(at: "\(path)/\(detailsFile)", in: root), !file.isFolder else { continue }
             let data = try Data(contentsOf: try await download(file))
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw Failure.missing
@@ -108,8 +108,8 @@ extension LocalLibrary {
         let renamed = try Self.fileName(name, keeping: first.isArchive ? (first.name as NSString).pathExtension : nil)
         let target = "\(series)/\(renamed)"
         guard target != path else { return LocalMove(series: series) }
-        // As a folder's cover or details file it would no longer be a chapter.
-        guard renamed != Self.detailsFile else { throw Failure.invalidName }
+        // It would stand where the series' details go, in any case on some devices.
+        guard renamed.caseInsensitiveCompare(Self.detailsFile) != .orderedSame else { throw Failure.invalidName }
         try await move(path, to: target)
         return LocalMove(series: series, chapters: [path: target])
     }
@@ -196,7 +196,11 @@ extension LocalLibrary {
                 try await Self.write(data, to: file)
                 written = file
             }
-            for file in old where file.path != written?.path { try await Self.remove(file) }
+            // "Cover.jpg" is the file just written on a device that ignores case.
+            let kept = written.flatMap { Self.identity(of: $0) }
+            for file in old where file.path != written?.path && (kept == nil || Self.identity(of: file) != kept) {
+                try await Self.remove(file)
+            }
         }
     }
 
@@ -274,8 +278,12 @@ extension LocalLibrary {
     /// A file that means nothing without chapters: a cover, the details or a hidden file.
     private static func isOurs(_ url: URL) -> Bool {
         let name = url.lastPathComponent
-        if name == detailsFile { return true }
-        if name.hasPrefix(".") { return !name.hasSuffix(".icloud") || name == ".\(detailsFile).icloud" || name.hasPrefix(".cover.") }
+        // One not downloaded is judged by the name it stands for.
+        return isOurs(name.hasPrefix(".") && name.hasSuffix(".icloud") ? String(name.dropFirst().dropLast(7)) : name)
+    }
+
+    private static func isOurs(_ name: String) -> Bool {
+        if name == detailsFile || name.hasPrefix(".") { return true }
         return isImagePath(name) && stem(name).caseInsensitiveCompare("cover") == .orderedSame
     }
 
@@ -290,6 +298,11 @@ extension LocalLibrary {
                                    options: [], error: &failure) { from, to in
                 result = Result {
                     let files = FileManager.default
+                    guard from.path.caseInsensitiveCompare(to.path) == .orderedSame else {
+                        try files.moveItem(at: from, to: to)
+                        coordinator.item(at: from, didMoveTo: to)
+                        return
+                    }
                     // In two steps, so that a change of case alone is a move too.
                     let between = from.deletingLastPathComponent().appending(path: ".move-\(UUID().uuidString)")
                     try files.moveItem(at: from, to: between)
@@ -319,6 +332,13 @@ extension LocalLibrary {
                 result = Result { try data.write(to: url, options: .atomic) }
             }
         }
+    }
+
+    /// The same for every path that leads to one file.
+    private static func identity(of url: URL) -> NSObject? {
+        var url = url
+        url.removeAllCachedResourceValues()
+        return (try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier as? NSObject
     }
 
     private static func coordinate(_ work: (inout NSError?, inout Result<Void, any Error>) -> Void) throws {

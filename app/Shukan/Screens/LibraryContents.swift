@@ -128,7 +128,12 @@ import SwiftData
         }
         if (changes.moved + changes.edited).contains(where: { $0 is LibraryCategory }) { readCategories() }
         if changes.moved.contains(where: { $0 is CategoryMembership }) { readMemberships() }
-        if changes.moved.contains(where: { $0 is ReadingHistoryEntry }) {
+        // A renamed local series has a new key, and its old one must go.
+        let isRenamed = changes.edited.contains {
+            guard let item = $0 as? ReadingHistoryEntry, let lastReadBySeries else { return false }
+            return lastReadBySeries[item.seriesKey] == nil
+        }
+        if isRenamed || changes.moved.contains(where: { $0 is ReadingHistoryEntry }) {
             lastReadBySeries = nil
             lastReadOrder += 1
         } else if let dates = lastReadBySeries {

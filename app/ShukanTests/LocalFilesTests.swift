@@ -101,6 +101,45 @@ struct LocalFilesTests {
         #expect(try ModelContext(library.database).fetchCount(FetchDescriptor<UpdateEntry>()) == 0)
     }
 
+    @Test func renamedFilesReplaceWhatWasLeftUnderTheirNewName() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try LibraryStore(folder: folder)
+        let files = try files(["Chapter 1", "Chapter 2"])
+        _ = try await savedSeries(library, files)
+        let source = LocalFiles.source.id.rawValue
+        #expect(library.write { context in
+            for (series, chapter) in [("Example", "Example/Opening"), ("Renamed", "Renamed/Opening"), ("Renamed", "Renamed/Chapter 2")] {
+                let state = ChapterState(sourceID: source, seriesURL: series, chapterURL: chapter,
+                                         progress: ChapterProgress(lastPage: 7, pageCount: 9))
+                state.updatedAt = .now.addingTimeInterval(3600)
+                context.insert(state)
+            }
+        })
+
+        #expect(library.follow(try await files.rename(chapter: "Example/Chapter 1", series: "Example", to: "Opening"), from: "Example"))
+        #expect(library.progress.series(.init(sourceID: source, seriesURL: "Example")).chapters["Example/Opening"]?.lastPage == 1)
+        #expect(library.follow(try await files.rename(series: "Example", to: "Renamed"), from: "Example"))
+        let progress = library.progress.series(.init(sourceID: source, seriesURL: "Renamed")).chapters
+        #expect(progress["Renamed/Opening"]?.lastPage == 1)
+        #expect(progress["Renamed/Chapter 2"]?.isRead == true)
+        #expect(try ModelContext(library.database).fetchCount(FetchDescriptor<ChapterState>()) == 2)
+    }
+
+    @Test func aRenamedSeriesLeavesNoReadingDateUnderItsOldName() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try LibraryStore(folder: folder)
+        let files = try files(["Chapter 1"])
+        let source = LocalFiles.source.id.rawValue
+        let manga = try #require(await files.series().first)
+        let chapter = try #require(try await files.update(manga).chapters.first)
+        #expect(library.recordReadingProgress(route: LocalFiles.route(manga), seriesTitle: manga.title, cover: nil,
+                                              chapter: ChapterRow(position: 0, chapter: chapter), pageIndex: 0, pageCount: 2))
+        #expect(library.contents.lastRead.keys.map(\.seriesURL) == ["Example"])
+        #expect(library.follow(try await files.rename(series: "Example", to: "Renamed"), from: "Example"))
+        #expect(library.contents.lastRead.keys.map(\.seriesURL) == ["Renamed"])
+        #expect(library.contents.lastRead.keys.allSatisfy { $0.sourceID == source })
+    }
+
     @Test func deletingFilesForgetsOnlyWhatWasDeleted() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try LibraryStore(folder: folder)
