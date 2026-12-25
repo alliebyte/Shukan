@@ -79,6 +79,22 @@ struct LocalFilesTests {
         #expect(library.updateCandidates().map(\.candidate.nextUpdate) == [nil])
     }
 
+    @Test func endingAnImportRemovesOnlyItsOwnInboxCopies() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let inbox = folder.appending(path: "Inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let sent = inbox.appending(path: "sent.cbz"), newer = inbox.appending(path: "newer.cbz")
+        let elsewhere = folder.appending(path: "Inbox 2.cbz")
+        for file in [sent, newer, elsewhere] { try png.write(to: file) }
+        func names(_ url: URL) throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: url.path)) }
+
+        await LocalFiles.discardInboxCopies([sent, elsewhere, inbox.appending(path: "../Inbox 2.cbz")], documents: folder)
+        #expect(try names(inbox) == ["newer.cbz"])
+        #expect(try names(folder) == ["Inbox", "Inbox 2.cbz"])
+        await LocalFiles.discardInboxCopies([newer], documents: folder)
+        #expect(try names(folder) == ["Inbox 2.cbz"])
+    }
+
     @Test func everyFileProblemHasItsOwnMessage() {
         let general = SourceMessages.text(for: CocoaError(.fileReadUnknown))
         let problems: [any Error] = [

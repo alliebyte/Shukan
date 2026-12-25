@@ -11,6 +11,12 @@ import ShukanBridge
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Files and folders offered for import together.
+struct ImportRequest: Identifiable, Equatable {
+    let id = UUID()
+    let files: [URL]
+}
+
 /// Local Files in Browse's navigation.
 struct LocalFilesRoute: Hashable {}
 
@@ -23,7 +29,6 @@ struct LocalFilesView: View {
     /// Files and folders are chosen apart: a picker for both offers to open the folder it is
     /// showing, so one early tap would import everything in it.
     @State private var choosingFolder = false
-    @State private var importing: ImportRequest?
     @State private var opened: SeriesRoute?
     @State private var message: String?
 
@@ -69,14 +74,17 @@ struct LocalFilesView: View {
             case .success(let files):
                 // The picker returns them in the order they were tapped.
                 if !files.isEmpty {
-                    importing = ImportRequest(files: files.sorted {
+                    library.importing = ImportRequest(files: files.sorted {
                         $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
                     })
                 }
             case .failure: message = String(localized: "The files couldn’t be opened.")
             }
         }
-        .sheet(item: $importing, onDismiss: { Task { await LocalFiles.emptyInbox() } }) { request in
+        .onChange(of: library.importing) { ended, _ in
+            if let ended { Task { await LocalFiles.discardInboxCopies(ended.files) } }
+        }
+        .sheet(item: Bindable(library).importing, onDismiss: { Task { await receive() } }) { request in
             ImportView(files: request.files) { result in
                 message = Self.summary(result)
                 Task { await load() }
@@ -120,24 +128,22 @@ struct LocalFilesView: View {
         if !Task.isCancelled { series = found }
     }
 
-    /// A file already in Shūkan's folder opens its series; any other is offered for import.
+    /// A file already in Shūkan's folder opens its series; any other is offered for import. Files that
+    /// arrive during an import wait until it ends.
     private func receive() async {
         let files = library.incomingFiles
         guard !files.isEmpty else { return }
+        let path = files.count == 1 ? await LocalFiles.library.path(of: files[0]) : nil
+        guard library.importing == nil, library.incomingFiles == files else { return }
         library.incomingFiles = []
-        if files.count == 1, let path = await LocalFiles.library.path(of: files[0]) {
+        if let path {
             let name = String(path.prefix { $0 != "/" })
             if let manga = await LocalFiles.library.series().first(where: { $0.url == name }) {
                 opened = LocalFiles.route(manga)
             }
             return
         }
-        importing = ImportRequest(files: files)
-    }
-
-    private struct ImportRequest: Identifiable {
-        let id = UUID()
-        let files: [URL]
+        library.importing = ImportRequest(files: files)
     }
 
     /// Other apps may have given CBZ a type of their own, so every type known for it is allowed.

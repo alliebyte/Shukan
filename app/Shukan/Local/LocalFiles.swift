@@ -70,9 +70,14 @@ nonisolated enum LocalFiles {
         }
     }
 
-    /// Removes the copies iOS made of files sent from other apps, once they are imported or refused.
-    @concurrent static func emptyInbox() async {
-        try? FileManager.default.removeItem(at: URL.documentsDirectory.appending(path: LocalLibrary.inbox))
+    /// Removes the copies iOS made of `files` sent from other apps, once they are imported or refused.
+    /// Files opened where they are, and anything else in the inbox, stay.
+    @concurrent static func discardInboxCopies(_ files: [URL], documents: URL = .documentsDirectory) async {
+        let inbox = documents.appending(path: LocalLibrary.inbox).resolvingSymlinksInPath().path
+        for file in files.map({ $0.resolvingSymlinksInPath() }) where file.path.hasPrefix(inbox + "/") {
+            try? FileManager.default.removeItem(at: file)
+        }
+        rmdir(inbox) // Only succeeds once it is empty.
     }
 }
 
