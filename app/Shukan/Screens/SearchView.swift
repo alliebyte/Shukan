@@ -195,18 +195,17 @@ private struct LibrarySearchRow: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .task(id: [entry.cover, entry.cachedCoverURL]) {
-            if let data = entry.coverData, let image = UIImage(data: data) {
-                cover = image
-                if entry.cachedCoverURL == entry.cover { return }
+            let url = entry.cover
+            if let saved = await LibraryCovers.image(of: entry) {
+                cover = saved.image
+                if saved.url == url { return }
             }
-            guard let route = entry.route, let url = entry.cover,
+            guard !Task.isCancelled, entry.modelContext != nil, let route = entry.route, let url,
                   let image = await CoverCache.load(source: route.source.id, package: route.package,
                                                     urlString: url, provider: provider),
                   !Task.isCancelled, entry.modelContext != nil, entry.cover == url else { return }
             cover = image
-            if let data = image.pngData() {
-                library.write { _ in entry.saveCover(data, url: url) }
-            }
+            await LibraryCovers.save(image, url: url, of: entry, in: library)
         }
     }
 }

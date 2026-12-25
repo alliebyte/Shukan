@@ -659,8 +659,9 @@ private nonisolated final class OneShotWaitGate: Sendable {
         let image = await CoverCache.load(source: item.sourceID, package: item.package, urlString: url) {
             try await extensions.libraryService(package: item.package, source: item.sourceID)
         }
-        guard !Task.isCancelled, preFetchRevision(for: item) == revision,
-              entry.cover == url, entry.cachedCoverURL != url, let data = image?.pngData() else { return }
+        guard !Task.isCancelled, let image, let data = await LibraryCovers.png(image),
+              preFetchRevision(for: item) == revision,
+              entry.cover == url, entry.cachedCoverURL != url else { return }
         library.write { _ in entry.saveCover(data, url: url) }
     }
 

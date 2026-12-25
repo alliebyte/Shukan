@@ -365,18 +365,19 @@ struct SeriesView: View {
             let source = model.source.id
             let package = route.package
 
-            if let entry = matchingSavedEntry, let data = entry.coverData, let local = UIImage(data: data) {
-                cover = local
-                displayedCoverURL = entry.cachedCoverURL
+            if let entry = matchingSavedEntry, let local = await LibraryCovers.image(of: entry) {
+                cover = local.image
+                displayedCoverURL = local.url
                 if displayedCoverURL == preferredURL { return }
             }
+            guard !Task.isCancelled else { return }
             if let image = await CoverCache.load(source: source, package: package,
                                                  urlString: preferredURL, provider: provider) {
                 guard !Task.isCancelled, let url = preferredURL else { return }
                 cover = image
                 displayedCoverURL = url
-                if let entry = matchingSavedEntry, entry.cover == url, let data = image.pngData() {
-                    library.write { _ in entry.saveCover(data, url: url) }
+                if let entry = matchingSavedEntry {
+                    await LibraryCovers.save(image, url: url, of: entry, in: library)
                 }
             } else if !Task.isCancelled, cover == nil, originalURL != preferredURL,
                       let image = await CoverCache.load(source: source, package: package,
@@ -386,16 +387,16 @@ struct SeriesView: View {
                 // replacement fails and there is no cover on screen yet.
                 // The updater may have saved the preferred image during the fallback request.
                 if let entry = matchingSavedEntry, entry.cachedCoverURL == preferredURL,
-                   let data = entry.coverData, let current = UIImage(data: data) {
-                    cover = current
+                   let current = await LibraryCovers.image(of: entry) {
+                    cover = current.image
                     displayedCoverURL = preferredURL
                     return
                 }
                 cover = image
                 displayedCoverURL = originalURL
                 if let entry = matchingSavedEntry, entry.cover == preferredURL,
-                   let url = originalURL, let data = image.pngData() {
-                    library.write { _ in entry.saveCover(data, url: url) }
+                   let url = originalURL {
+                    await LibraryCovers.save(image, url: url, of: entry, in: library)
                 }
             }
         }

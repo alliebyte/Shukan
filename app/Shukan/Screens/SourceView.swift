@@ -327,18 +327,16 @@ struct MangaCell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(manga.title))
         .task(id: manga.thumbnailUrl) {
-            if let entry, let data = entry.coverData, let local = UIImage(data: data) {
-                cover = local
-                if entry.cachedCoverURL == manga.thumbnailUrl { return }
+            if let entry, let local = await LibraryCovers.image(of: entry) {
+                cover = local.image
+                if local.url == manga.thumbnailUrl { return }
             }
-            guard let url = manga.thumbnailUrl,
+            guard !Task.isCancelled, let url = manga.thumbnailUrl,
                   let image = await CoverCache.load(source: source, package: package,
                                                     urlString: url, provider: provider),
                   !Task.isCancelled else { return }
             cover = image
-            if let entry, entry.modelContext != nil, entry.cover == url, let data = image.pngData() {
-                library.write { _ in entry.saveCover(data, url: url) }
-            }
+            if let entry { await LibraryCovers.save(image, url: url, of: entry, in: library) }
         }
     }
 }
