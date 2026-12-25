@@ -248,8 +248,7 @@ struct BehaviourTests {
         }
     }
 
-    /// An extension's own time limit ends this way. Screens show nothing for a cancelled call, so
-    /// they would go on loading for good.
+    /// Screens show nothing for a cancelled call, so they would go on loading for good.
     @Test("a call the host stopped by itself is a failure, not a cancelled one")
     func cancelledByTheHostAlone() async throws {
         let service = ExtensionService(transport: ScriptedTransport { _ in

@@ -435,7 +435,7 @@ a screen should say.
 | `http` | The site answered with an error status. | `status` (and `url` when known; the host does not know it yet) | by status: 403/503 "the site refused or is down", 404 "not found" |
 | `network` | No answer: DNS, connection, timeout, TLS. | `kind` (`dns`, `connect`, `timeout`, `tls`, `other`); `url` when known (not yet) | "Check your connection, or the site may be down." |
 | `cloudflare` | The site answered with a Cloudflare browser check, and the host could not pass it (no web views, the check timed out or was cancelled, or the site blocks rather than checks). | `status`, `url` | "The site's protection check wasn't passed. Tap Open Website, complete the check there, then try again." |
-| `cancelled` | Stopped by `host.cancel`, or the extension's own coroutine was cancelled (a time limit of its own, for example). | | nothing if the app cancelled the call, else as `timeout` |
+| `cancelled` | Stopped by `host.cancel`. | | (nothing shown) |
 | `timeout` | The bridge call exceeded its deadline. | | "The source took too long to respond. Try again." |
 | `internal` | A bug in the host. | `exception`, `stack` | "Something went wrong. Please report it." |
 
