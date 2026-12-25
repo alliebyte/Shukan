@@ -9,7 +9,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import shukan.host.FileSharedPreferences
 import shukan.host.MemorySharedPreferences
+import shukan.host.bridge.describeFailure
 import java.io.File
+import java.io.IOException
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -111,6 +115,18 @@ internal fun edgeChecks(
     check("a page asked for again while its cancelled request ends arrives whole ($lost of 20 lost)", lost == 0) { detail }
     Thread.sleep(200)
     check("and no partial file stays", images.listFiles()!!.none { it.name.endsWith(".tmp") }) { images.list()!!.joinToString() }
+
+    // What went wrong with the connection is not hidden by the exceptions wrapped around it.
+    fun kindOf(url: String) = call("source.fetchUrl", buildJsonObject {
+        put("sourceId", sourceId); put("url", url); put("destination", File(images, "kind").path)
+    })["error"]?.jsonObject?.get("kind")?.jsonPrimitive?.content
+    val closedPort = ServerSocket(0).use { it.localPort }
+    val refused = kindOf("http://127.0.0.1:$closedPort/")
+    check("a refused connection has the kind connect", refused == "connect") { "$refused" }
+    val notTls = kindOf(server.baseUrl.replace("http:", "https:"))
+    check("a failed TLS handshake has the kind tls", notTls == "tls") { "$notTls" }
+    val timedOut = describeFailure(IOException("timeout", SocketTimeoutException("timeout")))["kind"]?.jsonPrimitive?.content
+    check("a timeout has the kind timeout", timedOut == "timeout") { "$timedOut" }
 
     // An update or a removal while the old version is still working.
     var late: JsonObject? = null

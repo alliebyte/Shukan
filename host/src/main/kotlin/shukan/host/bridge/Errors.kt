@@ -122,7 +122,8 @@ fun describeFailure(failure: Throwable): JsonObject {
             },
         ).toJson()
     }
-    // Order matters: the first match in the chain's exception types wins.
+    // Order matters: the first match in the chain's exception types wins. A plain IOException may only
+    // carry the real one (`await` wraps every failure in one), so it counts last.
     val kind =
         chain.firstNotNullOfOrNull { throwable ->
             when (throwable) {
@@ -130,10 +131,9 @@ fun describeFailure(failure: Throwable): JsonObject {
                 is SSLException -> "tls"
                 is SocketTimeoutException, is InterruptedIOException -> "timeout"
                 is ConnectException, is NoRouteToHostException -> "connect"
-                is java.io.IOException -> "other"
                 else -> null
             }
-        }
+        } ?: "other".takeIf { chain.any { it is java.io.IOException } }
     if (kind != null) {
         return BridgeException(
             "network",
