@@ -74,7 +74,8 @@ public actor LocalLibrary {
         let chapters = Self.chapterFiles(series: manga.url, in: roots)
         guard !chapters.isEmpty else { throw Failure.missing }
         var manga = manga
-        manga.title = Self.isArchive(manga.url) ? Self.stem(manga.url) : manga.url
+        let isFolder = chapters.first?.path != manga.url || chapters.first?.item.isFolder == true
+        manga.title = isFolder ? manga.url : Self.stem(manga.url)
         manga.thumbnailUrl = Self.coverURL(series: manga.url, in: roots)
         manga.initialized = true
         return MangaUpdate(manga: manga, chapters: chapters.reversed().map { path, item in

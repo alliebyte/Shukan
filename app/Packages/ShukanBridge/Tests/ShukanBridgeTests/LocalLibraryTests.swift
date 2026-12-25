@@ -376,6 +376,14 @@ struct LocalLibraryTests {
         #expect(try names() == [".other", "X"])
     }
 
+    @Test func aFolderKeepsItsWholeName() async throws {
+        let home = try Scratch()
+        try home.write("Example.cbz/1/1.png")
+        let series = try #require(await library(home).series().first)
+        #expect(series.title == "Example.cbz")
+        #expect(try await library(home).update(series).manga.title == "Example.cbz")
+    }
+
     @Test func suggestsASeriesName() {
         #expect(LocalLibrary.suggestedSeries(for: ["Example v01.cbz", "Example v02.cbz"]) == "Example")
         #expect(LocalLibrary.suggestedSeries(for: ["Example - Chapter 9.cbz", "Example - Chapter 10.cbz"]) == "Example")
