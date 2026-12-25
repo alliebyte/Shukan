@@ -38,7 +38,8 @@ App Store builds cannot ship loose dylibs, so the app links `libopenj9-runtime.a
 
 - **Only the usual case:** for an exception, an unresolved entry, a contended lock, a pending event or a collection, a function changes nothing and returns to `run()`, which executes that bytecode. Ask every question before the first change, and ask `stackOverflowMark` only once: other threads change it.
 - **Collector:** the store check is written for `gencon`. With another policy or object layout the VM uses only `run()`.
-- **Self-test:** step 50 compares every kind of bytecode with the unmodified JDK (`tests/BytecodeCompare.java`), also with a heap so small that objects move all the time.
+- **Native versions:** `FastIntrinsics.h` lists small methods of `java.base` (strings, characters, array filling, map lookups) that the loop does natively in the ordinary case. The Java code stays and runs in every other case: null, a bad index, strings of different coders. When you add one, count `this` as an argument, check every index, and add it to `IntrinsicsCompare.java`.
+- **Self-test:** step 50 compares every kind of bytecode with the unmodified JDK (`tests/BytecodeCompare.java`), also with a heap so small that objects move all the time, and every native version (`tests/java-base`).
 
 ## Idle Memory
 

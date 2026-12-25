@@ -52,3 +52,13 @@ for memory in "-Xmx512m -Xgcthreads1 -XX:+IdleTuningGcOnIdle" "-Xmn1m -Xmx40m"; 
     diff "$BYTECODES/expected.txt" "$BYTECODES/actual.txt"
 done
 echo "same results in $(wc -l < "$BYTECODES/actual.txt" | tr -d ' ') groups"
+
+echo "== comparing its native versions of java.base methods with the unmodified JDK's"
+INTRINSICS="$BUILD_DIR/intrinsics-compare"
+rm -rf "$INTRINSICS"
+mkdir -p "$INTRINSICS"
+"$BOOT_JDK/bin/javac" -Xlint:all --patch-module java.base="$RUNTIME_DIR/tests/java-base" -d "$INTRINSICS/classes" "$RUNTIME_DIR/tests/java-base/java/lang/IntrinsicsCompare.java"
+"$BOOT_JDK/bin/java" --patch-module java.base="$INTRINSICS/classes" java.lang.IntrinsicsCompare > "$INTRINSICS/expected.txt"
+"$HOST_JAVA" -Xdump:none --patch-module java.base="$INTRINSICS/classes" java.lang.IntrinsicsCompare > "$INTRINSICS/actual.txt"
+diff "$INTRINSICS/expected.txt" "$INTRINSICS/actual.txt"
+echo "same results in $(wc -l < "$INTRINSICS/actual.txt" | tr -d ' ') groups"
