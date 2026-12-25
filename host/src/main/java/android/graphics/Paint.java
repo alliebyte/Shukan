@@ -319,10 +319,10 @@ public class Paint {
         return t;
     }
 
-    /** [width, ascent, descent, leading, top, bottom] of text at this paint's size and font. */
+    /** What Natives.textMeasure writes (width, ascent, descent, ...) for text at this paint's size and font. */
     float[] measure(String text) {
         Typeface t = font();
-        float[] out = new float[6];
+        float[] out = new float[10];
         Natives.textMeasure(text, t.family, t.path, t.style, textSize, textScaleX, textSkewX, letterSpacing, out);
         return out;
     }
@@ -415,8 +415,9 @@ public class Paint {
         return measure("")[2];
     }
 
+    /** The smallest whole-pixel box around the drawn text, for a baseline starting at (0, 0). */
     public void getTextBounds(String text, int start, int end, Rect bounds) {
         float[] m = measure(text.substring(start, end));
-        bounds.set(0, (int) Math.floor(m[1]), (int) Math.ceil(m[0]), (int) Math.ceil(m[2]));
+        bounds.set((int) Math.floor(m[6]), (int) Math.floor(m[7]), (int) Math.ceil(m[8]), (int) Math.ceil(m[9]));
     }
 }

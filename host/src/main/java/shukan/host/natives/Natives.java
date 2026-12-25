@@ -71,7 +71,11 @@ public final class Natives {
     // font's name) or, if path is set, a font file; style is Typeface.BOLD / ITALIC bits. scaleX, skewX
     // and letterSpacing are Paint's textScaleX, textSkewX and letterSpacing (in ems).
 
-    /** Writes [width, ascent (negative), descent, leading, top (negative), bottom] of text into out. */
+    /**
+     * Writes [width, ascent (negative), descent, leading, top (negative), bottom] of text into out, then
+     * the box around its drawn glyphs [left, top, right, bottom], y down from the baseline (all 0 for
+     * blank text).
+     */
     public static native void textMeasure(String text, String family, String path, int style, float size,
                                           float scaleX, float skewX, float letterSpacing, float[] out);
 

@@ -450,6 +450,24 @@ private fun text() {
     val outline = Bitmap.createBitmap(100, 60, Bitmap.Config.ARGB_8888)
     Canvas(outline).drawText("O", 20f, 50f, Paint().apply { textSize = 50f; style = Paint.Style.STROKE; strokeWidth = 2f })
     check("Style.STROKE draws an outline (the inside stays empty)", pixels(outline).count { it != 0 } in 50..1500) { "${pixels(outline).count { it != 0 }}" }
+
+    val looks = listOf<Pair<String, Paint.() -> Unit>>("plain" to {}, "slanted" to { textSkewX = -0.4f }, "wide" to { textScaleX = 1.8f }, "spaced" to { letterSpacing = 0.3f }, "bold" to { isFakeBoldText = true })
+    for ((name, look) in looks) {
+        val wrong = listOf("a", "x.", "Ag", "'", "_", "一", " b ", "😀").filter { name == "plain" || it != "😀" }.mapNotNull { sample ->
+            val paint = Paint().apply { textSize = 40f }.apply(look)
+            val sheet = Bitmap.createBitmap(300, 160, Bitmap.Config.ARGB_8888)
+            Canvas(sheet).drawText(sample, 80f, 80f, paint)
+            val ink = pixels(sheet).withIndex().filter { it.value != 0 }.map { it.index }
+            val drawn = Rect(ink.minOf { it % 300 } - 80, ink.minOf { it / 300 } - 80, ink.maxOf { it % 300 } + 1 - 80, ink.maxOf { it / 300 } + 1 - 80)
+            val told = Rect().also { paint.getTextBounds(sample, 0, sample.length, it) }
+            val off = maxOf(Math.abs(told.left - drawn.left), Math.abs(told.top - drawn.top), Math.abs(told.right - drawn.right), Math.abs(told.bottom - drawn.bottom))
+            // CoreText's box is a little loose around slanted letters.
+            if (off > if (name == "slanted") 8 else 1) "\"$sample\" $told, drawn $drawn" else null
+        }
+        check("getTextBounds is the box around the drawn letters ($name)", wrong.isEmpty()) { wrong.joinToString("; ") }
+    }
+    val blank = Rect(1, 2, 3, 4).also { Paint().getTextBounds("  ", 0, 2, it) }
+    check("getTextBounds of blank text is empty", blank == Rect()) { "$blank" }
 }
 
 /** A typeface span like the ones extensions set for characters their default font lacks. */

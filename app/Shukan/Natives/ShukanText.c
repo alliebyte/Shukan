@@ -157,16 +157,16 @@ static void throwJava(JNIEnv *env, const char *className, const char *message)
 	}
 }
 
-/// Natives.textMeasure(String text, String family, String path, int style, float size, float[] out)
+/// Natives.textMeasure(String text, String family, String path, int style, float size, ..., float[] out)
 static void textMeasure(JNIEnv *env, jclass unused, jstring text, jstring family, jstring path, jint style,
                         jfloat size, jfloat scaleX, jfloat skewX, jfloat letterSpacing, jfloatArray outArray)
 {
-	jfloat out[6] = { 0 };
+	jfloat out[10] = { 0 };
 	TextShape shape = { scaleX, skewX, letterSpacing };
 	CTFontRef font;
 
 	(void)unused;
-	if ((NULL == text) || (NULL == outArray) || ((*env)->GetArrayLength(env, outArray) < 6)) {
+	if ((NULL == text) || (NULL == outArray) || ((*env)->GetArrayLength(env, outArray) < 10)) {
 		throwJava(env, "java/lang/IllegalArgumentException", "textMeasure");
 		return;
 	}
@@ -192,14 +192,23 @@ static void textMeasure(JNIEnv *env, jclass unused, jstring text, jstring family
 		if (NULL != string) {
 			CTLineRef line = CTLineCreateWithAttributedString(string);
 			if (NULL != line) {
+				CGRect ink = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+
 				out[0] = (jfloat)CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+				if (!CGRectIsEmpty(ink) && !CGRectIsInfinite(ink)) {
+					/* Left, top, right, bottom, with y down. */
+					out[6] = (jfloat)CGRectGetMinX(ink);
+					out[7] = (jfloat)-CGRectGetMaxY(ink);
+					out[8] = (jfloat)CGRectGetMaxX(ink);
+					out[9] = (jfloat)-CGRectGetMinY(ink);
+				}
 				CFRelease(line);
 			}
 			CFRelease(string);
 		}
 	}
 	CFRelease(font);
-	(*env)->SetFloatArrayRegion(env, outArray, 0, 6, out);
+	(*env)->SetFloatArrayRegion(env, outArray, 0, 10, out);
 }
 
 /// Natives.textBreak(String text, String family, String path, int style, float size, float width) -> int[]
