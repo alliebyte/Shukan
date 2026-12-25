@@ -11,7 +11,6 @@
 import ImageIO
 import ShukanBridge
 import ShukanExtensions
-import SwiftData
 import SwiftUI
 
 /// Measured sizes, in bytes. Measuring walks folders, so it runs off the main actor.
@@ -42,13 +41,13 @@ struct StorageUsage: Sendable {
     }
 
     nonisolated static func size(of folder: URL) -> Int64 {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys,
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys),
                                                          options: [], errorHandler: { _, _ in true })
         else { return 0 }
         var total: Int64 = 0
         for case let file as URL in files {
-            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true
             else { continue }
             total += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
         }
@@ -67,7 +66,6 @@ struct StorageUsage: Sendable {
 struct StorageView: View {
     @Environment(LibraryStore.self) private var library
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
-    @Query private var entries: [LibraryEntry]
     @State private var usage: StorageUsage?
     @State private var readIDs: Set<UUID> = []
     @State private var expanded: Set<String> = []
@@ -266,7 +264,7 @@ struct StorageView: View {
         let entry = libraryEntry(for: group.series)
         let firstPage = group.items.first { Self.isComplete($0.state) }.map(Self.firstPage)
         return HStack(spacing: 12) {
-            StorageThumbnail(coverData: entry?.coverData, file: firstPage)
+            StorageThumbnail(entry: entry, file: firstPage)
             VStack(alignment: .leading, spacing: 2) {
                 Text(group.title)
                     .fontWeight(.medium)
@@ -300,7 +298,7 @@ struct StorageView: View {
 
     private func chapterRow(_ item: DownloadItem) -> some View {
         HStack(spacing: 12) {
-            StorageThumbnail(coverData: nil, file: Self.isComplete(item.state) ? Self.firstPage(item) : nil)
+            StorageThumbnail(entry: nil, file: Self.isComplete(item.state) ? Self.firstPage(item) : nil)
             VStack(alignment: .leading, spacing: 2) {
                 Text(ReaderRoute.title(of: item.readerRoute.row))
                     .lineLimit(2)
@@ -338,14 +336,18 @@ struct StorageView: View {
 
     private func libraryEntry(for series: SeriesRoute) -> LibraryEntry? {
         let source = series.source.id.rawValue
-        return entries.first {
-            $0.sourceID == source && $0.seriesURL == series.manga.url
+        return library.contents.items.first {
+            $0.key.sourceID == source && $0.key.seriesURL == series.manga.url
                 && ($0.package == series.package || $0.package.isEmpty || series.package.isEmpty)
-        }
+        }?.entry
     }
 
     private static func firstPage(_ item: DownloadItem) -> URL {
         item.files.folder.appending(path: "0.img")
+    }
+
+    private static func seriesKey(_ item: DownloadItem) -> LibraryStore.SeriesKey {
+        .init(sourceID: item.series.source.id.rawValue, seriesURL: item.series.manga.url)
     }
 
     private static func isComplete(_ state: DownloadState) -> Bool {
@@ -370,11 +372,10 @@ struct StorageView: View {
         }.value
         guard !Task.isCancelled else { return }
         usage = measured
-        readIDs = Set(manager.items.filter { item in
-            Self.isComplete(item.state) && library.chapterProgress(
-                sourceID: item.series.source.id.rawValue, seriesURL: item.series.manga.url,
-                chapterURL: item.chapter.url
-            )?.isRead == true
+        let complete = manager.items.filter { Self.isComplete($0.state) }
+        library.progress.load(complete.map(Self.seriesKey))
+        readIDs = Set(complete.filter { item in
+            library.progress.series(Self.seriesKey(item)).chapters[item.chapter.url]?.isRead == true
         }.map(\.id))
     }
 
@@ -421,7 +422,7 @@ private struct UsageBar: View {
 
 /// A small image filling its box without cropping: the series cover or a chapter's first page.
 private struct StorageThumbnail: View {
-    let coverData: Data?
+    let entry: LibraryEntry?
     let file: URL?
     @State private var image: UIImage?
 
@@ -441,26 +442,22 @@ private struct StorageThumbnail: View {
         .frame(width: 36, height: 50)
         .clipShape(.rect(cornerRadius: 4))
         .accessibilityHidden(true)
-        .task(id: TaskKey(coverData: coverData, file: file)) {
-            let (data, file) = (coverData, file)
-            image = await Task.detached(priority: .utility) { Self.thumbnail(data: data, file: file) }.value
+        .task(id: TaskKey(cover: entry?.cachedCoverURL, file: file)) {
+            if let entry, let saved = await LibraryCovers.image(of: entry) {
+                image = saved.image
+            } else if let file, !Task.isCancelled {
+                image = await Task.detached(priority: .utility) { Self.thumbnail(file) }.value
+            }
         }
     }
 
     private struct TaskKey: Hashable {
-        let coverData: Data?
+        let cover: String?
         let file: URL?
     }
 
-    nonisolated private static func thumbnail(data: Data?, file: URL?) -> UIImage? {
-        let source: CGImageSource? = if let data {
-            CGImageSourceCreateWithData(data as CFData, nil)
-        } else if let file {
-            CGImageSourceCreateWithURL(file as CFURL, nil)
-        } else {
-            nil
-        }
-        guard let source else { return nil }
+    nonisolated private static func thumbnail(_ file: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
