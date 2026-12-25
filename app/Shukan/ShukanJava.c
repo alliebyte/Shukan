@@ -199,6 +199,7 @@ static void *javaThread(void *unused)
 	OPTION("-Xmx512m");
 	OPTION("-Xmnx4m");             /* the part for new objects; more made nothing faster */
 	OPTION("-Xgcthreads1");        /* more threads only cost memory and CPU time with heaps this small */
+	OPTION("-Xgc:globalMaximumContraction=100"); /* shrink the heap at once after page images, not 5% at a time */
 	OPTION("-XX:+IdleTuningGcOnIdle"); /* System.gc() gives free memory back; the host calls it when idle */
 #undef OPTION
 
