@@ -26,7 +26,8 @@
 
 typedef unsigned __int128 u128;
 
-/* Arrays are used in place: no Java code runs and nothing blocks between lock and unlock. */
+/* Arrays are used in place. JNI allows no other JNI call from the first LOCK to the last UNLOCK of a function:
+ * one could let the garbage collector in while the arrays are in use. */
 #define LOCK(array) ((*env)->GetPrimitiveArrayCritical(env, (array), NULL))
 #define UNLOCK(array, pointer, mode) ((*env)->ReleasePrimitiveArrayCritical(env, (array), (pointer), (mode)))
 
@@ -236,15 +237,18 @@ Java_com_sun_crypto_provider_AESCrypt_ctr(JNIEnv *env, jclass type, jintArray ke
 {
 	AESKey aes;
 	jsize count = (*env)->GetArrayLength(env, key);
-	jint *k = LOCK(key);
-	uint8_t *source = LOCK(in);
-	uint8_t *target = LOCK(out);
+	jint *k;
+	uint8_t *source;
+	uint8_t *target;
 	uint8_t block[16];
 	uint8_t stream[16];
 
 	(void)type;
 	(*env)->GetByteArrayRegion(env, counter, 0, 16, (jbyte *)block);
 	(*env)->GetByteArrayRegion(env, keystream, 0, 16, (jbyte *)stream);
+	k = LOCK(key);
+	source = LOCK(in);
+	target = LOCK(out);
 	if ((NULL != k) && (NULL != source) && (NULL != target)) {
 		const uint8_t *from = source + inOffset;
 		uint8_t *to = target + outOffset;
