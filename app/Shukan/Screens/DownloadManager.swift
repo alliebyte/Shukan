@@ -81,6 +81,8 @@ enum DownloadState {
     /// The folder holding one subfolder per download.
     let root: URL
     private(set) var items: [DownloadItem] = []
+    /// The first of `items` for each chapter, so a long chapter list can ask for every row.
+    private var byChapter: [ChapterKey: DownloadItem] = [:]
     var errorMessage: String?
     private var active: DownloadItem?
     private(set) var worker: Task<Void, Never>?
@@ -97,17 +99,34 @@ enum DownloadState {
             for record in records {
                 do {
                     let snapshot = try JSONDecoder().decode(DownloadItem.Snapshot.self, from: record.payload)
-                    items.append(DownloadItem(record: record, snapshot: snapshot, root: root))
+                    add(DownloadItem(record: record, snapshot: snapshot, root: root))
                 } catch { reportError() }
             }
         } catch { reportError() }
     }
 
     func item(series: SeriesRoute, chapter: Chapter) -> DownloadItem? {
-        items.first {
-            $0.series.source.id == series.source.id && $0.series.package == series.package
-                && $0.series.manga.url == series.manga.url && $0.chapter.url == chapter.url
+        byChapter[ChapterKey(series: series, chapter: chapter)]
+    }
+
+    private struct ChapterKey: Hashable {
+        let source: SourceID
+        let package: String
+        let series: String
+        let chapter: String
+
+        init(series: SeriesRoute, chapter: Chapter) {
+            source = series.source.id
+            package = series.package
+            self.series = series.manga.url
+            self.chapter = chapter.url
         }
+    }
+
+    private func add(_ item: DownloadItem) {
+        items.append(item)
+        let key = ChapterKey(series: item.series, chapter: item.chapter)
+        if byChapter[key] == nil { byChapter[key] = item }
     }
 
     func offlineBackend(series: SeriesRoute?, chapter: Chapter) -> ReaderBackend? {
@@ -125,7 +144,7 @@ enum DownloadState {
             let record = DownloadRecord(payload: try JSONEncoder().encode(snapshot), automatic: automatic)
             context.insert(record)
             try context.save()
-            items.append(DownloadItem(record: record, snapshot: snapshot, root: root))
+            add(DownloadItem(record: record, snapshot: snapshot, root: root))
             start()
         } catch { reportError() }
     }
@@ -224,6 +243,10 @@ enum DownloadState {
             context.delete(item.record)
             try context.save()
             items.removeAll { $0 === item }
+            let key = ChapterKey(series: item.series, chapter: item.chapter)
+            if byChapter[key] === item {
+                byChapter[key] = items.first { ChapterKey(series: $0.series, chapter: $0.chapter) == key }
+            }
         } catch {
             reportError()
             item.state = .failed(String(localized: "Couldn’t remove download"))

@@ -301,7 +301,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
         let minimumDelay: TimeInterval = 3600 // 1 hour minimum
         let fallbackDelay: TimeInterval = 4 * 3600 // 4 hours default
         let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
-        let candidates = library.updateCandidates().map(\.candidate)
+        let candidates = library.updateCandidates(for: settings).map(\.candidate)
         let plan = SmartUpdatePlanner.plan(candidates, settings: settings, showAdult: showAdult, now: now)
 
         let targetDate: Date
@@ -501,7 +501,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
 
         let settings = UpdateSettingsKeys.current(from: defaults)
         let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
-        let pairs = library.updateCandidates()
+        let pairs = library.updateCandidates(for: settings)
         let entriesByID = Dictionary(uniqueKeysWithValues: pairs.map { ($0.entry.uuid, $0.entry) })
         let candidates = pairs.map(\.candidate)
 
@@ -650,17 +650,16 @@ private nonisolated final class OneShotWaitGate: Sendable {
     }
 
     private func hydrateCover(for item: WorkItem) async {
-        let id = item.entryID
-        let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == id })
-        guard let entry = (try? library.database.mainContext.fetch(fetch))?.first,
+        guard let entry = library.contents.entry(item.entryID),
               let url = entry.cover, url != entry.cachedCoverURL,
               let revision = preFetchRevision(for: item) else { return }
         let extensions = library.extensions
         let image = await CoverCache.load(source: item.sourceID, package: item.package, urlString: url) {
             try await extensions.libraryService(package: item.package, source: item.sourceID)
         }
-        guard !Task.isCancelled, preFetchRevision(for: item) == revision,
-              entry.cover == url, entry.cachedCoverURL != url, let data = image?.pngData() else { return }
+        guard !Task.isCancelled, let image, let data = await LibraryCovers.png(image),
+              preFetchRevision(for: item) == revision,
+              entry.cover == url, entry.cachedCoverURL != url else { return }
         library.write { _ in entry.saveCover(data, url: url) }
     }
 
@@ -668,8 +667,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
     /// adult-visibility setting, or `nil` if removed or hidden.
     private func preFetchRevision(for item: WorkItem) -> Int? {
         let entryID = item.entryID
-        let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
-        guard let entry = (try? library.database.mainContext.fetch(fetch))?.first else { return nil }
+        guard let entry = library.contents.entry(entryID) else { return nil }
         let showAdult = defaults.bool(forKey: ExtensionSettings.showAdultKey)
         if !showAdult {
             if entry.adult { return nil }
@@ -686,9 +684,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
         case .loaded(let details, let expectedRevision):
             currentSeriesTitle = item.title
             completedCount += 1
-            let entryID = item.entryID
-            let fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.uuid == entryID })
-            guard let entry = (try? library.database.mainContext.fetch(fetch))?.first else {
+            guard let entry = library.contents.entry(item.entryID) else {
                 // Entry was removed from the library while this check was in flight.
                 return
             }

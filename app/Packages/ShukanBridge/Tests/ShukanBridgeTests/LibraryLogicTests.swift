@@ -106,6 +106,23 @@ struct LibraryLogicTests {
         #expect(ChapterBatch.previousChapterURLs(from: rows[2], in: rows) == [])
     }
 
+    @Test("ChapterBatch.Previous agrees with previousChapterURLs for every row")
+    func previousStates() {
+        let rows = (0..<5).map { ChapterRow(position: $0, chapter: Chapter(url: "/c/\($0)", name: "")) }
+        for read in 0..<32 {
+            let progress = Dictionary(uniqueKeysWithValues: (0..<5).filter { read >> $0 & 1 == 1 }.map {
+                ("/c/\($0)", ChapterProgress(isRead: true))
+            })
+            let previous = ChapterBatch.Previous(in: rows, progressByURL: progress)
+            for row in rows + [ChapterRow(position: 9, chapter: rows[0].chapter)] {
+                let urls = ChapterBatch.previousChapterURLs(from: row, in: rows)
+                let state = previous.state(of: row)
+                #expect(state.exist == !urls.isEmpty)
+                #expect(state.areRead == (!urls.isEmpty && urls.allSatisfy { progress[$0]?.isRead == true }))
+            }
+        }
+    }
+
     @Test("ChapterBatch.primaryAction picks Start, Continue, and Finished accurately")
     func primaryActionStates() {
         let ch3 = ChapterRow(position: 0, chapter: Chapter(url: "/c/3", name: "Ch 3"))

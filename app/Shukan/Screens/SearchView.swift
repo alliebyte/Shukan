@@ -26,15 +26,12 @@ struct SearchView: View {
     @Environment(LibraryStore.self) private var library
     @AppStorage(SearchBarPosition.storageKey) private var position = SearchBarPosition.bottom
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
-    @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
-    @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
-    @Query private var memberships: [CategoryMembership]
     @State private var query = ""
     @FocusState private var fieldFocused: Bool
 
-    private var visibleEntries: [LibraryEntry] {
+    private var visibleEntries: [LibraryContents.Item] {
         let hidden = Set(library.extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
-        return entries.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
+        return library.contents.items.filter { showAdult || (!$0.adult && !hidden.contains($0.package)) }
     }
 
     private var trimmedQuery: String {
@@ -45,14 +42,8 @@ struct SearchView: View {
         guard !trimmedQuery.isEmpty else { return [] }
         let visible = visibleEntries
         guard !visible.isEmpty else { return [] }
-        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.uuid, $0) })
-        let descriptors = LibraryStore.descriptors(
-            for: visible,
-            categories: categories,
-            memberships: memberships,
-            chapterStates: [],
-            history: []
-        )
+        let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0.entry) })
+        let descriptors = library.descriptors(for: visible, readsProgress: false, lastRead: [:])
         return LibraryOrganization.search(descriptors, query: trimmedQuery).compactMap { byID[$0.id] }
     }
 
@@ -60,11 +51,11 @@ struct SearchView: View {
         let results = libraryResults
         searchBar(
             List {
+                // Without a condition in it, only the rows on screen are made.
                 ForEach(results) { entry in
-                    if let route = entry.route {
-                        NavigationLink(value: route) {
-                            LibrarySearchRow(entry: entry, provider: provider(for: route))
-                        }
+                    NavigationLink(value: entry.route) {
+                        LibrarySearchRow(entry: entry, provider: provider(package: entry.package,
+                                                                          source: SourceID(entry.sourceID)))
                     }
                 }
             }
@@ -76,16 +67,17 @@ struct SearchView: View {
         .navigationTitle("Search")
         .pushedScreen()
         .navigationDestination(for: SeriesRoute.self) { route in
-            let snapshot = entries.first {
+            let snapshot = library.contents.entries.first {
                 $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
             }?.snapshot
-            SeriesView(route: route, snapshot: snapshot, fromLibrary: true, provider: provider(for: route))
+            SeriesView(route: route, snapshot: snapshot, fromLibrary: true,
+                       provider: provider(package: route.package, source: route.source.id))
         }
     }
 
-    private func provider(for route: SeriesRoute) -> @Sendable () async throws -> any SourceServing {
+    private func provider(package: String, source: SourceID) -> @Sendable () async throws -> any SourceServing {
         let extensions = library.extensions
-        return { try await extensions.libraryService(package: route.package, source: route.source.id) }
+        return { try await extensions.libraryService(package: package, source: source) }
     }
 
     @ViewBuilder
@@ -195,18 +187,17 @@ private struct LibrarySearchRow: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
         .task(id: [entry.cover, entry.cachedCoverURL]) {
-            if let data = entry.coverData, let image = UIImage(data: data) {
-                cover = image
-                if entry.cachedCoverURL == entry.cover { return }
+            let url = entry.cover
+            if let saved = await LibraryCovers.image(of: entry) {
+                cover = saved.image
+                if saved.url == url { return }
             }
-            guard let route = entry.route, let url = entry.cover,
+            guard !Task.isCancelled, entry.modelContext != nil, let route = entry.route, let url,
                   let image = await CoverCache.load(source: route.source.id, package: route.package,
                                                     urlString: url, provider: provider),
                   !Task.isCancelled, entry.modelContext != nil, entry.cover == url else { return }
             cover = image
-            if let data = image.pngData() {
-                library.write { _ in entry.saveCover(data, url: url) }
-            }
+            await LibraryCovers.save(image, url: url, of: entry, in: library)
         }
     }
 }

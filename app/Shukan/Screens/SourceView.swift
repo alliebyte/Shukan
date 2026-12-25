@@ -247,7 +247,7 @@ enum CoverCache {
             try Task.checkCancellation()
             let fetched = try await service.fetchFile(source, url: url, to: destination)
             guard !Task.isCancelled else { return nil }
-            let image = downsampled(fetched.url)
+            let image = await downsampled(fetched.url)
             if let image {
                 // The cache cap is about decoded memory, so cost is the bitmap's size,
                 // not the compressed bytes that arrived.
@@ -260,8 +260,8 @@ enum CoverCache {
         }
     }
 
-    /// Decodes at grid size instead of full size, where the file allows it.
-    private static func downsampled(_ file: URL) -> UIImage? {
+    /// Decodes at grid size instead of full size, where the file allows it, away from the main thread.
+    @concurrent private static func downsampled(_ file: URL) async -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -327,18 +327,16 @@ struct MangaCell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(manga.title))
         .task(id: manga.thumbnailUrl) {
-            if let entry, let data = entry.coverData, let local = UIImage(data: data) {
-                cover = local
-                if entry.cachedCoverURL == manga.thumbnailUrl { return }
+            if let entry, let local = await LibraryCovers.image(of: entry) {
+                cover = local.image
+                if local.url == manga.thumbnailUrl { return }
             }
-            guard let url = manga.thumbnailUrl,
+            guard !Task.isCancelled, let url = manga.thumbnailUrl,
                   let image = await CoverCache.load(source: source, package: package,
                                                     urlString: url, provider: provider),
                   !Task.isCancelled else { return }
             cover = image
-            if let entry, entry.modelContext != nil, entry.cover == url, let data = image.pngData() {
-                library.write { _ in entry.saveCover(data, url: url) }
-            }
+            if let entry { await LibraryCovers.save(image, url: url, of: entry, in: library) }
         }
     }
 }

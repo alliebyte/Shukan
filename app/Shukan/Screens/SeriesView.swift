@@ -148,7 +148,6 @@ struct SeriesView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryUpdateManager.self) private var updater: LibraryUpdateManager?
     @Query private var saved: [LibraryEntry]
-    @Query private var chapterStates: [ChapterState]
     @State private var showingInfo: Bool
     @State private var showingAllGenres = false
     @State private var readerSettings = false
@@ -177,7 +176,6 @@ struct SeriesView: View {
         let source = route.source.id.rawValue
         let url = route.manga.url
         _saved = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
-        _chapterStates = Query(filter: #Predicate { $0.sourceID == source && $0.seriesURL == url })
         _model = State(initialValue: SeriesModel(source: route.source, manga: route.manga, snapshot: snapshot, provider: provider))
     }
 
@@ -192,14 +190,7 @@ struct SeriesView: View {
     }
 
     private var progressByURL: [String: ChapterProgress] {
-        var latest: [String: ChapterState] = [:]
-        for state in chapterStates {
-            if let existing = latest[state.chapterURL], existing.updatedAt >= state.updatedAt {
-                continue
-            }
-            latest[state.chapterURL] = state
-        }
-        return latest.mapValues(\.progress)
+        library.progress.series(.init(sourceID: route.source.id.rawValue, seriesURL: route.manga.url)).chapters
     }
 
     /// The series' page on the site from the extension, or the source's site if it has none.
@@ -374,18 +365,19 @@ struct SeriesView: View {
             let source = model.source.id
             let package = route.package
 
-            if let entry = matchingSavedEntry, let data = entry.coverData, let local = UIImage(data: data) {
-                cover = local
-                displayedCoverURL = entry.cachedCoverURL
+            if let entry = matchingSavedEntry, let local = await LibraryCovers.image(of: entry) {
+                cover = local.image
+                displayedCoverURL = local.url
                 if displayedCoverURL == preferredURL { return }
             }
+            guard !Task.isCancelled else { return }
             if let image = await CoverCache.load(source: source, package: package,
                                                  urlString: preferredURL, provider: provider) {
                 guard !Task.isCancelled, let url = preferredURL else { return }
                 cover = image
                 displayedCoverURL = url
-                if let entry = matchingSavedEntry, entry.cover == url, let data = image.pngData() {
-                    library.write { _ in entry.saveCover(data, url: url) }
+                if let entry = matchingSavedEntry {
+                    await LibraryCovers.save(image, url: url, of: entry, in: library)
                 }
             } else if !Task.isCancelled, cover == nil, originalURL != preferredURL,
                       let image = await CoverCache.load(source: source, package: package,
@@ -395,16 +387,16 @@ struct SeriesView: View {
                 // replacement fails and there is no cover on screen yet.
                 // The updater may have saved the preferred image during the fallback request.
                 if let entry = matchingSavedEntry, entry.cachedCoverURL == preferredURL,
-                   let data = entry.coverData, let current = UIImage(data: data) {
-                    cover = current
+                   let current = await LibraryCovers.image(of: entry) {
+                    cover = current.image
                     displayedCoverURL = preferredURL
                     return
                 }
                 cover = image
                 displayedCoverURL = originalURL
                 if let entry = matchingSavedEntry, entry.cover == preferredURL,
-                   let url = originalURL, let data = image.pngData() {
-                    library.write { _ in entry.saveCover(data, url: url) }
+                   let url = originalURL {
+                    await LibraryCovers.save(image, url: url, of: entry, in: library)
                 }
             }
         }
@@ -482,6 +474,7 @@ struct SeriesView: View {
         }
         let sourceID = route.source.id.rawValue
         let seriesURL = route.manga.url
+        let previous = ChapterBatch.Previous(in: details.chapters, progressByURL: progressMap)
         let primaryAction = ChapterBatch.primaryAction(in: details.chapters, progressByURL: progressMap)
 
         Section {
@@ -533,9 +526,7 @@ struct SeriesView: View {
                     let progress = progressMap[row.chapter.url]
                     let isRead = progress?.isRead ?? false
                     let isBookmarked = progress?.isBookmarked ?? false
-                    let previousURLs = ChapterBatch.previousChapterURLs(from: row, in: details.chapters)
-                    let allPreviousRead = !previousURLs.isEmpty
-                        && previousURLs.allSatisfy { progressMap[$0]?.isRead == true }
+                    let (hasPrevious, allPreviousRead) = previous.state(of: row)
 
                     let download = downloads.item(series: route, chapter: row.chapter)
 
@@ -590,11 +581,11 @@ struct SeriesView: View {
                         }
                         Divider()
                         downloadMenuItems(row: row, item: download)
-                        if !previousURLs.isEmpty {
+                        if hasPrevious {
                             Divider()
                             Button {
                                 library.setRead(!allPreviousRead, sourceID: sourceID, seriesURL: seriesURL,
-                                                chapterURLs: previousURLs)
+                                                chapterURLs: ChapterBatch.previousChapterURLs(from: row, in: details.chapters))
                             } label: {
                                 Label(allPreviousRead ? "Mark Previous as Unread" : "Mark Previous as Read",
                                       systemImage: allPreviousRead ? "circle" : "checkmark.circle.badge.plus")

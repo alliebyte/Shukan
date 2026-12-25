@@ -52,7 +52,8 @@ public actor LocalLibrary {
     /// Every series, by title.
     public func series() async -> [Manga] {
         var byPath: [String: String] = [:]
-        for root in await folders() {
+        let roots = await folders()
+        for root in roots {
             for item in Self.contents(of: root) where byPath[item.name] == nil && item.name != Self.inbox {
                 if item.isArchive {
                     byPath[item.name] = Self.stem(item.name)
@@ -61,20 +62,20 @@ public actor LocalLibrary {
                 }
             }
         }
-        var result: [Manga] = []
-        for (path, title) in byPath {
-            result.append(Manga(url: path, title: title, thumbnailUrl: await coverURL(series: path)))
+        let result = byPath.map { path, title in
+            autoreleasepool { Manga(url: path, title: title, thumbnailUrl: Self.coverURL(series: path, in: roots)) }
         }
-        return result.sorted { Self.inOrder($0.title, $1.title) }
+        return Self.sorted(result, by: \.title)
     }
 
     /// One series as its files are now, newest chapter first like every source.
     public func update(_ manga: Manga) async throws -> MangaUpdate {
-        let chapters = await chapterFiles(series: manga.url)
+        let roots = await folders()
+        let chapters = Self.chapterFiles(series: manga.url, in: roots)
         guard !chapters.isEmpty else { throw Failure.missing }
         var manga = manga
         manga.title = Self.isArchive(manga.url) ? Self.stem(manga.url) : manga.url
-        manga.thumbnailUrl = await coverURL(series: manga.url)
+        manga.thumbnailUrl = Self.coverURL(series: manga.url, in: roots)
         manga.initialized = true
         return MangaUpdate(manga: manga, chapters: chapters.reversed().map { path, item in
             Chapter(url: path, name: item.isArchive ? Self.stem(item.name) : item.name)
@@ -94,7 +95,7 @@ public actor LocalLibrary {
             names = Self.contents(of: file.url).filter(\.isImage).map(\.name)
         }
         guard !names.isEmpty else { throw Failure.noPages }
-        return names.sorted(by: Self.inOrder).enumerated().map { Page(index: $0.offset, url: $0.element) }
+        return Self.sorted(names, by: \.self).enumerated().map { Page(index: $0.offset, url: $0.element) }
     }
 
     public func writePage(_ page: Page, chapter path: String, to destination: URL) async throws {
@@ -104,8 +105,7 @@ public actor LocalLibrary {
             guard let entry = archive.entries.first(where: { $0.path == page.url }) else { throw Failure.missing }
             try await Self.extract(entry, from: archive, to: destination)
         } else {
-            guard let image = Self.contents(of: file.url).first(where: { $0.isImage && $0.name == page.url })
-            else { throw Failure.missing }
+            guard let image = Self.image(named: page.url, in: file.url) else { throw Failure.missing }
             let source = try await Self.download(image)
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.copyItem(at: source, to: destination)
@@ -121,7 +121,8 @@ public actor LocalLibrary {
         guard url.scheme == Self.coverScheme,
               let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                 .first(where: { $0.name == "series" })?.value else { throw Failure.missing }
-        if let cover = await coverFile(series: path) {
+        let roots = await folders()
+        if let cover = Self.coverFile(series: path, in: roots) {
             let source = try await Self.download(cover)
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.copyItem(at: source, to: destination)
@@ -129,7 +130,7 @@ public actor LocalLibrary {
         }
         // A chapter that cannot be read leaves the cover to the next one.
         var failure: any Error = Failure.missing
-        for chapter in await chapterFiles(series: path).prefix(5) {
+        for chapter in Self.chapterFiles(series: path, in: roots).prefix(5) {
             do {
                 guard chapter.item.isDownloaded else { throw Failure.notDownloaded }
                 guard let page = try await pages(chapter: chapter.path).first else { throw Failure.noPages }
@@ -142,25 +143,21 @@ public actor LocalLibrary {
     }
 
     /// Carries the cover file's size and date, so a replaced file gets a new address.
-    private func coverURL(series path: String) async -> String? {
-        let cover = await coverFile(series: path)
-        let first = await chapterFiles(series: path).first?.item
-        guard let item = cover ?? first else { return nil }
+    private static func coverURL(series path: String, in roots: [URL]) -> String? {
+        guard let item = coverFile(series: path, in: roots) ?? firstChapterFile(series: path, in: roots) else { return nil }
         var parts = URLComponents()
-        parts.scheme = Self.coverScheme
+        parts.scheme = coverScheme
         parts.host = "cover"
         parts.queryItems = [URLQueryItem(name: "series", value: path),
                             URLQueryItem(name: "version", value: "\(item.name) \(item.stamp)")]
         return parts.string
     }
 
-    private func coverFile(series path: String) async -> Item? {
-        for root in await folders() {
-            guard let folder = Self.item(at: path, in: root), folder.isFolder else { continue }
-            let cover = Self.contents(of: folder.url).first {
-                $0.isImage && Self.stem($0.name).caseInsensitiveCompare("cover") == .orderedSame
-            }
-            if let cover { return cover }
+    private static func coverFile(series path: String, in roots: [URL]) -> Item? {
+        for root in roots {
+            guard let folder = item(at: path, in: root), folder.isFolder else { continue }
+            let covers = contents(of: folder.url).filter { $0.isImage && !isPage($0) }
+            if let cover = covers.min(by: { inOrder($0.name, $1.name) }) { return cover }
         }
         return nil
     }
@@ -173,7 +170,7 @@ public actor LocalLibrary {
         for root in await folders() {
             for item in Self.contents(of: root) where item.isFolder && item.name != Self.inbox { names.insert(item.name) }
         }
-        return names.sorted(by: Self.inOrder)
+        return Self.sorted(Array(names), by: \.self)
     }
 
     /// Copies archives into the series folder `series` (made if needed), and each folder in as a
@@ -276,37 +273,71 @@ public actor LocalLibrary {
         /// Without the wrapping of a file iCloud has not downloaded, and in one Unicode form.
         let name: String
         let isFolder: Bool
-        let isDownloaded: Bool
+        let isPlaceholder: Bool
         let stamp: String
+
+        /// Asked only when it matters: for a whole folder it would take longer than listing it.
+        var isDownloaded: Bool {
+            guard !isPlaceholder else { return false }
+            let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+            return values?.isUbiquitousItem != true || values?.ubiquitousItemDownloadingStatus != .notDownloaded
+        }
 
         var isArchive: Bool { !isFolder && LocalLibrary.isArchive(name) }
         var isImage: Bool { !isFolder && LocalLibrary.isImagePath(name) }
     }
 
     /// The chapters of a series, first to last.
-    private func chapterFiles(series path: String) async -> [(path: String, item: Item)] {
+    private static func chapterFiles(series path: String, in roots: [URL]) -> [(path: String, item: Item)] {
         var found: [String: Item] = [:]
-        for root in await folders() {
-            guard let item = Self.item(at: path, in: root) else { continue }
+        for root in roots {
+            guard let item = item(at: path, in: root) else { continue }
             if item.isArchive {
                 if found[path] == nil { found[path] = item }
                 continue
             }
             guard item.isFolder else { continue }
-            let contents = Self.contents(of: item.url)
-            for chapter in contents where chapter.isArchive
-                || (chapter.isFolder && Self.contents(of: chapter.url).contains(where: \.isImage)) {
+            let contents = contents(of: item.url)
+            for chapter in contents where chapter.isArchive || (chapter.isFolder && hasImage(chapter.url)) {
                 let chapterPath = "\(path)/\(chapter.name)"
                 if found[chapterPath] == nil { found[chapterPath] = chapter }
             }
             // Images straight in the folder are a chapter named after it. A lone cover is not.
-            if found[path] == nil, contents.contains(where: Self.isPage) { found[path] = item }
+            if found[path] == nil, contents.contains(where: isPage) { found[path] = item }
         }
-        return found.map { (path: $0.key, item: $0.value) }.sorted { Self.inOrder($0.path, $1.path) }
+        return sorted(found.map { (path: $0.key, item: $0.value) }, by: \.path)
+    }
+
+    /// The first of `chapterFiles`, without looking inside the folders of those after it.
+    private static func firstChapterFile(series path: String, in roots: [URL]) -> Item? {
+        let series = roots.compactMap { item(at: path, in: $0) }
+            .map { (item: $0, contents: $0.isFolder ? contents(of: $0.url) : []) }
+        if let whole = series.first(where: { $0.item.isArchive || $0.contents.contains(where: isPage) }) { return whole.item }
+        // Those of the first folder come first among equal names.
+        let chapters = series.enumerated().flatMap { root, series in
+            series.contents.filter { $0.isArchive || $0.isFolder }.map { (root: root, item: $0) }
+        }
+        let ordered = chapters.sorted { $0.item.name == $1.item.name ? $0.root < $1.root : inOrder($0.item.name, $1.item.name) }
+        return ordered.first { $0.item.isArchive || hasImage($0.item.url) }?.item
     }
 
     private static func isChapter(_ item: Item) -> Bool {
-        item.isArchive || isPage(item) || (item.isFolder && contents(of: item.url).contains(where: \.isImage))
+        item.isArchive || isPage(item) || (item.isFolder && hasImage(item.url))
+    }
+
+    /// Looks at the files' names first, and only then at what a file is.
+    private static func hasImage(_ folder: URL) -> Bool {
+        autoreleasepool {
+            urls(in: folder).contains { url in
+                let name = url.lastPathComponent
+                return (isImagePath(name) || name.hasSuffix(".icloud")) && item(url)?.isImage == true
+            }
+        }
+    }
+
+    private static func image(named name: String, in folder: URL) -> Item? {
+        if !name.contains("/"), let image = item(at: name, in: folder), image.isImage, image.name == name { return image }
+        return contents(of: folder).first { $0.isImage && $0.name == name }
     }
 
     private static func isPage(_ item: Item) -> Bool {
@@ -336,15 +367,16 @@ public actor LocalLibrary {
         try archive.extract(entry, to: destination)
     }
 
+    /// In no particular order.
     private static func contents(of folder: URL) -> [Item] {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: itemKeys)) ?? []
-        return urls.compactMap(item).sorted { inOrder($0.name, $1.name) }
+        autoreleasepool { urls(in: folder).compactMap(item) }
     }
 
-    private static let itemKeys: [URLResourceKey] = [
-        .isDirectoryKey, .fileSizeKey, .contentModificationDateKey,
-        .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
-    ]
+    private static func urls(in folder: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(itemKeys))) ?? []
+    }
+
+    private static let itemKeys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
 
     /// The item at a relative path of at most two parts, or nil. A path that tries to leave the
     /// folder finds nothing.
@@ -363,11 +395,9 @@ public actor LocalLibrary {
         let isPlaceholder = name.hasPrefix(".") && name.hasSuffix(".icloud")
         if isPlaceholder { name = String(name.dropFirst().dropLast(7)) }
         guard !name.hasPrefix("."), !name.isEmpty else { return nil }
-        let values = try? url.resourceValues(forKeys: Set(itemKeys))
-        let inCloud = isPlaceholder || (values?.isUbiquitousItem == true
-            && values?.ubiquitousItemDownloadingStatus == .notDownloaded)
+        let values = try? url.resourceValues(forKeys: itemKeys)
         return Item(url: url, name: normalized(name), isFolder: !isPlaceholder && values?.isDirectory == true,
-                    isDownloaded: !inCloud, stamp: stamp(values))
+                    isPlaceholder: isPlaceholder, stamp: stamp(values))
     }
 
     private static func stamp(of file: URL) -> String {
@@ -427,10 +457,16 @@ public actor LocalLibrary {
     static func inOrder(_ first: String, _ second: String) -> Bool {
         let firstParts = first.split(separator: "/"), secondParts = second.split(separator: "/")
         for (a, b) in zip(firstParts, secondParts) where a != b {
-            let order = String(a).compare(String(b), options: [.numeric, .caseInsensitive, .widthInsensitive],
-                                          range: nil, locale: Locale(identifier: "en_US_POSIX"))
+            let order = String(a).compare(String(b), options: orderOptions, range: nil, locale: orderLocale)
             return order == .orderedSame ? a < b : order == .orderedAscending
         }
         return firstParts.count < secondParts.count
+    }
+
+    private static let orderOptions: String.CompareOptions = [.numeric, .caseInsensitive, .widthInsensitive]
+    private static let orderLocale = Locale(identifier: "en_US_POSIX")
+
+    private static func sorted<Element>(_ items: [Element], by name: (Element) -> String) -> [Element] {
+        items.sorted { inOrder(name($0), name($1)) }
     }
 }
