@@ -361,6 +361,21 @@ struct LocalLibraryTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.url.path).isEmpty)
     }
 
+    /// iOS can end the app during a long copy.
+    @Test func anImportRemovesWhatAnInterruptedOneLeft() async throws {
+        let home = try Scratch(), other = try Scratch()
+        try home.write(".import-ended")
+        try home.write(".other")
+        let file = try other.zip("1.cbz", ["1.png": page])
+        let library = library(home)
+        func names() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: home.url.path).sorted() }
+        // It may belong to an import that is still running, on another device for example.
+        _ = try await library.importItems([file], series: "X")
+        #expect(try names() == [".import-ended", ".other", "X"])
+        _ = try await library.importItems([file], series: "X", now: .now + 7200)
+        #expect(try names() == [".other", "X"])
+    }
+
     @Test func suggestsASeriesName() {
         #expect(LocalLibrary.suggestedSeries(for: ["Example v01.cbz", "Example v02.cbz"]) == "Example")
         #expect(LocalLibrary.suggestedSeries(for: ["Example - Chapter 9.cbz", "Example - Chapter 10.cbz"]) == "Example")

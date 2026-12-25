@@ -176,8 +176,9 @@ public actor LocalLibrary {
     /// Copies archives into the series folder `series` (made if needed), and each folder in as a
     /// series of its own, without the files in it that are not manga. Something already there under
     /// the same name is skipped, never replaced, and a copy that fails leaves nothing behind.
-    public func importItems(_ items: [URL], series: String) async throws -> ImportResult {
+    public func importItems(_ items: [URL], series: String, now: Date = .now) async throws -> ImportResult {
         guard let root = await folders().first else { throw Failure.missing }
+        Self.removeLeftovers(in: root, now: now)
         var result = ImportResult()
         var touched = Set<String>()
         for source in items {
@@ -240,10 +241,22 @@ public actor LocalLibrary {
         return false
     }
 
+    private static let partialPrefix = ".import-"
+
+    /// Copies the app was ended during. A newer one may still be running, on another device too.
+    private static func removeLeftovers(in root: URL, now: Date) {
+        // Not the modification date, which a copy takes from its original.
+        for url in urls(in: root) where url.lastPathComponent.hasPrefix(partialPrefix) {
+            guard let changed = try? url.resourceValues(forKeys: [.attributeModificationDateKey]).attributeModificationDate,
+                  now.timeIntervalSince(changed) > 3600 else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     @concurrent private static func copy(_ source: URL, to destination: URL, in root: URL) async throws {
         let files = FileManager.default
         // Copied under a hidden name first, so a half-finished copy never shows up as a chapter.
-        let partial = root.appending(path: ".import-\(UUID().uuidString)")
+        let partial = root.appending(path: partialPrefix + UUID().uuidString)
         defer { try? files.removeItem(at: partial) }
         // Coordinated, so a file from iCloud Drive or another provider is downloaded first.
         var coordination: NSError?
