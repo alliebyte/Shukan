@@ -240,6 +240,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
     func refreshOnOpenIfDue() async {
         let settings = UpdateSettingsKeys.current(from: defaults)
         guard settings.autoRefreshOnOpen else { return }
+        await cancelledRunEnded()
         guard activeTask == nil else { return }
         guard SmartUpdatePlanner.shouldAutoRefresh(
             lastChecked: lastCheckedAt,
@@ -253,8 +254,15 @@ private nonisolated final class OneShotWaitGate: Sendable {
 
     /// Runs a manual Smart Update check from the Updates tab, coalescing onto any active run.
     func refreshManually() async {
+        await cancelledRunEnded()
         let (task, _) = startOrJoinRun(trigger: .manual)
         await task.value
+    }
+
+    /// A run that was cancelled, as iOS does with one in the background, checks nothing more, so a new
+    /// check waits for it to end rather than joining it.
+    private func cancelledRunEnded() async {
+        while let task = activeTask, task.isCancelled { await task.value }
     }
 
     /// Entry point invoked by SwiftUI's `.backgroundTask(.appRefresh(...))`.
