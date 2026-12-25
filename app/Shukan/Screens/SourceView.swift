@@ -247,7 +247,7 @@ enum CoverCache {
             try Task.checkCancellation()
             let fetched = try await service.fetchFile(source, url: url, to: destination)
             guard !Task.isCancelled else { return nil }
-            let image = downsampled(fetched.url)
+            let image = await downsampled(fetched.url)
             if let image {
                 // The cache cap is about decoded memory, so cost is the bitmap's size,
                 // not the compressed bytes that arrived.
@@ -260,8 +260,8 @@ enum CoverCache {
         }
     }
 
-    /// Decodes at grid size instead of full size, where the file allows it.
-    private static func downsampled(_ file: URL) -> UIImage? {
+    /// Decodes at grid size instead of full size, where the file allows it, away from the main thread.
+    @concurrent private static func downsampled(_ file: URL) async -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

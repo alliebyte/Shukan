@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import ImageIO
 import SwiftData
 import UIKit
 
@@ -34,7 +35,22 @@ enum LibraryCovers {
             var fetch = FetchDescriptor<LibraryEntry>(predicate: #Predicate { $0.persistentModelID == id })
             fetch.propertiesToFetch = [\.coverData]
             guard let data = try? ModelContext(database).fetch(fetch).first?.coverData else { return nil }
-            return UIImage(data: data)?.preparingForDisplay()
+            return unpacked(data)
         }
+    }
+
+    /// At full size, in a bitmap that does not keep `data` as well.
+    nonisolated private static func unpacked(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
     }
 }
