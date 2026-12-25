@@ -2,12 +2,14 @@
 package shukan.host.bridge
 
 import eu.kanade.tachiyomi.network.GET
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.awaitSuccess
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,6 +30,8 @@ import java.lang.reflect.InvocationTargetException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 
 const val CONTRACT_VERSION = 1
 const val HOST_VERSION = "0.1.3"
@@ -201,6 +205,9 @@ internal object Dispatcher {
         HostEnvironment.start(dataDirectory)
         args.optString("persistentDirectory")?.let { HostCookies.configure(File(it)) }
         HostState.initialized = true
+        // The first request needs the network client, and building it (the trusted certificates, TLS) takes
+        // a third of the time of a first list page. Do it while the app loads the extension.
+        HostThreads.scope.launch { runCatching { Injekt.get<NetworkHelper>().client } }
         return buildJsonObject {
             put("contractVersion", CONTRACT_VERSION)
             put("hostVersion", HOST_VERSION)
