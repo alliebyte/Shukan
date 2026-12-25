@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the tests of the Android stand-ins that use the native backend (android.graphics, android.text,
 # app.cash.quickjs; src/test/kotlin/shukan/host/shims/ShimTests.kt), then the org.json stand-in
-# (JsonTests.kt), on a chosen Java, with the Mac
+# (JsonTests.kt) and the reader of text manifests (PlainXmlTests.kt), on a chosen Java, with the Mac
 # build of app/Shukan/Natives (the same C code the app runs).
 #
 #   ./shim-tests.sh                 on the Java that Gradle finds (HotSpot)
@@ -24,4 +24,6 @@ NATIVES="$(echo "$paths" | sed -n 's/^NATIVES=//p')"
 
 "$JAVA" -Dshukan.natives="$NATIVES" -cp "$CLASSPATH_" shukan.host.shims.ShimTestsKt "$@"
 echo; echo "== org.json"
-exec "$JAVA" -cp "$CLASSPATH_" shukan.host.shims.JsonTestsKt
+"$JAVA" -cp "$CLASSPATH_" shukan.host.shims.JsonTestsKt
+echo; echo "== text manifests"
+exec "$JAVA" -cp "$CLASSPATH_" shukan.host.shims.PlainXmlTestsKt
