@@ -790,16 +790,20 @@ import SwiftUI
         let seriesURL: String
     }
 
+    /// - Parameters:
+    ///   - chapterStates: `nil` skips each entry's chapter list and leaves the chapter fields at their defaults.
+    ///   - includesDetails: Whether to decode the author, artist and genres, which only search reads.
     static func descriptors(
         for entries: [LibraryEntry],
         categories: [LibraryCategory],
         memberships: [CategoryMembership],
-        chapterStates: [ChapterState],
-        history: [ReadingHistoryEntry]
+        chapterStates: [ChapterState]?,
+        history: [ReadingHistoryEntry],
+        includesDetails: Bool = true
     ) -> [LibraryItemDescriptor] {
         let categoryNamesByID = Dictionary(uniqueKeysWithValues: categories.map { ($0.uuid, $0.name) })
         let membershipsByEntry = Dictionary(grouping: memberships, by: \.entryID)
-        let statesBySeries = Dictionary(grouping: chapterStates) {
+        let statesBySeries = Dictionary(grouping: chapterStates ?? []) {
             SeriesKey(sourceID: $0.sourceID, seriesURL: $0.seriesURL)
         }
         let lastReadBySeries: [SeriesKey: Date] = history.reduce(into: [:]) { result, item in
@@ -819,7 +823,7 @@ import SwiftUI
                 }
                 latestByChapter[state.chapterURL] = state
             }
-            let knownURLs = entry.knownChapterURLs.map(Set.init)
+            let knownURLs = chapterStates == nil ? nil : entry.knownChapterURLs.map(Set.init)
             let relevantStates: [ChapterState]
             if let knownURLs {
                 relevantStates = latestByChapter.values.filter { knownURLs.contains($0.chapterURL) }
@@ -832,7 +836,7 @@ import SwiftUI
             let entryLinks = membershipsByEntry[entry.uuid] ?? []
             let catIDs = Set(entryLinks.map(\.categoryID))
             let catNames = entryLinks.compactMap { categoryNamesByID[$0.categoryID] }
-            let snapshot = entry.snapshot
+            let snapshot = includesDetails ? entry.snapshot : nil
 
             return LibraryItemDescriptor(
                 id: entry.uuid,

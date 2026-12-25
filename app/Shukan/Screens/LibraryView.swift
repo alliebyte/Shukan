@@ -87,6 +87,16 @@ private struct AuthorizedPageImageProvider: PageImageProvider {
 
 struct LibraryView: View {
     @Environment(LibraryStore.self) private var library
+
+    var body: some View {
+        LibraryContent(readsChapterStates: library.filter.readsChapterStates, readsHistory: library.sort == .lastRead)
+    }
+}
+
+/// The reader saves progress on every page turn, so the per-chapter and history tables are only
+/// observed while the chosen filter or sort order needs them.
+private struct LibraryContent: View {
+    @Environment(LibraryStore.self) private var library
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @Query(sort: \LibraryEntry.added, order: .reverse) private var entries: [LibraryEntry]
     @Query(sort: LibraryCategory.displayOrder) private var categories: [LibraryCategory]
@@ -97,6 +107,11 @@ struct LibraryView: View {
     @State private var showingSearch = false
     @State private var showingHistory = false
     @State private var collapsed: Set<String> = []
+
+    init(readsChapterStates: Bool, readsHistory: Bool) {
+        _chapterStates = Query(filter: readsChapterStates ? nil : #Predicate { _ in false })
+        _history = Query(filter: readsHistory ? nil : #Predicate { _ in false })
+    }
 
     private struct Group: Identifiable {
         let id: String
@@ -117,8 +132,9 @@ struct LibraryView: View {
             for: visible,
             categories: categories,
             memberships: memberships,
-            chapterStates: chapterStates,
-            history: history
+            chapterStates: library.filter.readsChapterStates ? chapterStates : nil,
+            history: history,
+            includesDetails: false
         )
         let filtered = LibraryOrganization.filter(descriptors, with: library.filter)
         let sorted = LibraryOrganization.sort(filtered, by: library.sort, ascending: library.sortAscending)

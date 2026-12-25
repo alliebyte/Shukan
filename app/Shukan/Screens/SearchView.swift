@@ -50,7 +50,7 @@ struct SearchView: View {
             for: visible,
             categories: categories,
             memberships: memberships,
-            chapterStates: [],
+            chapterStates: nil,
             history: []
         )
         return LibraryOrganization.search(descriptors, query: trimmedQuery).compactMap { byID[$0.id] }
