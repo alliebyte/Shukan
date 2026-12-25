@@ -96,13 +96,15 @@ at the commit above, because Mihon extensions are built against those.
 | Kotlin standard library | 2.4.21 | |
 | kotlinx.coroutines | 1.11.0 | |
 | kotlinx.serialization (json, json-okio) | 1.11.0 | |
-| OkHttp (core, brotli, zstd) | 5.5.0 | its major version is locked by the extensions |
+| OkHttp | 5.5.0 | its major version is locked by the extensions |
+| Brotli decoder in Java (`org.brotli:dec`) | 0.1.2 | only used where the system's decoder is missing |
 | Okio | 3.18.2 | |
 | Jsoup | 1.23.2 | |
 | RxJava | 1.3.8 | older extensions still use it |
 | Injekt, null2264's fork (`injekt-koin`) | `ee267b2e27` | fetched from JitPack |
 | Koin core | 4.0.0 | comes with the Injekt fork |
 
+`okhttp-brotli` is replaced by `src/main/kotlin/okhttp3/brotli/Brotli.kt` (the system's decoder).
 `okhttp-zstd` brings a native library with no iOS build; see `README.md`.
 
 

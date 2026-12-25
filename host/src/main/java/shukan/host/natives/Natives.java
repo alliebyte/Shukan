@@ -43,6 +43,13 @@ public final class Natives {
 
     private Natives() {}
 
+    /** Frees native objects whose Java owner was never closed. One for all kinds: each has a thread. */
+    public static final class Leftovers {
+        public static final java.lang.ref.Cleaner CLEANER = java.lang.ref.Cleaner.create();
+
+        private Leftovers() {}
+    }
+
     /**
      * Decodes the first image in data[offset, offset+length). Returns its pixels as Android colour
      * ints (0xAARRGGBB, not premultiplied), row by row, or null if the bytes are not an image or
@@ -99,6 +106,26 @@ public final class Natives {
     public static native Object jsEvaluate(long context, String script, String fileName);
 
     public static native void jsClose(long context);
+
+    // Brotli (app/Shukan/Natives/ShukanBrotli.c, the Compression framework), used by okhttp3.brotli.Brotli.
+    // One handle is one stream; every call on it comes from one thread at a time, brotliClose exactly once.
+
+    /** Values of {@link #brotliDecode} besides a byte count. */
+    public static final int BROTLI_END = -1;
+    public static final int BROTLI_FAILED = -2;
+
+    /** A new decompressor, or 0 if there is no memory for one. */
+    public static native long brotliOpen();
+
+    /**
+     * Decompresses in[inOffset, inOffset+inLength) into out, at most outLength bytes; used[0] is how many
+     * bytes of the input it took. last: no input follows. Returns the bytes written (0: it needs more
+     * input), BROTLI_END after the last ones, or BROTLI_FAILED for data that is not Brotli.
+     */
+    public static native int brotliDecode(long handle, byte[] in, int inOffset, int inLength, boolean last,
+                                          byte[] out, int outLength, int[] used);
+
+    public static native void brotliClose(long handle);
 
     // HTTP over URLSession (app/Shukan/Natives/ShukanHTTP.m), used by shukan.host.network. One handle is
     // one exchange: one request and its response, redirects not followed, no cookies, cache or

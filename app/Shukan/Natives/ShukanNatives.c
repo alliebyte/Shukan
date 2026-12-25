@@ -20,7 +20,7 @@ int shukan_natives_register(JNIEnv *env)
 	}
 	if ((0 == shukan_images_register(env, natives)) && (0 == shukan_text_register(env, natives)) &&
 	    (0 == shukan_javascript_register(env, natives)) && (0 == shukan_http_register(env, natives)) &&
-	    (0 == shukan_web_register(env, natives))) {
+	    (0 == shukan_brotli_register(env, natives)) && (0 == shukan_web_register(env, natives))) {
 		status = 0;
 	}
 	(*env)->ExceptionClear(env);

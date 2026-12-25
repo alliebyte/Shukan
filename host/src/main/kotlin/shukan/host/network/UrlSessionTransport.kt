@@ -247,7 +247,7 @@ internal class UrlSessionStage(
         /** Only bodyless, safe requests are eligible for an exchange. */
         val SAFE_METHODS = setOf("GET", "HEAD", "OPTIONS")
 
-        private val CLEANER: Cleaner = Cleaner.create()
+        private val CLEANER: Cleaner get() = Natives.Leftovers.CLEANER
 
         /** Headers URLSession documents as reserved: it may drop or replace them, so Java sends these. */
         private val RESERVED = setOf("authorization", "proxy-authorization", "proxy-authenticate", "www-authenticate")

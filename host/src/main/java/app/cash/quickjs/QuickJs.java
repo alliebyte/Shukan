@@ -13,8 +13,6 @@ import java.lang.ref.Cleaner;
 import shukan.host.natives.Natives;
 
 public final class QuickJs implements Closeable {
-    private static final Cleaner CLEANER = Cleaner.create();
-
     /** Owns the native context, so an instance that is never closed is still released once unreachable. */
     private static final class Context implements Runnable {
         long handle;
@@ -37,7 +35,7 @@ public final class QuickJs implements Closeable {
 
     private QuickJs(long handle) {
         context = new Context(handle);
-        cleanable = CLEANER.register(this, context);
+        cleanable = Natives.Leftovers.CLEANER.register(this, context);
     }
 
     public static QuickJs create() {

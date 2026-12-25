@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okio.buffer
 import org.jsoup.Jsoup
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -75,6 +76,40 @@ object Micro {
         val output = java.io.ByteArrayOutputStream()
         GZIPOutputStream(output).use { it.write(megabyte) }
         return GZIPInputStream(ByteArrayInputStream(output.toByteArray())).readBytes().size.toString()
+    }
+
+    /** What extensions do that accept Brotli answers (OkHttp's CompressionInterceptor). */
+    @JvmStatic
+    fun brotli(argument: String): String =
+        okhttp3.brotli.Brotli
+            .decompress(okio.Buffer().write(File(argument, "list.html.br").readBytes()))
+            .buffer()
+            .readUtf8()
+            .length
+            .toString()
+
+    @JvmStatic
+    fun chacha(argument: String): String {
+        val cipher = Cipher.getInstance("ChaCha20-Poly1305")
+        val key = SecretKeySpec(ByteArray(32) { it.toByte() }, "ChaCha20")
+        val nonce = IvParameterSpec(ByteArray(12) { System.nanoTime().toByte() })
+        cipher.init(Cipher.ENCRYPT_MODE, key, nonce)
+        val encrypted = cipher.doFinal(megabyte)
+        val decipher = Cipher.getInstance("ChaCha20-Poly1305")
+        decipher.init(Cipher.DECRYPT_MODE, key, nonce)
+        check(decipher.doFinal(encrypted).contentEquals(megabyte))
+        return "ok"
+    }
+
+    /** [regex], [jsoup] and [strings] on a page in Japanese. */
+    @JvmStatic
+    fun wide(argument: String): String {
+        val html = File(argument, "list-ja.html").readText()
+        val links = Regex("""<a[^>]+href="([^"]+)"[^>]*>\s*([^<]+?)\s*</a>""").findAll(html).count()
+        val document = Jsoup.parse(html, "http://127.0.0.1/")
+        val counts = HashMap<String, Int>()
+        for (word in html.split(' ', '"', '<', '>', '=')) counts.merge(word.trim().lowercase(), 1, Int::plus)
+        return "$links ${document.select("h3.title a[href]").size} ${document.text().length} ${counts.size} ${html.replace(Regex("\\s+"), " ").length}"
     }
 
     @JvmStatic

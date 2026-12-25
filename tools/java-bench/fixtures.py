@@ -78,6 +78,22 @@ def make(folder):
           'for(var i=0;i<n;i++){s+=(i?",":"")+"\\"http://127.0.0.1:18794"+p+i+"\\""}return s+"]"}("/page.jpg?n=",40))</script>'))
     write("big.bin", rng.randbytes(4 << 20))
 
+    # The same page as a Brotli answer, and one in Japanese (text that Java keeps in two bytes per character).
+    write("brotli.swift", """import Compression; import Foundation
+let d = [UInt8](try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
+var o = [UInt8](repeating: 0, count: d.count + 4096)
+let n = compression_encode_buffer(&o, o.count, d, d.count, nil, COMPRESSION_BROTLI)
+try! Data(o[0..<n]).write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+""")
+    subprocess.run(["xcrun", "swift", os.path.join(folder, "brotli.swift"), os.path.join(folder, "list.html"),
+                    os.path.join(folder, "list.html.br")], check=True)
+    kana = [chr(c) for c in range(0x3042, 0x3090)]
+    japanese = {w: "".join(rng.choice(kana) for _ in range(3)) for w in WORDS}
+    text = open(os.path.join(folder, "list.html"), encoding="utf-8").read()
+    for word, other in japanese.items():
+        text = text.replace(word.title(), other).replace(f">{word}<", f">{other}<")
+    write("list-ja.html", text)
+
     swift = os.path.join(folder, "image.swift")
     write("image.swift", """import CoreGraphics; import Foundation; import ImageIO; import UniformTypeIdentifiers
 let w = 1200, h = 1800

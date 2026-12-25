@@ -32,7 +32,7 @@ link() {
     -I "$shared/include" -I "$PWD/vendor/openj9-openjdk-jdk17/build/macosx-aarch64-nojit/images/jdk/include" \
     -I "$glue" tools/java-bench/bench.c "$glue"/ShukanJava.c "$glue"/Natives/*.c \
     "$glue"/Natives/*.m "$runtime/libopenj9-runtime.a" "${flags[@]}" -Wl,-export_dynamic \
-    -framework CoreGraphics -framework CoreText -framework ImageIO -framework JavaScriptCore -framework Security \
+    -framework CoreGraphics -framework CoreText -framework ImageIO -framework JavaScriptCore -framework Security -lcompression \
     -o "$program"
 }
 

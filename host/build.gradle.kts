@@ -27,7 +27,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.11.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.0")
-    implementation("com.squareup.okhttp3:okhttp-brotli:5.5.0")
+    // Instead of okhttp-brotli, whose two classes are in src/main/kotlin/okhttp3/brotli, with the system's decoder.
+    implementation("org.brotli:dec:0.1.2")
     // okhttp-zstd is left out on purpose: its native library has no iOS build. See
     // src/main/kotlin/okhttp3/zstd/Zstd.kt.
     implementation("com.squareup.okio:okio:3.18.2")
@@ -142,7 +143,7 @@ val nativeLibrary =
                 "-I", "$javaHome/include", "-I", "$javaHome/include/darwin",
                 "-framework", "CoreFoundation", "-framework", "CoreGraphics",
                 "-framework", "CoreText", "-framework", "ImageIO", "-framework", "JavaScriptCore",
-                "-framework", "Foundation", "-framework", "CFNetwork",
+                "-framework", "Foundation", "-framework", "CFNetwork", "-lcompression",
                 "-o", nativeLibraryFile.get().asFile.path,
             ) + sources.filter { it.name.endsWith(".c") || it.name.endsWith(".m") }.map { it.path }.sorted()
         }
