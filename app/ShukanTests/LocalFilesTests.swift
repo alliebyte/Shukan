@@ -140,6 +140,20 @@ struct LocalFilesTests {
         #expect(library.contents.lastRead.keys.allSatisfy { $0.sourceID == source })
     }
 
+    @Test func anUnreadSeriesDoesNotTakeTheHistoryLeftUnderItsNewName() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try LibraryStore(folder: folder)
+        let files = try files(["Chapter 1"])
+        _ = try await savedSeries(library, files)
+        let gone = LocalFiles.route(Manga(url: "Renamed", title: "Renamed"))
+        #expect(library.recordReadingProgress(route: gone, seriesTitle: "Renamed", cover: nil,
+                                              chapter: ChapterRow(position: 0, chapter: Chapter(url: "Renamed/Gone", name: "Gone")),
+                                              pageIndex: 0, pageCount: 2))
+        #expect(library.follow(try await files.rename(series: "Example", to: "Renamed"), from: "Example"))
+        #expect(library.contents.lastRead.isEmpty)
+        #expect(try ModelContext(library.database).fetchCount(FetchDescriptor<ReadingHistoryEntry>()) == 0)
+    }
+
     @Test func deletingFilesForgetsOnlyWhatWasDeleted() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try LibraryStore(folder: folder)

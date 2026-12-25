@@ -84,7 +84,7 @@ extension LibraryStore {
 
             let history = try context.fetch(FetchDescriptor<ReadingHistoryEntry>(
                 predicate: #Predicate { $0.sourceID == source && $0.seriesURL == old }))
-            if new != old, !history.isEmpty {
+            if new != old, !history.isEmpty || !entries.isEmpty {
                 for stale in try context.fetch(FetchDescriptor<ReadingHistoryEntry>(
                     predicate: #Predicate { $0.sourceID == source && $0.seriesURL == new })) { context.delete(stale) }
             }
@@ -117,7 +117,7 @@ extension LibraryStore {
 
             let choices = try context.fetch(FetchDescriptor<SeriesReaderChoice>(
                 predicate: #Predicate { $0.sourceID == source && $0.seriesURL == old }))
-            if new != old, !choices.isEmpty {
+            if new != old, !choices.isEmpty || !entries.isEmpty {
                 for stale in try context.fetch(FetchDescriptor<SeriesReaderChoice>(
                     predicate: #Predicate { $0.sourceID == source && $0.seriesURL == new })) { context.delete(stale) }
             }
