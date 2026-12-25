@@ -164,6 +164,19 @@ internal fun edgeChecks(
         editor.putString("b", "1").apply()
         check("$name: an editor used again does not repeat its earlier changes", preferences.getString("a", null) == "2") { "${preferences.all}" }
     }
+
+    // A file that cannot be read for a moment (no file handles left, the device still locked) is not an empty one.
+    val stored = File(folder, "unreadable.json")
+    FileSharedPreferences(stored).edit().putString("server", "https://example.org").apply()
+    stored.setReadable(false)
+    val locked = FileSharedPreferences(stored)
+    val saved = locked.edit().putString("quality", "high").commit()
+    stored.setReadable(true)
+    val early1 = FileSharedPreferences(stored).all
+    check("settings that cannot be read are not overwritten", early1["server"] == "https://example.org" && !saved) { "$early1 $saved" }
+    locked.edit().putString("language", "ja").apply()
+    val later = FileSharedPreferences(stored).all
+    check("and are complete once they can be read", later == mapOf("server" to "https://example.org", "quality" to "high", "language" to "ja")) { "$later" }
 }
 
 /** Answers as broken servers and proxies send them: each must fail (or not) soon, with a cause, and leave no file. */

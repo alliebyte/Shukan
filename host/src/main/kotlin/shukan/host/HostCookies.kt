@@ -16,6 +16,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import shukan.host.web.Clearances
 import shukan.host.web.WebCookies
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -56,6 +57,10 @@ object HostCookies {
         if (target.isFile) {
             try {
                 load(Json.parseToJsonElement(target.readText()).jsonObject)
+            } catch (e: IOException) {
+                // Not damaged, only out of reach for now: leave the logins in it alone. The jar stays in memory.
+                System.err.println("[host] cookies.json could not be opened (${e.message}); cookies are not saved this time")
+                return
             } catch (e: Exception) {
                 // A damaged file must not stop the host; it is replaced at the next write.
                 System.err.println("[host] cookies.json could not be read (${e.javaClass.simpleName}); starting empty")

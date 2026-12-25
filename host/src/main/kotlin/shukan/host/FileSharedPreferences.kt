@@ -30,8 +30,11 @@ class FileSharedPreferences(
     private val values = LinkedHashMap<String, Any>()
     private val listeners = LinkedHashSet<SharedPreferences.OnSharedPreferenceChangeListener>()
 
+    /** The file is there but could not be read, so [values] lacks what it holds. */
+    private var unread = false
+
     init {
-        loadFromDisk()
+        values.putAll(loadFromDisk())
     }
 
     @Synchronized
@@ -78,13 +81,22 @@ class FileSharedPreferences(
         listeners -= listener
     }
 
-    private fun loadFromDisk() {
-        if (!file.isFile) return
+    private fun loadFromDisk(): Map<String, Any> {
+        val stored = LinkedHashMap<String, Any>()
+        unread = false
+        if (!file.isFile) return stored
+        val text =
+            try {
+                file.readText(Charsets.UTF_8)
+            } catch (_: IOException) {
+                unread = true
+                return stored
+            }
         val root =
             try {
-                Json.parseToJsonElement(file.readText(Charsets.UTF_8)) as? JsonObject ?: return
-            } catch (_: Throwable) {
-                return
+                Json.parseToJsonElement(text) as? JsonObject ?: return stored
+            } catch (_: IllegalArgumentException) {
+                return stored // damaged: replaced at the next write
             }
         for ((key, element) in root) {
             val entry = element as? JsonObject ?: continue
@@ -112,11 +124,13 @@ class FileSharedPreferences(
                     }
                     else -> null
                 }
-            if (decoded != null) values[key] = decoded
+            if (decoded != null) stored[key] = decoded
         }
+        return stored
     }
 
     private fun saveToDiskLocked(): Boolean {
+        if (unread) return false // what the file holds would be lost
         val document =
             buildJsonObject {
                 for ((key, value) in values) {
@@ -200,6 +214,7 @@ class FileSharedPreferences(
             val written: Boolean
             synchronized(this@FileSharedPreferences) {
                 if (!clearFirst && pending.isEmpty()) return true
+                if (unread) loadFromDisk().forEach { (key, value) -> values.putIfAbsent(key, value) }
                 if (clearFirst) {
                     changed += values.keys
                     values.clear()
