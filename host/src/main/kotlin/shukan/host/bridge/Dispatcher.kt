@@ -377,7 +377,7 @@ internal object Dispatcher {
     }
 
     /**
-     * Writes the body to `destination.tmp`, then renames it, so a half-written file is never taken for an image.
+     * Writes the body to a temporary file next to it, then renames it, so a half-written file is never taken for an image.
      * A body over [MAX_IMAGE_BYTES] ends the request.
      */
     private suspend fun saveBody(
@@ -385,7 +385,7 @@ internal object Dispatcher {
         destination: File,
         imageUrl: String?,
     ): JsonElement {
-        val temporary = File(destination.path + ".tmp")
+        val temporary = reserveTemporary(destination)
         destination.parentFile?.mkdirs()
         val contentType = response.header("Content-Type")
         try {
@@ -444,6 +444,8 @@ internal object Dispatcher {
 
     private fun preferences(args: JsonObject): JsonElement {
         val source = configurableSourceOf(args)
+        } finally {
+            temporaries.remove(temporary.path)
         val screen = buildPreferenceScreen(source)
         return buildJsonObject { put("preferences", screen.toPreferencesJson()) }
     }
@@ -453,6 +455,18 @@ internal object Dispatcher {
         val key = args.requireString("key")
         if (key.isEmpty()) throw BridgeException.invalid("key", "must not be empty")
         val screen = buildPreferenceScreen(source)
+    /** Temporary files being written. */
+    private val temporaries = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * `destination.tmp`, or `destination.1.tmp` and so on while a cancelled call for the same
+     * destination has not let go of the first. Few names, so what a killed app leaves is overwritten.
+     */
+    private fun reserveTemporary(destination: File): File =
+        generateSequence(0) { it + 1 }
+            .map { if (it == 0) "${destination.path}.tmp" else "${destination.path}.$it.tmp" }
+            .first { temporaries.add(it) }.let(::File)
+
         val preference = screen.findPreference(key)
             ?: throw BridgeException.invalid("key", "is not a preference of \"${source.name}\"")
         val accepted = applyPreferenceValue(preference, args["value"])

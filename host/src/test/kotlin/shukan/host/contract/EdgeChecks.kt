@@ -75,6 +75,36 @@ internal fun edgeChecks(
     val ownTimeout = details("owntimeout")
     check("an extension's own timeout is not reported as cancelled", errorCode(ownTimeout) != "cancelled") { ownTimeout.toString() }
 
+    // A page asked for again while the cancelled request for it is still ending.
+    var lost = 0
+    var detail = ""
+    repeat(20) { round ->
+        val target = File(images, "again-$round.png")
+        fun page(path: String, id: String) = call("source.pageImage", buildJsonObject {
+            put("sourceId", sourceId)
+            put("page", buildJsonObject { put("index", 0); put("url", ""); put("imageUrl", "${server.baseUrl}/img/$path.png") })
+            put("destination", target.path)
+        }, id)
+        val first = thread { page("slow", "again-$round") }
+        val partial = File(target.path + ".tmp")
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (partial.length() == 0L && System.nanoTime() < deadline) Thread.sleep(1)
+        val second = thread {
+            val answer = page("dribble", "again-second-$round")
+            if ("ok" !in answer || target.length() != TestServer.DRIBBLE.toLong()) {
+                lost++
+                detail = "$answer, ${target.length()} bytes"
+            }
+        }
+        Thread.sleep(30)
+        call("host.cancel", buildJsonObject { put("target", "again-$round") })
+        first.join()
+        second.join()
+    }
+    check("a page asked for again while its cancelled request ends arrives whole ($lost of 20 lost)", lost == 0) { detail }
+    Thread.sleep(200)
+    check("and no partial file stays", images.listFiles()!!.none { it.name.endsWith(".tmp") }) { images.list()!!.joinToString() }
+
     // Android's editor starts anew after apply() and commit().
     for (preferences in listOf(MemorySharedPreferences(), FileSharedPreferences(File(folder, "editor.json")))) {
         val name = preferences.javaClass.simpleName

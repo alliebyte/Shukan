@@ -392,7 +392,8 @@ Mihon does.
 ```
 
 - **The image goes to a file, not through the JSON.** The app names `destination`; the host writes
-  to `destination + ".tmp"` and renames it on success, creating folders as needed, so a half-written
+  to `destination + ".tmp"` (`".1.tmp"` and so on while a cancelled call for the same destination is
+  still ending) and renames it on success, creating folders as needed, so a half-written
   file is never mistaken for an image. Bytes inside JSON would need base64 (a third larger) and extra
   string copies in an interpreter that hashes at about 8 MB/s.
 - A body over 128 MB is refused as `network` (`kind: "other"`): before reading when the server
