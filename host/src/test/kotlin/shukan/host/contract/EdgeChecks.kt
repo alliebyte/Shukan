@@ -126,7 +126,18 @@ internal fun edgeChecks(
     val closedPort = ServerSocket(0).use { it.localPort }
     val refused = kindOf("http://127.0.0.1:$closedPort/")
     check("a refused connection has the kind connect", refused == "connect") { "$refused" }
-    val notTls = kindOf(server.baseUrl.replace("http:", "https:"))
+    // Reads the greeting before it answers: an HTTP server would wait for a line end, which only some greetings hold.
+    val notTls = ServerSocket(0).use { plain ->
+        val answering = kotlin.concurrent.thread(isDaemon = true) {
+            runCatching {
+                while (true) plain.accept().use {
+                    it.getInputStream().read(ByteArray(4096))
+                    it.getOutputStream().write("HTTP/1.1 400 Bad Request\r\n\r\n".toByteArray())
+                }
+            }
+        }
+        kindOf("https://127.0.0.1:${plain.localPort}/").also { plain.close(); answering.join(1000) }
+    }
     check("a failed TLS handshake has the kind tls", notTls == "tls") { "$notTls" }
     val timedOut = describeFailure(IOException("timeout", SocketTimeoutException("timeout")))["kind"]?.jsonPrimitive?.content
     check("a timeout has the kind timeout", timedOut == "timeout") { "$timedOut" }
