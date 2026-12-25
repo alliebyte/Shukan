@@ -43,8 +43,9 @@ extension LocalLibrary {
 
     // MARK: - Reading
 
-    public func info(series path: String) async -> LocalSeriesInfo {
-        await Self.info(series: path, in: folders())
+    /// Throws when there are details that cannot be read, which must not be written over.
+    public func info(series path: String) async throws -> LocalSeriesInfo {
+        try await Self.info(series: path, in: folders())
     }
 
     /// Whether a cover file stands in front of the first page.
@@ -52,8 +53,8 @@ extension LocalLibrary {
         await !Self.coverFiles(series: path, in: folders()).isEmpty
     }
 
-    static func info(series path: String, in roots: [URL]) async -> LocalSeriesInfo {
-        guard let json = try? await details(series: path, in: roots) else { return LocalSeriesInfo() }
+    static func info(series path: String, in roots: [URL]) async throws -> LocalSeriesInfo {
+        guard let json = try await details(series: path, in: roots) else { return LocalSeriesInfo() }
         func text(_ key: String) -> String? {
             let value = (json[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return value?.isEmpty == false ? value : nil
@@ -149,28 +150,37 @@ extension LocalLibrary {
     /// Saves what the user wrote about a series and its cover. A series that is just one archive
     /// first gets a folder of its own for them, which changes its path.
     public func edit(series path: String, info: LocalSeriesInfo, cover: CoverChange) async throws -> LocalMove {
-        var roots = await folders()
+        let roots = await folders()
         let chapters = Self.chapterFiles(series: path, in: roots)
         guard !chapters.isEmpty else { throw Failure.missing }
-        let infoChanged = await Self.info(series: path, in: roots) != info
+        let infoChanged = try await Self.info(series: path, in: roots) != info
         let coverChanged = switch cover {
         case .keep: false
         case .set: true
         case .remove: !Self.coverFiles(series: path, in: roots).isEmpty
         }
-        var moved = LocalMove(series: path)
-        guard infoChanged || coverChanged else { return moved }
+        guard infoChanged || coverChanged else { return LocalMove(series: path) }
 
-        if roots.contains(where: { Self.item(at: path, in: $0)?.isArchive == true }) {
-            moved = try await wrap(path)
-            roots = await folders()
+        let lone = roots.contains { Self.item(at: path, in: $0)?.isArchive == true }
+        let moved = lone ? try await wrap(path) : LocalMove(series: path)
+        do {
+            try await save(infoChanged ? info : nil, cover: coverChanged ? cover : .keep, series: moved.series)
+        } catch {
+            // The caller only learns of the new path on success.
+            if lone { await unwrap(path, from: moved.series) }
+            throw error
         }
-        guard let folder = roots.compactMap({ Self.item(at: moved.series, in: $0) }).first(where: \.isFolder) else {
+        return moved
+    }
+
+    private func save(_ info: LocalSeriesInfo?, cover: CoverChange, series: String) async throws {
+        let roots = await folders()
+        guard let folder = roots.compactMap({ Self.item(at: series, in: $0) }).first(where: \.isFolder) else {
             throw Failure.missing
         }
-        if infoChanged {
+        if let info {
             // Other apps may have written keys of their own, which stay.
-            var json = try await Self.details(series: moved.series, in: roots) ?? [:]
+            var json = try await Self.details(series: series, in: roots) ?? [:]
             json["author"] = info.author
             json["artist"] = info.artist
             json["description"] = info.description
@@ -178,8 +188,8 @@ extension LocalLibrary {
             let data = try JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
             try await Self.write(data, to: folder.logicalURL.appending(path: Self.detailsFile))
         }
-        if coverChanged {
-            let old = Self.coverFiles(series: moved.series, in: roots)
+        if cover != .keep {
+            let old = Self.coverFiles(series: series, in: roots)
             var written: URL?
             if case .set(let data) = cover {
                 let file = folder.logicalURL.appending(path: "cover.jpg")
@@ -188,7 +198,6 @@ extension LocalLibrary {
             }
             for file in old where file.path != written?.path { try await Self.remove(file) }
         }
-        return moved
     }
 
     /// Puts an archive into a folder of the same name, keeping its own name as the chapter's.
@@ -197,12 +206,30 @@ extension LocalLibrary {
         guard !folder.isEmpty else { throw Failure.invalidName }
         guard await !exists(folder) else { throw Failure.nameTaken }
         let target = "\(folder)/\(path)"
-        for root in await folders() {
-            guard let item = Self.item(at: path, in: root) else { continue }
-            try FileManager.default.createDirectory(at: root.appending(path: folder), withIntermediateDirectories: true)
-            try await Self.move(item.logicalURL, to: root.appending(path: target))
+        do {
+            for root in await folders() {
+                guard let item = Self.item(at: path, in: root) else { continue }
+                try FileManager.default.createDirectory(at: root.appending(path: folder), withIntermediateDirectories: true)
+                try await Self.move(item.logicalURL, to: root.appending(path: target))
+            }
+        } catch {
+            await unwrap(path, from: folder)
+            throw error
         }
         return LocalMove(series: folder, chapters: [path: target])
+    }
+
+    /// Undoes `wrap`, with whatever was written into the new folder since.
+    private func unwrap(_ path: String, from folder: String) async {
+        for root in await folders() {
+            guard let directory = Self.item(at: folder, in: root), directory.isFolder else { continue }
+            if let item = Self.item(at: "\(folder)/\(path)", in: root) {
+                try? await Self.move(item.logicalURL, to: root.appending(path: path))
+            }
+            if Self.urls(in: directory.url).allSatisfy({ Self.isOurs($0) }) {
+                try? await Self.remove(directory.logicalURL)
+            }
+        }
     }
 
     // MARK: - Deleting

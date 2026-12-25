@@ -83,7 +83,7 @@ struct LocalEditingTests {
         let info = LocalSeriesInfo(author: "Writer", artist: "Painter", description: "About", genres: ["One", "Two"])
         let move = try await library.edit(series: "Example", info: info, cover: .set(Data("jpeg".utf8)))
         #expect(move == LocalMove(series: "Example"))
-        #expect(await library.info(series: "Example") == info)
+        #expect(try await library.info(series: "Example") == info)
         #expect(has("Example/cover.jpg") && !has("Example/cover.png"))
         let json = try Data(contentsOf: root.appending(path: "Example/details.json"))
         #expect(String(decoding: json, as: UTF8.self).contains("\"status\" : \"1\""))
@@ -95,7 +95,7 @@ struct LocalEditingTests {
         #expect(update.chapters.map(\.url) == ["Example"])
 
         _ = try await library.edit(series: "Example", info: LocalSeriesInfo(), cover: .remove)
-        #expect(await library.info(series: "Example") == LocalSeriesInfo())
+        #expect(try await library.info(series: "Example") == LocalSeriesInfo())
         #expect(await !library.hasCoverFile(series: "Example"))
     }
 
@@ -117,6 +117,28 @@ struct LocalEditingTests {
         let move = try await library().edit(series: "Book.cbz", info: LocalSeriesInfo(author: "Writer"), cover: .keep)
         #expect(move == LocalMove(series: "Book", chapters: ["Book.cbz": "Book/Book.cbz"]))
         #expect(has("Book/Book.cbz") && has("Book/details.json") && !has("Book.cbz"))
+    }
+
+    @Test func aCustomCoverIsNotAPage() async throws {
+        defer { clean() }
+        try write("Loose/1.png")
+        try write("Folder/Chapter/cover.png")
+        let library = library()
+        _ = try await library.edit(series: "Loose", info: LocalSeriesInfo(), cover: .set(Data("jpeg".utf8)))
+        #expect(try await library.pages(chapter: "Loose").map(\.url) == ["1.png"])
+        #expect(try await library.pages(chapter: "Folder/Chapter").map(\.url) == ["cover.png"])
+    }
+
+    @Test func anEditThatFailsLeavesALoneArchiveWhereItWas() async throws {
+        defer { clean() }
+        try write("Book.cbz")
+        // In the other folder, a file stands where the new folder has to go.
+        try write("Book.cbz", in: cloud)
+        try write("Book", in: root)
+        await #expect(throws: (any Error).self) {
+            try await library().edit(series: "Book.cbz", info: LocalSeriesInfo(author: "Writer"), cover: .keep)
+        }
+        #expect(has("Book.cbz") && has("Book.cbz", in: cloud) && !has("Book", in: cloud))
     }
 
     @Test func deletingASeriesRemovesEveryCopy() async throws {

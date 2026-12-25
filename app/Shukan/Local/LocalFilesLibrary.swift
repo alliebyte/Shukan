@@ -162,13 +162,23 @@ extension LibraryStore {
         progress.reload(SeriesKey(sourceID: source, seriesURL: series))
     }
 
-    /// Reads a saved local series from its files again, after they or its details changed.
+    /// Reads a local series from its files again, after they or its details changed, for whatever
+    /// is saved about it.
     func refreshLocal(series: String, from files: LocalLibrary = LocalFiles.library) async {
         let source = LocalFiles.source.id.rawValue
-        guard let entry = contents.entries.first(where: { $0.sourceID == source && $0.seriesURL == series }),
-              let route = entry.route else { return }
-        let revision = entryRevision(for: entry.uuid)
+        let entry = contents.entries.first { $0.sourceID == source && $0.seriesURL == series }
+        let route = entry?.route ?? LocalFiles.route(Manga(url: series, title: LocalLibrary.displayName(of: series)))
+        let revision = entry.map { entryRevision(for: $0.uuid) }
         guard let update = try? await files.update(route.manga) else { return }
+        // History and Updates keep a cover's address too, which a rename or a new cover changes.
+        let cover = update.manga.thumbnailUrl
+        write { context in
+            for item in try context.fetch(FetchDescriptor<ReadingHistoryEntry>(
+                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == series })) { item.cover = cover }
+            for item in try context.fetch(FetchDescriptor<UpdateEntry>(
+                predicate: #Predicate { $0.sourceID == source && $0.seriesURL == series })) { item.cover = cover }
+        }
+        guard let entry else { return }
         applySeriesUpdate(entry: entry, route: route, details: SeriesDetails(initial: route.manga, update: update),
                           expectedRevision: revision)
     }

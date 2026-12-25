@@ -135,7 +135,7 @@ struct LocalSeriesEditor: View {
             } message: {
                 Text("Its files are deleted for good, from iCloud Drive and your other devices too if they are there.")
             }
-            .alert("Couldn’t Save", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            .alert("Couldn’t Edit", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
                 Button("OK") {}
             } message: {
                 Text(failure ?? "")
@@ -155,7 +155,14 @@ struct LocalSeriesEditor: View {
 
     private func load() async {
         guard loaded == nil else { return }
-        let info = await files.info(series: path)
+        let info: LocalSeriesInfo
+        do {
+            info = try await files.info(series: path)
+        } catch {
+            // Saving stays off, so that nothing unread is written over.
+            failure = SourceMessages.text(for: error)
+            return
+        }
         author = info.author ?? ""
         artist = info.artist ?? ""
         synopsis = info.description ?? ""
@@ -217,7 +224,7 @@ struct LocalSeriesEditor: View {
                     apply(try await files.rename(series: path, to: name))
                 }
                 // Details not typed over are written back as they were, whatever their spacing.
-                let info = typed == loaded ? await files.info(series: path) : typed
+                let info = typed == loaded ? try await files.info(series: path) : typed
                 apply(try await files.edit(series: path, info: info, cover: coverChange))
                 await library.refreshLocal(series: path)
                 onChange(.changed(path))
@@ -290,7 +297,7 @@ struct LocalSeriesEditing: ViewModifier {
             } message: { _ in
                 Text("Its files are deleted for good, from iCloud Drive and your other devices too if they are there.")
             }
-            .alert("Couldn’t Save", isPresented: presence($failure)) {
+            .alert("Couldn’t Edit", isPresented: presence($failure)) {
                 Button("OK") {}
             } message: {
                 Text(failure ?? "")

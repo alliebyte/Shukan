@@ -81,7 +81,8 @@ public actor LocalLibrary {
         let isFolder = chapters.first?.path != manga.url || chapters.first?.item.isFolder == true
         manga.title = isFolder ? manga.url : Self.stem(manga.url)
         manga.thumbnailUrl = Self.coverURL(series: manga.url, in: roots)
-        let info = await Self.info(series: manga.url, in: roots)
+        // Details still in iCloud do not keep the chapters from showing.
+        let info = (try? await Self.info(series: manga.url, in: roots)) ?? LocalSeriesInfo()
         manga.author = info.author
         manga.artist = info.artist
         manga.description = info.description
@@ -102,7 +103,9 @@ public actor LocalLibrary {
             if let obstacle = images.first?.obstacle, images.allSatisfy({ $0.obstacle != nil }) { throw obstacle }
             names = images.map(\.path)
         } else {
-            names = Self.contents(of: file.url).filter(\.isImage).map(\.name)
+            // A series folder's cover is not one of its pages; a chapter folder's may be.
+            let isSeries = !path.contains("/")
+            names = Self.contents(of: file.url).filter { isSeries ? Self.isPage($0) : $0.isImage }.map(\.name)
         }
         guard !names.isEmpty else { throw Failure.noPages }
         return Self.sorted(names, by: \.self).enumerated().map { Page(index: $0.offset, url: $0.element) }
