@@ -68,6 +68,7 @@ struct LocalFilesView: View {
         }
         .refreshable { await load() }
         .task { await load() }
+        .task { await InboxCopies.shared.discard([]) }
         .onChange(of: scenePhase) {
             // Files may have changed in the Files app meanwhile.
             if scenePhase == .active { Task { await load() } }
@@ -90,7 +91,7 @@ struct LocalFilesView: View {
             }
         }
         .onChange(of: imports.importing) { ended, _ in
-            if let ended { Task { await LocalFiles.discardInboxCopies(ended.files) } }
+            if let ended { Task { await InboxCopies.shared.discard(ended.files) } }
         }
         .sheet(item: Bindable(imports).importing, onDismiss: { Task { await receive() } }) { request in
             ImportView(files: request.files) { result in

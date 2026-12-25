@@ -95,6 +95,33 @@ struct LocalFilesTests {
         #expect(try names(folder) == ["Inbox 2.cbz"])
     }
 
+    @Test func aLaterRunRemovesTheCopiesOfAnImportThatNeverEnded() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let inbox = folder.appending(path: "Inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        func names() throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: inbox.path)) }
+        for name in ["left.cbz", "own.cbz"] { try png.write(to: inbox.appending(path: name)) }
+        let first = InboxCopies(documents: folder, defaults: defaults)
+        first.received(inbox.appending(path: "left.cbz"))
+        await first.discard([])
+        #expect(try names() == ["left.cbz", "own.cbz"])
+
+        // The app was closed with the import still open; now it is opened with another file.
+        let second = InboxCopies(documents: folder, defaults: defaults)
+        try png.write(to: inbox.appending(path: "new.cbz"))
+        second.received(inbox.appending(path: "new.cbz"))
+        await second.discard([])
+        #expect(try names() == ["new.cbz", "own.cbz"])
+        await second.discard([inbox.appending(path: "new.cbz")])
+        #expect(try names() == ["own.cbz"])
+        #expect(defaults.stringArray(forKey: "localFiles.inboxCopies") == [])
+    }
+
     @Test func everyFileProblemHasItsOwnMessage() {
         let general = SourceMessages.text(for: CocoaError(.fileReadUnknown))
         let problems: [any Error] = [

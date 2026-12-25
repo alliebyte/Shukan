@@ -39,6 +39,7 @@ struct RootView: View {
         .environment(imports)
         .onOpenURL { url in
             guard url.isFileURL else { return }
+            InboxCopies.shared.received(url)
             imports.incomingFiles.append(url)
             selectedTab = .browse
         }

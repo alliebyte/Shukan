@@ -81,6 +81,46 @@ nonisolated enum LocalFiles {
     }
 }
 
+/// The copies iOS made of files sent from other apps whose import has not ended. Remembered across
+/// launches, so that what an import the app was closed during left behind can be removed.
+@MainActor final class InboxCopies {
+    static let shared = InboxCopies()
+
+    private static let key = "localFiles.inboxCopies"
+    private let documents: URL
+    private let defaults: UserDefaults
+    private var abandoned: [String]
+    private var waiting: [String] = []
+
+    init(documents: URL = .documentsDirectory, defaults: UserDefaults = .standard) {
+        self.documents = documents
+        self.defaults = defaults
+        abandoned = defaults.stringArray(forKey: Self.key) ?? []
+    }
+
+    private var inbox: URL { documents.appending(path: LocalLibrary.inbox).resolvingSymlinksInPath() }
+
+    private func save() { defaults.set(abandoned + waiting, forKey: Self.key) }
+
+    func received(_ file: URL) {
+        let file = file.resolvingSymlinksInPath()
+        guard file.deletingLastPathComponent().path == inbox.path else { return }
+        abandoned.removeAll { $0 == file.lastPathComponent }
+        waiting.append(file.lastPathComponent)
+        save()
+    }
+
+    /// Removes the copies among `files`, whose import ended, and those an earlier run left behind.
+    func discard(_ files: [URL]) async {
+        let left = abandoned.map { inbox.appending(path: $0) }
+        let ended = Set(files.map(\.lastPathComponent))
+        waiting.removeAll(where: ended.contains)
+        abandoned = []
+        await LocalFiles.discardInboxCopies(files + left, documents: documents)
+        save()
+    }
+}
+
 extension SeriesRoute {
     nonisolated var isLocal: Bool { package == LocalFiles.package }
 }
