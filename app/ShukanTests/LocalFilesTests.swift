@@ -54,6 +54,71 @@ struct LocalFilesTests {
         #expect(try Data(contentsOf: output) == png)
     }
 
+    /// A library series with chapter 1 half read and chapter 2 finished.
+    private func savedSeries(_ library: LibraryStore, _ files: LocalLibrary) async throws -> (LibraryEntry, [Chapter]) {
+        let manga = try #require(await files.series().first)
+        let route = LocalFiles.route(manga)
+        let details = SeriesDetails(initial: manga, update: try await files.update(manga))
+        let chapters = details.chapters.map(\.chapter)
+        let entry = try LibraryEntry(route: route, details: details, chaptersLoaded: true, chapterURLs: chapters.map(\.url))
+        #expect(library.write { context in
+            context.insert(entry)
+            for (url, progress) in [("Example/Chapter 1", ChapterProgress(lastPage: 1, pageCount: 2)),
+                                    ("Example/Chapter 2", ChapterProgress(isRead: true))] {
+                context.insert(ChapterState(sourceID: entry.sourceID, seriesURL: "Example", chapterURL: url, progress: progress))
+            }
+        })
+        return (entry, chapters)
+    }
+
+    @Test func progressAndTheLibraryFollowRenamedFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try LibraryStore(folder: folder)
+        let files = try files(["Chapter 1", "Chapter 2"])
+        let (entry, _) = try await savedSeries(library, files)
+        let source = LocalFiles.source.id.rawValue
+        // A screen already showing the progress keeps being told about it.
+        let shown = library.progress.series(.init(sourceID: source, seriesURL: "Example"))
+        #expect(shown.chapters.count == 2)
+
+        let series = try await files.rename(series: "Example", to: "Renamed")
+        #expect(library.follow(series, from: "Example"))
+        let chapter = try await files.rename(chapter: "Renamed/Chapter 1", series: "Renamed", to: "Opening")
+        #expect(library.follow(chapter, from: "Renamed"))
+        await library.refreshLocal(series: "Renamed", from: files)
+
+        #expect(entry.seriesURL == "Renamed")
+        #expect(entry.title == "Renamed")
+        #expect(entry.route?.manga.url == "Renamed")
+        #expect(entry.knownChapterURLs.map(Set.init) == ["Renamed/Opening", "Renamed/Chapter 2"])
+        #expect(entry.cachedDetails?.chapters.map(\.chapter.name) == ["Opening", "Chapter 2"])
+        #expect(library.contents.items.map(\.title) == ["Renamed"])
+        let progress = library.progress.series(.init(sourceID: source, seriesURL: "Renamed")).chapters
+        #expect(progress["Renamed/Opening"]?.lastPage == 1)
+        #expect(progress["Renamed/Chapter 2"]?.isRead == true)
+        #expect(shown.chapters.isEmpty)
+        // Renaming is not a new chapter.
+        #expect(try ModelContext(library.database).fetchCount(FetchDescriptor<UpdateEntry>()) == 0)
+    }
+
+    @Test func deletingFilesForgetsOnlyWhatWasDeleted() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = try LibraryStore(folder: folder)
+        let files = try files(["Chapter 1", "Chapter 2"])
+        let (entry, _) = try await savedSeries(library, files)
+        let key = LibraryStore.SeriesKey(sourceID: LocalFiles.source.id.rawValue, seriesURL: "Example")
+
+        #expect(try await !files.delete(chapter: "Example/Chapter 1", series: "Example"))
+        library.forgetLocal(chapter: "Example/Chapter 1", series: "Example")
+        #expect(entry.knownChapterURLs == ["Example/Chapter 2"])
+        #expect(Array(library.progress.series(key).chapters.keys) == ["Example/Chapter 2"])
+
+        try await files.delete(series: "Example")
+        #expect(library.forgetLocal(series: "Example").count == 1)
+        #expect(library.contents.items.isEmpty)
+        #expect(library.progress.series(key).chapters.isEmpty)
+    }
+
     @Test func newFilesAreUpdatesButNotDownloads() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try LibraryStore(folder: folder) {

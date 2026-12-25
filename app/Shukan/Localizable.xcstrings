@@ -4,6 +4,72 @@
     "" : {
 
     },
+    "Artist" : {
+
+    },
+    "Author" : {
+
+    },
+    "Change Cover" : {
+
+    },
+    "Chapters are read in the order of their names." : {
+
+    },
+    "Choose File" : {
+
+    },
+    "Choose Photo" : {
+
+    },
+    "Couldn’t Delete" : {
+
+    },
+    "Couldn’t Save" : {
+
+    },
+    "Delete Series" : {
+
+    },
+    "Delete “%@”?" : {
+
+    },
+    "Details" : {
+
+    },
+    "Edit" : {
+
+    },
+    "Edit Series" : {
+
+    },
+    "Genres, separated by commas" : {
+
+    },
+    "Its files are deleted for good, from iCloud Drive and your other devices too if they are there." : {
+
+    },
+    "Rename Chapter" : {
+
+    },
+    "That image couldn’t be read." : {
+
+    },
+    "That name can’t be used. Choose another." : {
+
+    },
+    "The first page will be the cover once you save." : {
+
+    },
+    "The name is also the name in the Files app. Details and the cover are saved beside the chapters, so a single file is moved into a folder of its own for them." : {
+
+    },
+    "There is already something with that name. Choose another." : {
+
+    },
+    "Use First Page" : {
+
+    },
     "“%@” did not accept that value." : {
 
     },

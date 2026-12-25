@@ -28,6 +28,13 @@ import Synchronization
             return stored
         }
 
+        fileprivate func replace(with progress: [String: ChapterProgress]) {
+            guard stored != progress else { return }
+            stored = progress
+            positions += 1
+            marks += 1
+        }
+
         fileprivate func apply(_ changes: [String: ChapterProgress]) {
             var marksChanged = false, changed = false
             for (url, next) in changes {
@@ -139,6 +146,16 @@ import Synchronization
             series.stored = latest[key]?.mapValues(\.progress) ?? [:]
             loaded[key] = series
         }
+    }
+
+    /// Reads a series again after its rows were moved or deleted.
+    func reload(_ key: LibraryStore.SeriesKey) {
+        let url = key.seriesURL
+        guard let rows = Self.rows(FetchDescriptor(predicate: #Predicate { $0.seriesURL == url }), of: [key],
+                                   in: database) else { return }
+        let series = loaded[key] ?? Series()
+        loaded[key] = series
+        series.replace(with: rows[key]?.mapValues(\.progress) ?? [:])
     }
 
     /// Records saved changes.

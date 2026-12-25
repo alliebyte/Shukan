@@ -10,8 +10,9 @@ import Foundation
 /// same path, the first folder's file is used.
 ///
 /// A series and a chapter are identified by their path inside the folder, so the same file has the
-/// same identity in either folder and on every device. Files are only read here, except for
-/// `importItems`, which adds copies and never replaces anything.
+/// same identity in either folder and on every device. Files are changed only by `importItems`,
+/// which adds copies and never replaces anything, and by the edits the user asks for in
+/// LocalLibraryEditing.swift.
 public actor LocalLibrary {
     public enum Failure: Error, Equatable {
         /// The file or folder is no longer there.
@@ -19,6 +20,9 @@ public actor LocalLibrary {
         case noPages
         /// iCloud Drive has the file, but this device could not get it.
         case notDownloaded
+        /// There is already something under that name.
+        case nameTaken
+        case invalidName
     }
 
     public struct ImportResult: Equatable, Sendable {
@@ -35,7 +39,7 @@ public actor LocalLibrary {
     /// The address of a series' cover, understood only by `writeCover`.
     public static let coverScheme = "shukan-local"
 
-    private let folders: @Sendable () async -> [URL]
+    let folders: @Sendable () async -> [URL]
     /// The archive read last, so turning pages does not read its directory again.
     private var opened: (file: URL, stamp: String, archive: ZipArchive)?
 
@@ -77,6 +81,11 @@ public actor LocalLibrary {
         let isFolder = chapters.first?.path != manga.url || chapters.first?.item.isFolder == true
         manga.title = isFolder ? manga.url : Self.stem(manga.url)
         manga.thumbnailUrl = Self.coverURL(series: manga.url, in: roots)
+        let info = await Self.info(series: manga.url, in: roots)
+        manga.author = info.author
+        manga.artist = info.artist
+        manga.description = info.description
+        manga.genres = info.genres
         manga.initialized = true
         return MangaUpdate(manga: manga, chapters: chapters.reversed().map { path, item in
             Chapter(url: path, name: item.isArchive ? Self.stem(item.name) : item.name)
@@ -237,7 +246,7 @@ public actor LocalLibrary {
         return folderName(trimmed.isEmpty ? (stems.first ?? "") : String(trimmed))
     }
 
-    private func exists(_ path: String) async -> Bool {
+    func exists(_ path: String) async -> Bool {
         for root in await folders() where Self.item(at: path, in: root) != nil { return true }
         return false
     }
@@ -267,7 +276,7 @@ public actor LocalLibrary {
                 guard (try url.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true else {
                     return try files.copyItem(at: url, to: partial)
                 }
-                let chapters = contents(of: url).filter { isChapter($0) || $0.isImage }
+                let chapters = contents(of: url).filter { isChapter($0) || $0.isImage || $0.name == detailsFile }
                 guard chapters.contains(where: isChapter) else { throw Failure.noPages }
                 try files.createDirectory(at: partial, withIntermediateDirectories: true)
                 for chapter in chapters {
@@ -305,7 +314,7 @@ public actor LocalLibrary {
     }
 
     /// The chapters of a series, first to last.
-    private static func chapterFiles(series path: String, in roots: [URL]) -> [(path: String, item: Item)] {
+    static func chapterFiles(series path: String, in roots: [URL]) -> [(path: String, item: Item)] {
         var found: [String: Item] = [:]
         for root in roots {
             guard let item = item(at: path, in: root) else { continue }
@@ -343,7 +352,7 @@ public actor LocalLibrary {
     }
 
     /// Looks at the files' names first, and only then at what a file is.
-    private static func hasImage(_ folder: URL) -> Bool {
+    static func hasImage(_ folder: URL) -> Bool {
         autoreleasepool {
             urls(in: folder).contains { url in
                 let name = url.lastPathComponent
@@ -357,7 +366,7 @@ public actor LocalLibrary {
         return contents(of: folder).first { $0.isImage && $0.name == name }
     }
 
-    private static func isPage(_ item: Item) -> Bool {
+    static func isPage(_ item: Item) -> Bool {
         item.isImage && stem(item.name).caseInsensitiveCompare("cover") != .orderedSame
     }
 
@@ -385,11 +394,11 @@ public actor LocalLibrary {
     }
 
     /// In no particular order.
-    private static func contents(of folder: URL) -> [Item] {
+    static func contents(of folder: URL) -> [Item] {
         autoreleasepool { urls(in: folder).compactMap(item) }
     }
 
-    private static func urls(in folder: URL) -> [URL] {
+    static func urls(in folder: URL) -> [URL] {
         (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(itemKeys))) ?? []
     }
 
@@ -397,7 +406,7 @@ public actor LocalLibrary {
 
     /// The item at a relative path of at most two parts, or nil. A path that tries to leave the
     /// folder finds nothing.
-    private static func item(at path: String, in root: URL) -> Item? {
+    static func item(at path: String, in root: URL) -> Item? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard !parts.isEmpty, parts.count <= 2, parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") }) else { return nil }
         let url = root.appending(path: path)
@@ -429,7 +438,7 @@ public actor LocalLibrary {
 
     /// Gets an iCloud Drive file onto this device, waiting for as long as it keeps downloading, and
     /// returns where it is.
-    private static func download(_ item: Item) async throws -> URL {
+    static func download(_ item: Item) async throws -> URL {
         guard !item.isDownloaded else { return item.url }
         do { try FileManager.default.startDownloadingUbiquitousItem(at: item.url) } catch { throw Failure.notDownloaded }
         var idle = 0
@@ -466,8 +475,14 @@ public actor LocalLibrary {
 
     static func stem(_ name: String) -> String { (name as NSString).deletingPathExtension }
 
+    /// What a series or chapter at `path` is called: its file's name, without an archive's extension.
+    public static func displayName(of path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return isArchive(name) ? stem(name) : name
+    }
+
     /// The same name can be stored in two Unicode forms; identities always use one.
-    private static func normalized(_ text: String) -> String { text.precomposedStringWithCanonicalMapping }
+    static func normalized(_ text: String) -> String { text.precomposedStringWithCanonicalMapping }
 
     /// Counts numbers, so page 2 comes before page 10, folder by folder. The same on every device,
     /// whatever its language.

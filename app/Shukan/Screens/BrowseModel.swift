@@ -60,6 +60,10 @@ nonisolated enum SourceMessages {
         return switch error {
         case LocalLibrary.Failure.missing:
             String(localized: "The file is no longer in Shūkan’s folder. Put it back in the Files app, then try again.")
+        case LocalLibrary.Failure.nameTaken:
+            String(localized: "There is already something with that name. Choose another.")
+        case LocalLibrary.Failure.invalidName:
+            String(localized: "That name can’t be used. Choose another.")
         case LocalLibrary.Failure.noPages:
             String(localized: "This file has no images Shūkan can read.")
         case LocalLibrary.Failure.notDownloaded:

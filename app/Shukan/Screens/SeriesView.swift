@@ -144,7 +144,57 @@ private struct SeriesSynopsis: View {
     }
 }
 
+/// One series. A local one whose files are renamed or edited here is shown afresh under its new path.
 struct SeriesView: View {
+    private let route: SeriesRoute
+    private let snapshot: Manga?
+    private let fromLibrary: Bool
+    private let provider: @Sendable () async throws -> any SourceServing
+    private let readerBackend: (@Sendable () async throws -> ReaderBackend)?
+    @State private var moved: SeriesRoute?
+    @State private var changes = 0
+    @State private var editing = false
+    @State private var renaming: Chapter?
+    @State private var deleting: Chapter?
+
+    init(route: SeriesRoute, snapshot: Manga? = nil, fromLibrary: Bool = false,
+         provider: @escaping @Sendable () async throws -> any SourceServing,
+         readerBackend: (@Sendable () async throws -> ReaderBackend)? = nil) {
+        self.route = route
+        self.snapshot = snapshot
+        self.fromLibrary = fromLibrary
+        self.provider = provider
+        self.readerBackend = readerBackend
+    }
+
+    var body: some View {
+        let shown = moved ?? route
+        SeriesScreen(route: shown, snapshot: changes == 0 ? snapshot : nil, fromLibrary: fromLibrary,
+                     provider: provider, readerBackend: changes == 0 ? readerBackend : nil,
+                     editing: $editing, renaming: $renaming, deleting: $deleting)
+            .id(changes)
+            .modifier(LocalSeriesEditing(route: shown, editing: $editing, renaming: $renaming,
+                                         removing: $deleting) { outcome in
+                guard case .changed(let path) = outcome else { return }
+                moved = LocalFiles.route(Manga(url: path, title: LocalLibrary.displayName(of: path)))
+                changes += 1
+            })
+    }
+
+    static func statusText(_ status: MangaStatus) -> String {
+        switch status {
+        case .unknown: String(localized: "Unknown")
+        case .ongoing: String(localized: "Ongoing")
+        case .completed: String(localized: "Completed")
+        case .licensed: String(localized: "Licensed")
+        case .publishingFinished: String(localized: "Publishing finished")
+        case .cancelled: String(localized: "Cancelled")
+        case .onHiatus: String(localized: "On hiatus")
+        }
+    }
+}
+
+private struct SeriesScreen: View {
     @Environment(LibraryStore.self) private var library
     @Environment(LibraryUpdateManager.self) private var updater: LibraryUpdateManager?
     @Query private var saved: [LibraryEntry]
@@ -165,10 +215,17 @@ struct SeriesView: View {
     @State private var pendingCommitTarget: (entryID: UUID?, revision: Int)?
     private let provider: @Sendable () async throws -> any SourceServing
     private let readerBackend: (@Sendable () async throws -> ReaderBackend)?
+    @Binding private var editing: Bool
+    @Binding private var renaming: Chapter?
+    @Binding private var deleting: Chapter?
 
-    init(route: SeriesRoute, snapshot: Manga? = nil, fromLibrary: Bool = false,
+    init(route: SeriesRoute, snapshot: Manga?, fromLibrary: Bool,
          provider: @escaping @Sendable () async throws -> any SourceServing,
-         readerBackend: (@Sendable () async throws -> ReaderBackend)? = nil) {
+         readerBackend: (@Sendable () async throws -> ReaderBackend)?,
+         editing: Binding<Bool>, renaming: Binding<Chapter?>, deleting: Binding<Chapter?>) {
+        _editing = editing
+        _renaming = renaming
+        _deleting = deleting
         self.provider = provider
         self.readerBackend = readerBackend
         self.route = route
@@ -345,7 +402,9 @@ struct SeriesView: View {
                         }
                     }
                 }
-                if !route.isLocal {
+                if route.isLocal {
+                    Button("Edit Series", systemImage: "pencil") { editing = true }
+                } else {
                     Button("Open Website", systemImage: "globe") { openWebsite() }
                 }
             }
@@ -448,8 +507,8 @@ struct SeriesView: View {
                         .accessibilityLabel(Text("Artist: \(artist)"))
                 }
                 if let status = details.status {
-                    Label(Self.statusText(status), systemImage: Self.statusIcon(status))
-                        .accessibilityLabel(Text("Status: \(Self.statusText(status))"))
+                    Label(SeriesView.statusText(status), systemImage: Self.statusIcon(status))
+                        .accessibilityLabel(Text("Status: \(SeriesView.statusText(status))"))
                 }
                 Label(model.source.name, systemImage: route.isLocal ? "folder" : "globe")
                     .accessibilityLabel(Text("Source: \(model.source.name)"))
@@ -578,6 +637,14 @@ struct SeriesView: View {
                         } label: {
                             Label(isBookmarked ? "Remove Bookmark" : "Bookmark",
                                   systemImage: isBookmarked ? "bookmark.slash" : "bookmark")
+                        }
+                        if route.isLocal {
+                            Divider()
+                            // The images straight in a folder are named with their series.
+                            if row.chapter.url != seriesURL {
+                                Button("Rename", systemImage: "pencil") { renaming = row.chapter }
+                            }
+                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = row.chapter }
                         }
                         Divider()
                         downloadMenuItems(row: row, item: download)
@@ -753,18 +820,6 @@ struct SeriesView: View {
         }
         .font(.subheadline.weight(.medium))
         .textCase(nil)
-    }
-
-    static func statusText(_ status: MangaStatus) -> String {
-        switch status {
-        case .unknown: String(localized: "Unknown")
-        case .ongoing: String(localized: "Ongoing")
-        case .completed: String(localized: "Completed")
-        case .licensed: String(localized: "Licensed")
-        case .publishingFinished: String(localized: "Publishing finished")
-        case .cancelled: String(localized: "Cancelled")
-        case .onHiatus: String(localized: "On hiatus")
-        }
     }
 
     private static func statusIcon(_ status: MangaStatus) -> String {

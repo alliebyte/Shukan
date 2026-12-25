@@ -321,7 +321,7 @@ import SwiftUI
     var filter = LibraryFilterState()
     var saveFailed = false
     /// Per-entry monotonic revision counter preventing stale in-flight fetches from overwriting newer commits.
-    @ObservationIgnored private var entryRevisions: [UUID: Int] = [:]
+    @ObservationIgnored var entryRevisions: [UUID: Int] = [:]
 
     func entryRevision(for id: UUID) -> Int {
         entryRevisions[id] ?? 0

@@ -39,6 +39,11 @@ struct LocalFilesView: View {
     @State private var choosingFolder = false
     @State private var opened: SeriesRoute?
     @State private var message: String?
+    @State private var editing: LocalEditRequest?
+    @State private var failure: String?
+    @State private var deleting: Manga?
+    @Environment(LibraryStore.self) private var library
+    @Environment(LibraryUpdateManager.self) private var updater: LibraryUpdateManager?
 
     var body: some View {
         ScrollView {
@@ -48,6 +53,10 @@ struct LocalFilesView: View {
                         MangaCell(manga: manga, source: LocalFiles.source.id, package: LocalFiles.package) { LocalSource() }
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Edit", systemImage: "pencil") { editing = LocalEditRequest(series: manga.url) }
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = manga }
+                    }
                 }
             }
             .padding([.horizontal, .bottom])
@@ -99,6 +108,22 @@ struct LocalFilesView: View {
                 Task { await load() }
             }
         }
+        .sheet(item: $editing, onDismiss: { Task { await load() } }) { request in
+            LocalSeriesEditor(series: request.series) { _ in }
+        }
+        .alert("Delete “\(deleting?.title ?? "")”?",
+               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { manga in
+            Button("Delete", role: .destructive) { delete(manga) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its files are deleted for good, from iCloud Drive and your other devices too if they are there.")
+        }
+        .alert("Couldn’t Delete", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(failure ?? "")
+        }
         .alert("Import", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK") {}
         } message: {
@@ -106,6 +131,18 @@ struct LocalFilesView: View {
         }
         .navigationDestination(for: SeriesRoute.self) { SeriesView(route: $0) { LocalSource() } }
         .navigationDestination(item: $opened) { SeriesView(route: $0) { LocalSource() } }
+    }
+
+    private func delete(_ manga: Manga) {
+        Task {
+            do {
+                try await LocalFiles.library.delete(series: manga.url)
+                for id in library.forgetLocal(series: manga.url) { updater?.removeUnseenDiscoveries(forEntryID: id) }
+            } catch {
+                failure = SourceMessages.text(for: error)
+            }
+            await load()
+        }
     }
 
     private var emptyState: some View {
