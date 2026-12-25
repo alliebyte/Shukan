@@ -12,14 +12,24 @@ xcodebuild -project Shukan.xcodeproj -scheme Shukan -configuration Debug \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
 ```
 
+Settings → About shows `SHUKAN_VERSION` (a build setting of the app target, both configurations: the version being worked on, so raise it after each release) and the branch the build came from. Release builds take the version from their tag and show the tag as the branch.
+
 See [../docs/verify.md](../docs/verify.md) for Swift package tests, Debug launch args (`--open diagnostics`, `--open extensions`, `--sweep`, `--http-transport urlsession`), `127.0.0.1` local repos, and Simulator sweeps.
 
 ## Storage
 
 Library and extensions share a SwiftData container in `Application Support` (CloudKit disabled):
 - **`Shared.store`**: saved series, categories, memberships, repositories, installed versions, and a one-time JSON migration receipt.
-- **`Local.store`**: jar filenames, sizes, hashes, and APK conversion flags (`Extensions/jars` stays on disk).
-- Series identity is `(sourceID, originalURL)` with original bridge input/memo preserved; opening a series refetches chapters. Category membership is many-to-many; deleting a category keeps its series.
+- **`Local.store`**: jar filenames, sizes, hashes, APK conversion flags and the download queue.
+- Series identity is `(sourceID, originalURL)` with original bridge input/memo preserved; saved series can open from a chapter snapshot. Category membership is many-to-many; deleting a category keeps its series.
+
+## Downloads
+
+Only series in the library can be downloaded: tap the download icon in a chapter list. Browse → Downloads shows queued, active, failed and completed chapters. Swipe or long-press for actions. Tapping a completed chapter opens the reader without loading the source. Deleting pages keeps reading progress.
+
+Settings → Downloads has two switches, both off at first. **Download New Chapters** queues the chapters an update finds in library series (never the existing ones). Those wait until the app is open and, unless Only on Wi-Fi is off, for a connection that is not cellular or a hotspot; losing either puts a running one back in the queue. **Delete After Reading** deletes a download once its last page has been read and the chapter is left; bookmarked chapters and ones only marked as read are kept.
+
+The queue runs one chapter at a time. Interrupted work starts over on launch. Failed chapters wait for manual retry. Pages live in backup-excluded `Application Support/Downloads/<UUID>/` and become readable only after every image passes validation. The reader links them into its temporary cache. Removing a series from the library deletes its downloads. Settings → Storage lists downloads by series and chapter (largest first) with swipe and bulk deletion, and clears `Library/Caches`.
 
 ## Code Layout
 
@@ -44,5 +54,10 @@ Edit `Sunrise` (primary / system default `nil`), `TideSeal`, and `Crescent` in I
 - **`Shukan/PrivacyInfo.xcprivacy`:** No tracking, no collected data. Required-reason APIs declared:
   - File timestamp (`stat`/`fstat`/`lstat`): `C617.1` (app container & bundle only).
   - User defaults (`@AppStorage`): `CA92.1`.
-  - Disk space (`statfs`/`statvfs`), system boot time, active keyboards: **not declared** (`statfs` patched out of OpenJ9/OMR until M16 downloads).
+  - Disk space (`volumeAvailableCapacityForImportantUsage`): `85F4.1` (free space shown in Settings → Storage).
+  - System boot time, active keyboards: **not declared**.
 - Recheck binary symbols after runtime/Swift changes: `nm -u Shukan.app/Shukan | grep -E "^ *_(stat|fstat|lstat|statfs|statvfs|fstatfs|fstatvfs|getfsstat|getattrlist|mach_absolute_time)"`.
+
+## Download regression tests
+
+Run the app-hosted queue and reader tests on a fixture simulator with `xcodebuild -project Shukan.xcodeproj -scheme Shukan -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test` from this folder. Tests use temporary stores and a controlled image provider.

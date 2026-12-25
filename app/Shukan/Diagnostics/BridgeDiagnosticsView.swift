@@ -88,7 +88,7 @@ struct BridgeDiagnosticsView: View {
             .padding()
         }
         .navigationTitle("Bridge diagnostics")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
         .task(id: chosen) {
             if !loaded {
                 await model.loadSaved()

@@ -7,7 +7,7 @@
 //  message with a way forward and never blocks the others. The Languages button switches
 //  languages' sources on and off; English, Japanese, the device's languages and
 //  multi-language sources are on until changed. The Extensions button and the
-//  empty state's button open Extensions. Downloads is a disabled placeholder until M16.
+//  empty state's button open Extensions. The Downloads button opens the download queue.
 //
 
 import ShukanBridge
@@ -16,21 +16,20 @@ import SwiftUI
 
 struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @AppStorage(ExtensionSettings.sourceLanguagesKey) private var storedSourceLanguages = ""
+    @AppStorage(ExtensionSettings.alwaysShowGuidesKey) private var alwaysShowGuides = false
     @State private var browse: BrowseModel?
     @State private var showingExtensions = false
     @State private var settingsRow: SourceRow?
-
-    private var isPadRegular: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
-    }
 
     var body: some View {
         NavigationStack {
             List {
                 if let browse {
+                    if showsAddSourceGuide(browse) {
+                        Section { AddSourceGuide() }
+                    }
                     ForEach(browse.sections, id: \.language) { section in
                         Section(section.title) {
                             ForEach(section.rows) { row in
@@ -62,17 +61,6 @@ struct BrowseView: View {
                     }
                 }
             }
-            .listSectionSpacing(.compact)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let browse, showsAddSourceGuide(browse) {
-                    AddSourceGuide()
-                        .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 16)
-                        .padding(.top, isPadRegular ? -48 : 4)
-                        .padding(.bottom, 8)
-                        .background(Color(uiColor: .systemGroupedBackground))
-                }
-            }
             .overlay { emptyState }
             .mainScreen("Browse")
             .toolbar {
@@ -84,8 +72,11 @@ struct BrowseView: View {
                             Label("Languages", systemImage: "character.bubble")
                         }
                     }
-                    Button("Downloads", systemImage: "arrow.down.circle") {}
-                        .disabled(true)
+                    NavigationLink {
+                        DownloadsView()
+                    } label: {
+                        Label("Downloads", systemImage: "arrow.down.circle")
+                    }
                     Button("Extensions", systemImage: "puzzlepiece.extension") {
                         showingExtensions = true
                     }
@@ -130,7 +121,7 @@ struct BrowseView: View {
     /// every source is hidden by language.
     private func showsAddSourceGuide(_ browse: BrowseModel) -> Bool {
         !extensions.installed.isEmpty
-            && !extensions.hasUserInstalledExtension
+            && (alwaysShowGuides || !extensions.hasUserInstalledExtension)
             && !browse.visible.isEmpty
             && !browse.sections.isEmpty
             && !browse.isLoading
@@ -233,15 +224,14 @@ struct BrowseView: View {
     }
 }
 
-/// How to get more sources than the built-in extension's, shown at the top directly under
-/// the Extensions toolbar button until the user installs an extension of their own.
+/// How to get more sources than the built-in extension's, shown above its sources until the
+/// user installs an extension of their own.
 private struct AddSourceGuide: View {
     var body: some View {
-        ToolbarGuideCard(
+        GuideCard(
             title: "More sources",
             systemImage: "puzzlepiece.extension",
-            message: "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories.",
-            arrowTrailingOffset: 54
+            message: "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories."
         )
     }
 }

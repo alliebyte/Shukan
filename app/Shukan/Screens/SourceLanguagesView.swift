@@ -44,6 +44,7 @@ struct SourceLanguagesView: View {
             }
         }
         .navigationTitle("Languages")
+        .pushedScreen()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Reset") { storedLanguages = "" }

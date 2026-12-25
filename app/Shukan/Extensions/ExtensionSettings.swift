@@ -24,6 +24,9 @@ enum ExtensionSettings {
     /// Japanese, the device's languages and multi-language sources (see `Languages`).
     static let sourceLanguagesKey = "installedSourceLanguages"
 
+    /// Settings › Developer: keeps the guide cards of a first install on screen.
+    static let alwaysShowGuidesKey = "developer.alwaysShowGuides"
+
     static func languages(from stored: String) -> Set<String> {
         storedLanguages(stored) ?? Languages.defaults()
     }

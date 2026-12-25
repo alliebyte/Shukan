@@ -1,7 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "" : {
+
+    },
     "“%@” did not accept that value." : {
+
+    },
+    "“%@” stays in your library and reading progress is kept." : {
+
+    },
+    "%@ available on this device." : {
 
     },
     "%@ Settings" : {
@@ -62,6 +71,18 @@
       }
     },
     "%lld skipped" : {
+
+    },
+    "^[%lld chapter](inflect: true)" : {
+
+    },
+    "^[%lld chapter](inflect: true) · Not in library" : {
+
+    },
+    "^[%lld downloaded chapter](inflect: true) will also be deleted." : {
+
+    },
+    "^[%lld page](inflect: true)" : {
 
     },
     "1 hour" : {
@@ -142,6 +163,12 @@
     "Allow notifications for Shūkan in iOS Settings to get alerts for new chapters." : {
 
     },
+    "Always Show First-Install Cards" : {
+
+    },
+    "App" : {
+
+    },
     "App Icon" : {
 
     },
@@ -193,6 +220,9 @@
     "Bottom" : {
 
     },
+    "Branch" : {
+
+    },
     "Bridge diagnostics" : {
 
     },
@@ -202,10 +232,13 @@
     "Browsing, updates and reading contact repositories and sources. Extensions can make network requests. Reader page files are temporary and removed when you leave a chapter." : {
 
     },
-    "Build" : {
+    "Cache" : {
 
     },
     "Cancel" : {
+
+    },
+    "Cancel Download" : {
 
     },
     "Cancel Update" : {
@@ -217,6 +250,9 @@
     "Cancelled." : {
 
     },
+    "Cancels the download" : {
+
+    },
     "Categories" : {
 
     },
@@ -224,6 +260,9 @@
 
     },
     "Chapter %@" : {
+
+    },
+    "Chapters can be downloaded from series in your library. Swipe left on a chapter to delete it." : {
 
     },
     "Chapters you read appear here." : {
@@ -251,7 +290,7 @@
     "Clear" : {
 
     },
-    "Clear filter" : {
+    "Clear Cache" : {
 
     },
     "Clear Filters" : {
@@ -296,6 +335,9 @@
     "Couldn't load filters" : {
 
     },
+    "Couldn’t load readable pages." : {
+
+    },
     "Couldn't load settings" : {
 
     },
@@ -320,6 +362,9 @@
     "Couldn't remove %@" : {
 
     },
+    "Couldn’t remove download" : {
+
+    },
     "Couldn't remove the repository" : {
 
     },
@@ -330,6 +375,12 @@
 
     },
     "Couldn't update %@" : {
+
+    },
+    "Couldn’t update downloads. Check available storage and try again." : {
+
+    },
+    "Cover images, repository indexes and temporary reader pages. They are downloaded again when needed. Downloads and your library are not affected." : {
 
     },
     "Crescent" : {
@@ -362,7 +413,40 @@
     "Delete “%@”? Its series will stay in your library." : {
 
     },
+    "Delete ^[%lld Chapter](inflect: true)" : {
+
+    },
+    "Delete After Reading" : {
+
+    },
+    "Delete All Downloads" : {
+
+    },
+    "Delete all downloads?" : {
+
+    },
     "Delete category?" : {
+
+    },
+    "Delete Download" : {
+
+    },
+    "Delete download?" : {
+
+    },
+    "Delete Downloads" : {
+
+    },
+    "Delete downloads for this series?" : {
+
+    },
+    "Delete Read Downloads" : {
+
+    },
+    "Delete read downloads?" : {
+
+    },
+    "Deletes a chapter's download when you finish it and leave it. Bookmarked chapters are kept, and so is your reading progress." : {
 
     },
     "Description" : {
@@ -381,6 +465,39 @@
 
     },
     "Done" : {
+
+    },
+    "Download" : {
+
+    },
+    "Download chapters from a series' chapter list to read them offline." : {
+
+    },
+    "Download failed" : {
+
+    },
+    "Download New Chapters" : {
+
+    },
+    "Download Now" : {
+
+    },
+    "Download Queue" : {
+
+    },
+    "Downloaded" : {
+
+    },
+    "Downloaded chapters marked as read are removed." : {
+
+    },
+    "Downloaded chapters stay on this device until you delete them in Settings > Storage, remove their series from your library, or finish reading them with Delete After Reading turned on." : {
+
+    },
+    "Downloading" : {
+
+    },
+    "Downloading…" : {
 
     },
     "Downloads" : {
@@ -405,6 +522,9 @@
 
     },
     "Every chapter is marked as read." : {
+
+    },
+    "Every downloaded chapter is removed and waiting downloads are cancelled. Reading progress is kept." : {
 
     },
     "Exclude" : {
@@ -579,6 +699,9 @@
     "Library" : {
 
     },
+    "Library & Data" : {
+
+    },
     "Licensed" : {
 
     },
@@ -676,6 +799,9 @@
 
     },
     "No chapters" : {
+
+    },
+    "No downloads" : {
 
     },
     "No extensions to show" : {
@@ -799,6 +925,9 @@
 
     },
     "Ongoing" : {
+
+    },
+    "Only on Wi-Fi" : {
 
     },
     "Only secure addresses (starting with https://) can be added." : {
@@ -1130,6 +1259,9 @@
     "Smart Updates" : {
 
     },
+    "Some pages are missing. Try downloading again." : {
+
+    },
     "Some sources couldn’t load. Check Browse for details." : {
 
     },
@@ -1187,6 +1319,9 @@
     "Stop" : {
 
     },
+    "Storage" : {
+
+    },
     "Sunrise" : {
 
     },
@@ -1200,6 +1335,9 @@
 
     },
     "That doesn't look like a web address." : {
+
+    },
+    "The chapter's downloaded pages are removed. Reading progress is kept." : {
 
     },
     "The downloaded file is damaged or doesn't match its signature, so it wasn't installed. Try again; if it keeps happening, the repository's copy is broken." : {
@@ -1349,10 +1487,16 @@
     "Top" : {
 
     },
+    "Tries the download again" : {
+
+    },
     "Try %@ again" : {
 
     },
     "Try Again" : {
+
+    },
+    "Try Download Again" : {
 
     },
     "Uncategorized" : {
@@ -1382,6 +1526,9 @@
     "Updates Settings" : {
 
     },
+    "Used by Shūkan" : {
+
+    },
     "Using Default" : {
 
     },
@@ -1394,6 +1541,18 @@
     "Vertical" : {
 
     },
+    "Waiting" : {
+
+    },
+    "Waiting for a connection" : {
+
+    },
+    "Waiting for Wi-Fi" : {
+
+    },
+    "Waiting to download" : {
+
+    },
     "Waits until you catch up on existing chapters." : {
 
     },
@@ -1401,6 +1560,9 @@
 
     },
     "Webtoon" : {
+
+    },
+    "When an update finds new chapters of a series in your library, they download while Shūkan is open. Chapters you download yourself use any connection." : {
 
     },
     "When this is off, only extensions that their repository marks as safe are listed. Extensions marked as mixed or adult can show sexual content." : {

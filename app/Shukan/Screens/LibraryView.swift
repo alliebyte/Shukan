@@ -229,7 +229,9 @@ struct LibraryView: View {
                         }
                     }
                 }
-                .padding()
+                .padding([.horizontal, .bottom])
+                // Covers start where the lists of the other tabs do; a group's title, like theirs, lower.
+                .padding(.top, library.grouping == .none || library.filter.isActive ? 0 : 10)
             }
             .overlay {
                 if !hasAnyEntries {

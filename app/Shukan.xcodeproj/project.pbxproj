@@ -20,12 +20,18 @@
 		A100000000000000000000F2 /* selftest.jar */ = {isa = PBXFileReference; lastKnownFileType = archive.jar; name = selftest.jar; path = "../build/ios-runtime/selftest.jar"; sourceTree = SOURCE_ROOT; };
 		A100000000000000000000F3 /* host */ = {isa = PBXFileReference; lastKnownFileType = folder; name = host; path = "../build/ios-runtime/host"; sourceTree = SOURCE_ROOT; };
 		A100000000000000000000F4 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		D16000000000000000000001 /* ShukanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShukanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		00F2E98730796DD500B2D028 /* Shukan */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Shukan;
+			sourceTree = "<group>";
+		};
+		D16000000000000000000002 /* ShukanTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ShukanTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -44,6 +50,7 @@
 		00F2E97C30796DD500B2D028 = {
 			isa = PBXGroup;
 			children = (
+				D16000000000000000000002 /* ShukanTests */,
 				00F2E98730796DD500B2D028 /* Shukan */,
 				A100000000000000000000F1 /* jre */,
 				A100000000000000000000F2 /* selftest.jar */,
@@ -56,6 +63,7 @@
 		00F2E98630796DD500B2D028 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				D16000000000000000000001 /* ShukanTests.xctest */,
 				00F2E98530796DD500B2D028 /* Shukan.app */,
 			);
 			name = Products;
@@ -86,6 +94,17 @@
 			productName = Shukan;
 			productReference = 00F2E98530796DD500B2D028 /* Shukan.app */;
 			productType = "com.apple.product-type.application";
+		};
+		D16000000000000000000003 /* ShukanTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D16000000000000000000004;
+			buildPhases = (D16000000000000000000005 /* Sources */);
+			dependencies = (D16000000000000000000006 /* Shukan */);
+			fileSystemSynchronizedGroups = (D16000000000000000000002 /* ShukanTests */);
+			name = ShukanTests;
+			productName = ShukanTests;
+			productReference = D16000000000000000000001 /* ShukanTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -120,6 +139,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				D16000000000000000000003 /* ShukanTests */,
 				00F2E98430796DD500B2D028 /* Shukan */,
 			);
 		};
@@ -151,6 +171,7 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Branch.txt",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
@@ -164,7 +185,12 @@
 			files = (
 			);
 		};
+		D16000000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; files = (); };
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D16000000000000000000006 /* Shukan */ = {isa = PBXTargetDependency; target = 00F2E98430796DD500B2D028 /* Shukan */; };
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		00F2E98E30796DD500B2D028 /* Debug configuration for PBXProject "Shukan" */ = {
@@ -315,7 +341,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator";
-				MARKETING_VERSION = 0.1.4;
+				MARKETING_VERSION = "$(SHUKAN_VERSION)";
 				OTHER_LDFLAGS = (
 					"-lopenj9-runtime",
 					"-Wl,-export_dynamic",
@@ -337,6 +363,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.shukanreader.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SHUKAN_VERSION = 0.2.2;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -378,7 +405,7 @@
 				);
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../build/ios-runtime";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(SRCROOT)/../build/ios-runtime-iphonesimulator";
-				MARKETING_VERSION = 0.1.4;
+				MARKETING_VERSION = "$(SHUKAN_VERSION)";
 				OTHER_LDFLAGS = (
 					"-lopenj9-runtime",
 					"-Wl,-export_dynamic",
@@ -400,6 +427,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.shukanreader.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SHUKAN_VERSION = 0.2.2;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -410,6 +438,32 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D16000000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shukanreader.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Shukan.app/Shukan";
+			};
+			name = Debug;
+		};
+		D16000000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shukanreader.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Shukan.app/Shukan";
 			};
 			name = Release;
 		};
@@ -430,6 +484,12 @@
 				00F2E99130796DD500B2D028 /* Debug configuration for PBXNativeTarget "Shukan" */,
 				00F2E99230796DD500B2D028 /* Release configuration for PBXNativeTarget "Shukan" */,
 			);
+			defaultConfigurationName = Release;
+		};
+		D16000000000000000000004 /* ShukanTests */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (D16000000000000000000007 /* Debug */, D16000000000000000000008 /* Release */);
+			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */

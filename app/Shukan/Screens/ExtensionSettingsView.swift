@@ -30,6 +30,7 @@ struct ExtensionSettingsView: View {
             }
         }
         .navigationTitle("Adult Content")
+        .pushedScreen()
         .alert("Show adult extensions?", isPresented: $confirmingAge) {
             Button("I'm 18 or Older") { showAdult = true }
             Button("Cancel", role: .cancel) {}

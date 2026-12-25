@@ -60,6 +60,7 @@ struct AppIconView: View {
             .disabled(changing)
         }
         .navigationTitle("App Icon")
+        .pushedScreen()
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active {
                 activeName = UIApplication.shared.alternateIconName

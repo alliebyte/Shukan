@@ -19,6 +19,7 @@ struct SearchSettingsView: View {
             .pickerStyle(.inline)
         }
         .navigationTitle("Search")
+        .pushedScreen()
     }
 }
 
