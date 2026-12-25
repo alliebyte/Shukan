@@ -2,6 +2,8 @@
 # Stage what the app bundles for the Kotlin host: its jars. The app bundles no extension; the
 # user installs extensions from a repository they add (M6).
 #
+# Ends with 56-class-cache.sh, as the class cache must fit these jars.
+#
 # Output: build/ios-runtime/host/*.jar
 . "$(dirname "$0")/env.sh"
 
@@ -15,3 +17,4 @@ cp -R "$ROOT_DIR/host/licenses" "$OUT/host/"
 # Record which host sources these jars were built from; the app build refuses a stale copy.
 "$RUNTIME_DIR/host-stamp.sh" > "$OUT/host-source.stamp"
 echo "host: $(ls "$OUT/host" | wc -l | tr -d ' ') jars, $(du -sh "$OUT/host" | cut -f1)"
+exec bash "$RUNTIME_DIR/56-class-cache.sh"

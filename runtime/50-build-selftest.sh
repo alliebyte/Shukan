@@ -18,8 +18,9 @@ mkdir -p "$OUT"
 rm -rf "$CLASSES"
 mkdir -p "$CLASSES"
 
-"$BOOT_JDK/bin/javac" --release 17 -Xlint:all -d "$CLASSES" "$RUNTIME_DIR/tests/SelfTest.java"
-"$BOOT_JDK/bin/jar" --create --file "$OUT/selftest.jar" -C "$CLASSES" .
+"$BOOT_JDK/bin/javac" --release 17 -Xlint:all -d "$CLASSES" "$RUNTIME_DIR/tests/SelfTest.java" "$RUNTIME_DIR/tests/Outside.java"
+# A fixed date, so that the same sources always make the same file (the class cache checks its size).
+"$BOOT_JDK/bin/jar" --create --date=2026-01-01T00:00:00Z --file "$OUT/selftest.jar" -C "$CLASSES" .
 echo "built $OUT/selftest.jar"
 
 echo "== running it on the Mac"

@@ -7,20 +7,26 @@
 //  script to the host through the bridge and prints what each step cost. tools/java-bench/run.sh
 //  builds it for the Simulator (`simctl spawn`), so the measured VM is the one the app links.
 //
-//  bench <jre> <jar folder> <extra class path or -> <work folder> <script>
+//  bench <jre> <jar folder> <class path of the workloads> <work folder> <script>
 //
 //  Script lines: "label<TAB>count<TAB>kind<TAB>text". kind "call" sends text to Bridge.callUtf8;
-//  "java" calls the static method Class.method(String), text being "Class method argument";
+//  "java" calls the static method Class.method(String) of a workload, text being "Class method argument";
 //  "sleep" waits count milliseconds. A label ending in "*" runs once and is not printed.
 //
 //  Output, tab separated: label, count, wall ms, CPU ms, million instructions, footprint MB after
 //  the step, peak footprint MB so far, threads.
 //
+//  BENCH_PROFILE=<file> writes the Java stack of every running thread to that file about once a
+//  millisecond, one line per stack ("label;outermost;...;innermost"); profile.py sums them up. It slows
+//  the program down, so its times mean nothing then.
+//
 
 #include "../../app/Shukan/ShukanJava.h"
 
 #include <dirent.h>
+#include <jvmti.h>
 #include <mach/mach.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +88,62 @@ static void report(const char *label, int count, Sample from)
 	fflush(stdout);
 }
 
+static const char *volatile currentLabel = "start";
+
+/// Names of methods, kept because asking for them takes longer than taking a sample.
+static const char *methodName(jvmtiEnv *ti, JNIEnv *env, jmethodID method)
+{
+	static struct { jmethodID method; char *name; } known[1 << 16];
+	size_t slot = ((uintptr_t)method >> 3) * 0x9e3779b97f4a7c15u >> 48;
+	char *name = NULL, *type = NULL, *full = NULL;
+	jclass owner = NULL;
+
+	while ((NULL != known[slot].method) && (method != known[slot].method)) slot = (slot + 1) & 0xffff;
+	if (NULL != known[slot].method) return known[slot].name;
+	(*ti)->GetMethodName(ti, method, &name, NULL, NULL);
+	(*ti)->GetMethodDeclaringClass(ti, method, &owner);
+	if (NULL != owner) (*ti)->GetClassSignature(ti, owner, &type, NULL);
+	asprintf(&full, "%.*s.%s", type ? (int)strlen(type) - 2 : 0, type ? type + 1 : "", name ? name : "?");
+	if (NULL != owner) (*env)->DeleteLocalRef(env, owner);
+	known[slot].name = full;
+	known[slot].method = method;
+	return full;
+}
+
+static void *profiler(void *path)
+{
+	JavaVM *vm = NULL;
+	JNIEnv *env = NULL;
+	jvmtiEnv *ti = NULL;
+	jsize count = 0;
+	FILE *file = fopen(path, "w");
+
+	JNI_GetCreatedJavaVMs(&vm, 1, &count);
+	if ((NULL == vm) || (JNI_OK != (*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, NULL)) ||
+	    (JNI_OK != (*vm)->GetEnv(vm, (void **)&ti, JVMTI_VERSION_1_2)) || (NULL == file)) {
+		fprintf(stderr, "no profiler\n");
+		return NULL;
+	}
+	for (;;) {
+		jvmtiStackInfo *stacks = NULL;
+		jint threads = 0;
+
+		usleep(1000);
+		if (JVMTI_ERROR_NONE != (*ti)->GetAllStackTraces(ti, 200, &stacks, &threads)) continue;
+		for (jint i = 0; i < threads; i++) {
+			if ((0 == (stacks[i].state & JVMTI_THREAD_STATE_RUNNABLE)) || (0 == stacks[i].frame_count)) continue;
+			fprintf(file, "%s", currentLabel);
+			for (jint j = stacks[i].frame_count - 1; j >= 0; j--) {
+				fprintf(file, ";%s", methodName(ti, env, stacks[i].frame_buffer[j].method));
+			}
+			fprintf(file, "\n");
+		}
+		(*ti)->Deallocate(ti, (unsigned char *)stacks);
+		(*env)->PushLocalFrame(env, 1);
+		(*env)->PopLocalFrame(env, NULL);
+	}
+}
+
 static int compareNames(const void *a, const void *b)
 {
 	return strcmp(*(char *const *)a, *(char *const *)b);
@@ -95,11 +157,11 @@ int main(int argc, char **argv)
 	const char *verbose = getenv("BENCH_VERBOSE");
 
 	if (argc != 6) {
-		fprintf(stderr, "usage: bench <jre> <jar folder> <extra class path or -> <work folder> <script>\n");
+		fprintf(stderr, "usage: bench <jre> <jar folder> <class path of the workloads> <work folder> <script>\n");
 		return 2;
 	}
 	Sample start = sample();
-	/* The class path in the app's order (JavaRuntime.swift): extra, then the host's jars by name. */
+	/* The app's class path (JavaRuntime.swift): the host's jars by name, then the self-test. */
 	DIR *folder = opendir(argv[2]);
 	struct dirent *entry;
 	while ((NULL != folder) && (NULL != (entry = readdir(folder)))) {
@@ -107,18 +169,22 @@ int main(int argc, char **argv)
 		if ((length > 4) && (0 == strcmp(entry->d_name + length - 4, ".jar"))) names[nameCount++] = strdup(entry->d_name);
 	}
 	qsort(names, (size_t)nameCount, sizeof(*names), compareNames);
-	if (0 != strcmp(argv[3], "-")) strcpy(classPath, argv[3]);
 	for (int i = 0; i < nameCount; i++) {
 		if (classPath[0]) strcat(classPath, ":");
 		strcat(classPath, argv[2]);
 		strcat(classPath, "/");
 		strcat(classPath, names[i]);
 	}
+	strcat(strcat(strcat(classPath, ":"), argv[2]), "/../selftest.jar");
 	printf("label\tcount\twall_ms\tcpu_ms\tminstr\tfootprint_mb\tpeak_mb\tthreads\n");
 	int status = shukan_java_start(argv[1], classPath, argv[4], argv[4], text, sizeof(text));
 	if ((0 != status) || verbose) fprintf(stderr, "%s", text);
 	if (0 != status) return 1;
 	report("vm-boot", 1, start);
+	if (getenv("BENCH_PROFILE")) {
+		pthread_t thread;
+		pthread_create(&thread, NULL, profiler, getenv("BENCH_PROFILE"));
+	}
 
 	FILE *script = fopen(argv[5], "r");
 	while ((NULL != script) && (NULL != fgets(line, sizeof(line), script))) {
@@ -129,12 +195,16 @@ int main(int argc, char **argv)
 		int count = atoi(times), quiet = ('*' == label[strlen(label) - 1]);
 		Sample from = sample();
 
+		currentLabel = strdup(label);
 		if (0 == strcmp(kind, "sleep")) {
 			usleep((useconds_t)count * 1000);
 		} else if (0 == strcmp(kind, "java")) {
 			char *className = strsep(&cursor, " "), *method = strsep(&cursor, " ");
+			char *argument = NULL;
+
+			asprintf(&argument, "%s|%s|%s|%s", argv[3], className, method, cursor ? cursor : "");
 			for (int i = 0; i < count; i++) {
-				if (0 != shukan_java_run_static(className, method, cursor ? cursor : "", output, sizeof(output))) {
+				if (0 != shukan_java_run_static("Outside", "call", argument, output, sizeof(output))) {
 					fprintf(stderr, "%s failed: %s\n", label, output);
 					return 1;
 				}

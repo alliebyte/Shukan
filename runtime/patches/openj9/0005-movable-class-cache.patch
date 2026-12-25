@@ -1,0 +1,269 @@
+Shared classes: a cache that may move together with a folder
+
+A shared class cache knows its class path entries by absolute path and by date. An app is
+installed in a folder with a new name each time, and installing changes the dates, so a
+cache made at build time would never match.
+
+With -Dj9shr.root=<folder>, paths below that folder are stored and compared relative to it
+(/private/var and /var count as the same), and jars and the jimage there are compared by
+size instead of date. They are checked once, as they cannot change while the VM runs;
+otherwise each lookup would ask the file system about every jar before it on the class
+path. Without the option nothing changes.
+
+diff --git a/runtime/shared_common/CacheMap.cpp b/runtime/shared_common/CacheMap.cpp
+index 1d2a0f9..13ed30c 100644
+--- a/runtime/shared_common/CacheMap.cpp
++++ b/runtime/shared_common/CacheMap.cpp
+@@ -5335,11 +5335,15 @@ SH_CacheMap::createPathString(J9VMThread* currentThread, J9SharedClassConfig* co
+ 	UDATA sizeNeeded = 0;
+ 	const char* classNameTrc = NULL;
+ 	UDATA classNameTrcLen = 0;
++	UDATA rootLen = 0;
++	const char* root = ClasspathEntryItem::getRoot(&rootLen);
+ 	J9PortLibrary* _portlib = currentThread->javaVM->portLibrary;
+ 
+ 	PORT_ACCESS_FROM_PORT(_portlib);
+ 
+ 	*doFreeBuffer = false;		/* Initialize to false */
++	/* The folder and the slash that ClasspathEntryItem left out */
++	rootLen = cpei->isBelowRoot() ? (rootLen + 1) : 0;
+ 
+ 	if (!className) {
+ 		classNameTrc = "NULL";
+@@ -5361,7 +5365,7 @@ SH_CacheMap::createPathString(J9VMThread* currentThread, J9SharedClassConfig* co
+ 			}
+ 		}
+ 	}
+-	sizeNeeded = cpeiPathLen + cNameLen + SHARE_CLASS_FILE_EXT_STRLEN + 2;	/* 2 = pathsep + \0 */
++	sizeNeeded = rootLen + cpeiPathLen + cNameLen + SHARE_CLASS_FILE_EXT_STRLEN + 2;	/* 2 = pathsep + \0 */
+ 	if (sizeNeeded > pathBufSize) {
+ 		*pathBuf = (char*)j9mem_allocate_memory(sizeNeeded, J9MEM_CATEGORY_CLASSES);
+ 		fullPath = *pathBuf;
+@@ -5375,19 +5379,25 @@ SH_CacheMap::createPathString(J9VMThread* currentThread, J9SharedClassConfig* co
+ 		Trc_SHR_CM_createPathString_AllocateBuffer(currentThread, sizeNeeded, fullPath);
+ 		*doFreeBuffer = true;
+ 	}
+-	strncpy(fullPath, (char*)cpeiPath, cpeiPathLen);
+-	fullPath[cpeiPathLen]='\0';
++	if (0 != rootLen) {
++		memcpy(fullPath, root, rootLen - 1);
++		fullPath[rootLen - 1] = '/';
++	}
++	strncpy(fullPath + rootLen, (char*)cpeiPath, cpeiPathLen);
++	/* From here on, the length includes the folder */
++	UDATA fullPathLen = rootLen + cpeiPathLen;
++	fullPath[fullPathLen]='\0';
+ 
+ 	/* Create Package directory */
+ 	if (lastSlashPos) {
+ 		UDATA packageLen = (UDATA)(lastSlashPos - className);
+-		char* packagePos = fullPath + cpeiPathLen + 1;
++		char* packagePos = fullPath + fullPathLen + 1;
+ 
+ 		if (fullPath[strlen(fullPath)-1] != PATHSEP[0]) {
+ 			strcat(fullPath, PATHSEP);
+ 		}
+ 		strncat(fullPath, className, packageLen);
+-		fullPath[cpeiPathLen + packageLen + 1] = '\0';
++		fullPath[fullPathLen + packageLen + 1] = '\0';
+ 		while (*packagePos) {				/* guaranteed to be null-terminated */
+ 			if ((*packagePos == '/') || (*packagePos == '.')) {
+ 				*packagePos = PATHSEP[0];
+@@ -5402,7 +5412,7 @@ SH_CacheMap::createPathString(J9VMThread* currentThread, J9SharedClassConfig* co
+ 			strcat(fullPath, PATHSEP);
+ 		}
+ 		strncat(fullPath, classNamePos, cNameLen);
+-		fullPath[cpeiPathLen + classNameLen + 1] = '\0';
++		fullPath[fullPathLen + classNameLen + 1] = '\0';
+ 		strcat(fullPath, SHARE_CLASS_FILE_EXT_STRING);
+ 	}
+ 
+diff --git a/runtime/shared_common/ClasspathItem.cpp b/runtime/shared_common/ClasspathItem.cpp
+index 950fdbb..c3c4006 100644
+--- a/runtime/shared_common/ClasspathItem.cpp
++++ b/runtime/shared_common/ClasspathItem.cpp
+@@ -32,6 +32,63 @@
+ #define CPEI_ARRAY_PTR_FROM_CPI(cpiPtr) (IDATA*)((BlockPtr)cpiPtr + HEADER_SIZE)
+ #define UPDATE_CPEI_ARRAY_PTR_FROM_CPI(cpiPtr) (IDATA*)(cpiPtr += HEADER_SIZE)
+ 
++const char* ClasspathEntryItem::root = NULL;
++UDATA ClasspathEntryItem::rootLen = 0;
++
++/* On Apple systems /var, /tmp and /etc are links into /private, and paths come both ways. */
++static const char*
++withoutPrivate(const char* path, UDATA* length)
++{
++	const char* const prefix = "/private/";
++	const UDATA prefixLen = 8; /* keeps the second slash */
++
++	if ((*length > prefixLen) && (0 == strncmp(path, prefix, prefixLen + 1))) {
++		*length -= prefixLen;
++		return path + prefixLen;
++	}
++	return path;
++}
++
++void
++ClasspathEntryItem::setRoot(const char* folder)
++{
++	root = folder;
++	rootLen = (NULL == folder) ? 0 : strlen(folder);
++}
++
++const char*
++ClasspathEntryItem::getRoot(UDATA* length)
++{
++	*length = rootLen;
++	return root;
++}
++
++const char*
++ClasspathEntryItem::belowRoot(const char* path, U_16* pathLen)
++{
++	if ((0 != rootLen) && (NULL != path)) {
++		UDATA length = *pathLen;
++		UDATA folderLen = rootLen;
++		const char* shortPath = withoutPrivate(path, &length);
++		const char* folder = withoutPrivate(root, &folderLen);
++
++		if ((length > (folderLen + 1)) && ('/' == shortPath[folderLen]) && (0 == memcmp(shortPath, folder, folderLen))) {
++			*pathLen = (U_16)(length - folderLen - 1);
++			return shortPath + folderLen + 1;
++		}
++	}
++	return path;
++}
++
++bool
++ClasspathEntryItem::isBelowRoot(void) const
++{
++	U_16 length = 0;
++	const char* location = getLocation(&length);
++
++	return (0 != rootLen) && (PROTO_TOKEN != protocol) && (0 != length) && ('/' != location[0]);
++}
++
+ ClasspathEntryItem*
+ ClasspathEntryItem::newInstance(const char* path, U_16 pathLen, UDATA protocol, ClasspathEntryItem* memForConstructor)
+ {
+@@ -54,6 +111,9 @@ ClasspathEntryItem::initialize(const char* path_, U_16 pathLen_, UDATA protocol_
+ 	timestamp = -1;
+ 	hashValue = 0;
+ 
++	if (PROTO_TOKEN != protocol_) {
++		path_ = belowRoot(path_, &pathLen_);
++	}
+ 	path = (char*)path_;
+ 	pathLen = pathLen_;
+ 	locationPathLen = pathLen_;
+diff --git a/runtime/shared_common/ClasspathItem.hpp b/runtime/shared_common/ClasspathItem.hpp
+index 6cbb747..4660dab 100644
+--- a/runtime/shared_common/ClasspathItem.hpp
++++ b/runtime/shared_common/ClasspathItem.hpp
+@@ -109,8 +109,40 @@ public:
+ 	 * Clean up resources
+ 	 */
+ 	void cleanup(void);
++
++	/*
++	 * Names the folder that the cache may move with (-Dj9shr.root=<folder>). Paths below it are kept
++	 * relative to it, so a cache made in one place is valid for the same files in another. Without a
++	 * root, or for other paths, nothing changes.
++	 *
++	 * Parameters:
++	 *   folder			The folder without a trailing slash; must stay valid while the VM runs
++	 */
++	static void setRoot(const char* folder);
++
++	/*
++	 * Returns the folder given to setRoot and its length, or NULL.
++	 */
++	static const char* getRoot(UDATA* length);
++
++	/*
++	 * Returns the part of path below the root, or path itself if it is not below it.
++	 *
++	 * Parameters:
++	 *   path			The path to shorten
++	 *   pathLen		Its length; updated to the length of the result
++	 */
++	static const char* belowRoot(const char* path, U_16* pathLen);
++
++	/*
++	 * Tells whether this entry's path is relative to the root.
++	 */
++	bool isBelowRoot(void) const;
+ 	
+ private:
++	static const char* root;
++	static UDATA rootLen;
++
+ 	char* path;
+ 	UDATA hashValue;
+ 
+diff --git a/runtime/shared_common/ClasspathManagerImpl2.cpp b/runtime/shared_common/ClasspathManagerImpl2.cpp
+index 93d5979..ccafcd9 100644
+--- a/runtime/shared_common/ClasspathManagerImpl2.cpp
++++ b/runtime/shared_common/ClasspathManagerImpl2.cpp
+@@ -412,7 +412,13 @@ SH_ClasspathManagerImpl2::hasTimestampChanged(J9VMThread* currentThread, Classpa
+ 		} else if (header->_flags & CPM_ZIP_FORCE_CHECK_TIMESTAMP) {
+ 			header->_flags &= ~CPM_ZIP_FORCE_CHECK_TIMESTAMP;
+ 		}
+-		
++		/* Files below the root do not change while the VM runs. Until a jar is opened, each lookup would
++		 * otherwise ask the file system about every jar before it on the class path.
++		 */
++		if ((TIMESTAMP_UNCHANGED == newTS) && itemToCheck->isBelowRoot()) {
++			header->_flags |= CPM_ZIP_CHECKED_INIT_TIMESTAMP;
++		}
++
+ 		if ((newTS == TIMESTAMP_DOES_NOT_EXIST) || (newTS == TIMESTAMP_DISAPPEARED)) {
+ 			UDATA result = (newTS == TIMESTAMP_DISAPPEARED);		/* If resource was there and has gone, timestamp has changed */
+ 
+@@ -1393,8 +1399,8 @@ void
+ SH_ClasspathManagerImpl2::notifyClasspathEntryStateChange(J9VMThread* currentThread, const J9UTF8* path, UDATA newState)
+ {
+ 	CpLinkedListHdr* header;
+-	const char* pathChar = (const char*)J9UTF8_DATA(path);
+ 	U_16 pathLen = J9UTF8_LENGTH(path);
++	const char* pathChar = ClasspathEntryItem::belowRoot((const char*)J9UTF8_DATA(path), &pathLen);
+ 
+ 	Trc_SHR_CMI_notifyClasspathEntryStateChange_Entry(currentThread, pathLen, pathChar, newState);
+ 
+diff --git a/runtime/shared_common/TimestampManagerImpl.cpp b/runtime/shared_common/TimestampManagerImpl.cpp
+index 88018ae..dd7a875 100644
+--- a/runtime/shared_common/TimestampManagerImpl.cpp
++++ b/runtime/shared_common/TimestampManagerImpl.cpp
+@@ -85,7 +85,12 @@ SH_TimestampManagerImpl::localCheckTimeStamp(J9VMThread* currentThread, Classpat
+ 	if (!pathBufPtr) {
+ 		return TIMESTAMP_DOES_NOT_EXIST;
+ 	}
+-	current = j9file_lastmod(pathBufPtr);
++	if (cpei->isBelowRoot() && (PROTO_DIR != cpei->protocol)) {
++		/* Copying or installing the folder changes the dates of its files, so go by their sizes. */
++		current = j9file_length(pathBufPtr);
++	} else {
++		current = j9file_lastmod(pathBufPtr);
++	}
+ 	if (doFreeBuffer) {
+ 		j9mem_free_memory(pathBufPtr);
+ 	}
+diff --git a/runtime/shared_common/shrinit.cpp b/runtime/shared_common/shrinit.cpp
+index 21088d5..0a62cc7 100644
+--- a/runtime/shared_common/shrinit.cpp
++++ b/runtime/shared_common/shrinit.cpp
+@@ -3324,6 +3324,14 @@ j9shr_init(J9JavaVM *vm, UDATA loadFlags, UDATA* nonfatal)
+ 
+ 	Trc_SHR_INIT_j9shr_init_Entry(currentThread);
+ 
++	/* -Dj9shr.root=<folder>: the cache is valid for the same files wherever this folder is. */
++	{
++		const char* const rootOption = "-Dj9shr.root=";
++		IDATA argIndex = FIND_ARG_IN_VMARGS(STARTSWITH_MATCH, rootOption, NULL);
++
++		ClasspathEntryItem::setRoot((argIndex >= 0) ? (vm->vmArgsArray->actualVMArgs->options[argIndex].optionString + strlen(rootOption)) : NULL);
++	}
++
+ 	/* noTimestampChecks and checkURLTimestamps shouldn't coexist no matter what order
+ 	 * they are specified on the command line. Thus, checkURLTimestamps will be ignored if specified.
+ 	 */

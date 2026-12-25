@@ -9,7 +9,7 @@
 # iphoneos runtime for devices and the iphonesimulator one for the Simulator.
 #
 # An argument builds only one part: "vm" is everything built from runtime/ alone, "host" is the
-# Kotlin host and the bundled extension files. CI caches the two apart.
+# Kotlin host, the class cache and the bundled extension files (it needs what "vm" made). CI caches the two apart.
 set -euo pipefail
 cd "$(dirname "$0")"
 

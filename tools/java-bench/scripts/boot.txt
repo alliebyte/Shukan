@@ -1,0 +1,2 @@
+# Only the start: VM, host, one extension, one list.
+host-init	1	call	{"id":"b1","method":"host.init","args":{"dataDirectory":"@WORK@/data","persistentDirectory":"@WORK@/data","contractVersion":1}}

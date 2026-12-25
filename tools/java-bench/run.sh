@@ -10,7 +10,8 @@
 # Environment: BENCH_DEVICE (Simulator id, required for run), BENCH_RUNTIME (folder with
 # libopenj9-runtime.a, default build/ios-runtime-iphonesimulator), BENCH_SHARED (folder with jre/ and
 # host/, default build/ios-runtime), BENCH_NAME (output name of the program), BENCH_JAVA_OPTIONS
-# (extra VM options), BENCH_VERBOSE=1 (print answers).
+# (extra VM options), BENCH_VERBOSE=1 (print answers), BENCH_PROFILE=<file> (sample Java stacks into a
+# file for profile.py).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root="$PWD"
@@ -26,7 +27,8 @@ link() {
   local flags=()
   while read -r flag value; do flags+=("$flag"); [ -z "$value" ] || flags+=("$value"); done < "$runtime/link-flags.txt"
   xcrun clang -target arm64-apple-ios26.0-simulator -isysroot "$sdk" -O2 -fobjc-arc \
-    -I "$shared/include" -I app/Shukan tools/java-bench/bench.c app/Shukan/ShukanJava.c app/Shukan/Natives/*.c \
+    -I "$shared/include" -I "$PWD/vendor/openj9-openjdk-jdk17/build/macosx-aarch64-nojit/images/jdk/include" \
+    -I app/Shukan tools/java-bench/bench.c app/Shukan/ShukanJava.c app/Shukan/Natives/*.c \
     app/Shukan/Natives/*.m "$runtime/libopenj9-runtime.a" "${flags[@]}" -Wl,-export_dynamic \
     -framework CoreGraphics -framework CoreText -framework ImageIO -framework JavaScriptCore -framework Security \
     -o "$program"
@@ -60,10 +62,11 @@ XML
     trap 'rm -rf "$work"' EXIT
     sed -e "s|@FIXTURES@|$out/fixtures|g" -e "s|@OUT@|$out|g" -e "s|@WORK@|$work|g" -e "s|@ROOT@|$root|g" "$script" > "$work/script.txt"
     export SIMCTL_CHILD_BENCH_VERBOSE="${BENCH_VERBOSE:-}" SIMCTL_CHILD_OPENJ9_JAVA_OPTIONS="${BENCH_JAVA_OPTIONS:-}"
+    [ -z "${BENCH_PROFILE:-}" ] || export SIMCTL_CHILD_BENCH_PROFILE="$BENCH_PROFILE"
     [ -n "$SIMCTL_CHILD_BENCH_VERBOSE" ] || unset SIMCTL_CHILD_BENCH_VERBOSE
     [ -n "$SIMCTL_CHILD_OPENJ9_JAVA_OPTIONS" ] || unset SIMCTL_CHILD_OPENJ9_JAVA_OPTIONS
     xcrun simctl spawn "${BENCH_DEVICE:?set BENCH_DEVICE to a Simulator id}" "$program" \
       "$shared/jre" "$shared/host" "$out/unsigned.jar" "$work" "$work/script.txt"
     ;;
-  *) sed -n '2,16p' "$0"; exit 2 ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
 esac

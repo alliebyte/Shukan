@@ -146,6 +146,8 @@ static void *javaThread(void *unused)
 	struct timespec start;
 	int count = 0;
 	int optionTooLong = 0;
+	char classCache[1100];
+	int folderLength;
 	jint result;
 
 	clock_gettime(CLOCK_MONOTONIC, &start);
@@ -177,7 +179,16 @@ static void *javaThread(void *unused)
 		OPTION("-Dshukan.httpTransport=urlsession");
 	}
 	OPTION("-Xint");              /* interpreter only: there is no JIT on iOS */
-	OPTION("-Xshareclasses:none"); /* no class cache files */
+	/* The classes the app usually needs, already parsed (runtime/56-class-cache.sh). The VM only reads the
+	 * file. If it is missing or does not fit this VM, every class comes from the jars. */
+	folderLength = (int)(strrchr(request.javaHome, '/') - request.javaHome);
+	snprintf(classCache, sizeof(classCache), "%.*s/host/classes", folderLength, request.javaHome);
+	if (0 == access(classCache, R_OK)) {
+		OPTION("-Dj9shr.root=%.*s", folderLength, request.javaHome);
+		OPTION("-Xshareclasses:name=shukan,cacheDir=%s,readonly,nonfatal,silent", classCache);
+	} else {
+		OPTION("-Xshareclasses:none");
+	}
 	OPTION("-Xdump:none");         /* no core, heap or thread dump files */
 	OPTION("-Xrs");                /* leave signal handling to iOS where possible */
 	OPTION("-Xmx512m");

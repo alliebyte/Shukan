@@ -35,7 +35,7 @@ How to set up a macOS machine (Apple Silicon) to build and test 週刊 Shūkan.
 App and Simulator builds link static archives from `build/ios-runtime/` (device) and `build/ios-runtime-iphonesimulator/` (Simulator), both gitignored.
 
 - **Fresh checkout (first time):** Run `runtime/build-all.sh` (fetches ~1 GB of OpenJ9/OpenJDK/OMR sources into `vendor/` and builds both `iphoneos` and `iphonesimulator` runtimes; takes a while). To build only one SDK, pass `IOS_SDKS=iphoneos` or `IOS_SDKS=iphonesimulator`.
-- **Host-only changes:** If `build/ios-runtime/` already exists, run only `runtime/55-stage-host.sh` to rebuild and restage the Kotlin host jars.
+- **Host-only changes:** If `build/ios-runtime/` already exists, run only `runtime/55-stage-host.sh` to rebuild and restage the Kotlin host jars and their class cache.
 - **Pure Swift package or Kotlin host work:** `swift test` and `host/contract-tests.sh` (HotSpot) work without building `runtime/`.
 
 ## 4. Verify the Setup

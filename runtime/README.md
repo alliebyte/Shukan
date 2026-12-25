@@ -18,7 +18,8 @@ Run `runtime/build-all.sh` from the repo root (both SDKs; pass `IOS_SDKS=iphoneo
 | `40-link-ios-runtime.sh` | Merge into `build/ios-runtime[-iphonesimulator]/libopenj9-runtime.a` (~10 MB); fails on duplicate symbols |
 | `45-make-jre.sh` | `jlink` class library (`build/ios-runtime/jre/`, ~38 MB) |
 | `50-build-selftest.sh` | Build & run `tests/SelfTest.java` on Mac → `build/ios-runtime/selftest.jar` |
-| `55-stage-host.sh` | Build `../host` jars → `build/ios-runtime/host/` + `host-source.stamp` |
+| `55-stage-host.sh` | Build `../host` jars → `build/ios-runtime/host/` + `host-source.stamp`, then run step 56 |
+| `56-class-cache.sh` | Fill the class cache by running the host's offline tests on the Mac VM → `build/ios-runtime/host/classes/` (20 MB) + `class-cache.stamp` |
 | `60-fetch-bundled-extensions.sh` | Fetch pinned bundled extensions (`app/BundledExtensions.lock`) → `build/bundled-extensions/` |
 
 Steps 30/35 automatically relocate absolute paths if the checkout moved (`relocate_host_file` in `env.sh`).
@@ -31,10 +32,19 @@ App Store builds cannot ship loose dylibs, so the app links `libopenj9-runtime.a
 - **Runtime image path (`openj9/0003`):** `jvm.c` locates `<app>/jre/lib/default` on iOS.
 - **Self-test:** `tests/SelfTest.java` verifies VM + natives offline (loopback + temp dir only); extend it whenever changing VM/natives.
 
+## Class Cache
+
+The app bundles an OpenJ9 shared class cache: the classes that start-up, the host and extensions usually need, already parsed. The VM maps it read-only, so those classes cost no jar reading, unzipping or parsing, and their memory is clean file pages.
+
+- **Class path:** lookups are only fast while the app's class path equals the one the cache was made with (`JavaRuntime.swift` and step 56). `tests/Outside.java`, in `selftest.jar`, runs the tests from outside it.
+- **Moving:** paths below `-Dj9shr.root` (the app's folder) are stored relative to it, and files are compared by size once per launch.
+- **Read-only:** nothing on the device can add to it or change it. Extensions' own classes are never in it and still come from their verified jars.
+- **Optional:** without the file, or with one of another VM build, the VM loads every class from the jars.
+
 ## Patches (`patches/<tree>/*.patch`)
 
 Applied in order by every script; iOS-only patches are guarded with `TARGET_OS_IPHONE`:
 - `jdk/0001` extra no-JIT platforms; `0002` iOS `libjava`/`libnet` fixes; `0003` strip `statfs`/`statvfs` (privacy manifest).
 - `jdk/0004` AES, GHASH, SHA-1/2, MD5, RSA and P-256/P-384/X25519 inner loops as native methods (`natives/shukan_crypto.c`, which `env.sh` copies into `libjava`). HotSpot has intrinsics for the same methods; interpreted they were 50 to 400 times slower. Step 50 compares them with the unmodified JDK (`tests/CryptoCompare.java`).
-- `openj9/0001` Xcode 27 `.cfi` label order; `0002` skip JIT compiler dir; `0003` built-in VM libs & `<app>/jre`; `0004` no search for memory below 4 GB at start-up.
+- `openj9/0001` Xcode 27 `.cfi` label order; `0002` skip JIT compiler dir; `0003` built-in VM libs & `<app>/jre`; `0004` no search for memory below 4 GB at start-up; `0005` a class cache that may move with the app's folder.
 - `omr/0001` no core dumps; `0002` no `libproc.h`; `0003` `sys_icache_invalidate`; `0004` no JIT write-protect; `0005` built-in libs; `0006` strip `statfs`/`statvfs`.
