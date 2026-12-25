@@ -44,6 +44,7 @@ import SwiftData
 
     private let database: ModelContainer
     private var loaded: [LibraryStore.SeriesKey: Series] = [:]
+    private var hasAll = false
 
     init(database: ModelContainer) {
         self.database = database
@@ -60,29 +61,49 @@ import SwiftData
         let missing = Set(keys.filter { loaded[$0] == nil })
         guard !missing.isEmpty else { return }
         let urls = Set(missing.map(\.seriesURL))
-        // A long list costs more to match than reading every row.
-        let descriptor: FetchDescriptor<ChapterState> = if urls.count == 1, let url = urls.first {
-            FetchDescriptor(predicate: #Predicate { $0.seriesURL == url })
-        } else if urls.count <= 50 {
-            FetchDescriptor(predicate: #Predicate { urls.contains($0.seriesURL) })
+        if hasAll {
+            for key in missing { loaded[key] = Series() }
+        } else if urls.count == 1, let url = urls.first {
+            read(FetchDescriptor(predicate: #Predicate { $0.seriesURL == url }), for: missing)
+        } else if urls.count <= 500 {
+            read(FetchDescriptor(predicate: #Predicate { urls.contains($0.seriesURL) }), for: missing)
         } else {
-            FetchDescriptor()
+            // A long list costs more to match than reading every row.
+            loadAll()
+            for key in missing where loaded[key] == nil { loaded[key] = Series() }
         }
+    }
+
+    func loadAll() {
+        guard !hasAll else { return }
+        hasAll = read(FetchDescriptor(), for: nil)
+    }
+
+    @discardableResult
+    private func read(_ descriptor: FetchDescriptor<ChapterState>, for wanted: Set<LibraryStore.SeriesKey>?) -> Bool {
         // Its own context, so that the rows do not stay in memory.
-        guard let states = try? ModelContext(database).fetch(descriptor) else { return }
+        guard let states = try? ModelContext(database).fetch(descriptor) else { return false }
         var latest: [LibraryStore.SeriesKey: [String: (progress: ChapterProgress, at: Date)]] = [:]
+        // Unlike a property's own getter, this records nothing for the view whose body is reading.
+        let source = \ChapterState.sourceID, series = \ChapterState.seriesURL, chapter = \ChapterState.chapterURL
+        let read = \ChapterState.isRead, bookmarked = \ChapterState.isBookmarked
+        let page = \ChapterState.lastPage, count = \ChapterState.pageCount, updated = \ChapterState.updatedAt
         for state in states {
-            let key = LibraryStore.SeriesKey(sourceID: state.sourceID, seriesURL: state.seriesURL)
-            guard missing.contains(key) else { continue }
-            let url = state.chapterURL, updatedAt = state.updatedAt
+            let key = LibraryStore.SeriesKey(sourceID: state.getValue(forKey: source), seriesURL: state.getValue(forKey: series))
+            if let wanted, !wanted.contains(key) { continue }
+            let url = state.getValue(forKey: chapter), updatedAt = state.getValue(forKey: updated)
             if let existing = latest[key]?[url], existing.at >= updatedAt { continue }
-            latest[key, default: [:]][url] = (state.progress, updatedAt)
+            let progress = ChapterProgress(isRead: state.getValue(forKey: read),
+                                           isBookmarked: state.getValue(forKey: bookmarked),
+                                           lastPage: state.getValue(forKey: page), pageCount: state.getValue(forKey: count))
+            latest[key, default: [:]][url] = (progress, updatedAt)
         }
-        for key in missing {
+        for key in wanted ?? Set(latest.keys) where loaded[key] == nil {
             let series = Series()
             series.stored = latest[key]?.mapValues(\.progress) ?? [:]
             loaded[key] = series
         }
+        return true
     }
 
     /// Records saved changes.

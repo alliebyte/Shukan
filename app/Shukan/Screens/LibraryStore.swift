@@ -740,7 +740,7 @@ import SwiftUI
     func updateCandidates() -> [(entry: LibraryEntry, candidate: UpdateCandidate)] {
         let context = database.mainContext
         let entries = (try? context.fetch(FetchDescriptor<LibraryEntry>(sortBy: [SortDescriptor(\.added, order: .reverse)]))) ?? []
-        progress.load(entries.map(\.seriesKey))
+        progress.loadAll()
         let adultPackages = Set(extensions.installed.filter { $0.contentWarning.isAdult }.map(\.packageName))
 
         return entries.map { entry in
