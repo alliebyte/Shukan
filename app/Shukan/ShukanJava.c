@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 #define JAVA_THREAD_STACK_SIZE (16 * 1024 * 1024)
-#define MAX_OPTIONS 16
+#define MAX_OPTIONS 24
 #define MAX_OPTION_LENGTH 8192
 
 /// What the starting thread tells the caller. There is one VM per process, so one request.
@@ -192,6 +192,7 @@ static void *javaThread(void *unused)
 	OPTION("-Xdump:none");         /* no core, heap or thread dump files */
 	OPTION("-Xrs");                /* leave signal handling to iOS where possible */
 	OPTION("-Xmx512m");
+	OPTION("-Xgcthreads1");        /* more threads only cost memory and CPU time with heaps this small */
 #undef OPTION
 
 	arguments.version = JNI_VERSION_1_8;
