@@ -49,6 +49,31 @@ import Testing
         expectCurrent(0)
     }
 
+    @Test func aLongHistoryReadInPartsIsComplete() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = try LibraryStore(folder: folder).database
+        let context = ModelContext(database), day = Date(timeIntervalSince1970: 0)
+        for index in 0..<4100 {
+            // Every tenth chapter has an older row as well, which must lose.
+            for older in index % 10 == 0 ? [false, true] : [false] {
+                context.insert(ChapterState(sourceID: "test", seriesURL: "/\(index % 7)", chapterURL: "/\(index)",
+                                            progress: ChapterProgress(lastPage: older ? 1 : 2 + index % 5, pageCount: 40),
+                                            updatedAt: day.addingTimeInterval(older ? 0 : 60)))
+            }
+        }
+        try context.save()
+        let all = ReadingProgress(database: database), single = ReadingProgress(database: database)
+        all.loadAll()
+        var count = 0
+        for index in 0..<7 {
+            let key = LibraryStore.SeriesKey(sourceID: "test", seriesURL: "/\(index)")
+            #expect(all.series(key).chapters == single.series(key).chapters)
+            #expect(all.series(key).chapters.values.allSatisfy { $0.lastPage >= 2 })
+            count += all.series(key).chapters.count
+        }
+        #expect(count == 4100)
+    }
+
     @Test func pageTurnsLeaveViewsOfReadMarksAlone() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try LibraryStore(folder: folder)

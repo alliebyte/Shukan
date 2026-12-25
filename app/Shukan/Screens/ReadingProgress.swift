@@ -4,6 +4,7 @@ import Foundation
 import Observation
 import ShukanBridge
 import SwiftData
+import Synchronization
 
 /// Reading progress by series. Each series is read from the store when a screen first needs it, then
 /// kept current by `LibraryStore`'s writes, the only ones to `ChapterState`. Screens showing many
@@ -76,14 +77,45 @@ import SwiftData
 
     func loadAll() {
         guard !hasAll else { return }
-        hasAll = read(FetchDescriptor(), for: nil)
+        // Every row of a long history takes a moment: read it in parts, each on its own core.
+        let count = (try? ModelContext(database).fetchCount(FetchDescriptor<ChapterState>())) ?? 0
+        let parts = count > 4000 ? min(4, ProcessInfo.processInfo.activeProcessorCount) : 1
+        guard parts > 1 else {
+            hasAll = read(FetchDescriptor(), for: nil)
+            return
+        }
+        let size = (count + parts - 1) / parts
+        let found = Mutex<[Rows]>([])
+        // Nothing is written meanwhile: only the main thread writes these rows, and it waits here.
+        DispatchQueue.concurrentPerform(iterations: parts) { [database] part in
+            var descriptor = FetchDescriptor<ChapterState>(sortBy: [SortDescriptor(\.uuid)])
+            descriptor.fetchOffset = part * size
+            descriptor.fetchLimit = size
+            if let rows = Self.rows(descriptor, of: nil, in: database) { found.withLock { $0.append(rows) } }
+        }
+        let all = found.withLock { $0 }
+        guard all.count == parts, var latest = all.first else { return }
+        for rows in all.dropFirst() {
+            latest.merge(rows) { $0.merging($1) { $0.at >= $1.at ? $0 : $1 } }
+        }
+        keep(latest, for: Set(latest.keys))
+        hasAll = true
     }
 
     @discardableResult
     private func read(_ descriptor: FetchDescriptor<ChapterState>, for wanted: Set<LibraryStore.SeriesKey>?) -> Bool {
+        guard let latest = Self.rows(descriptor, of: wanted, in: database) else { return false }
+        keep(latest, for: wanted ?? Set(latest.keys))
+        return true
+    }
+
+    private typealias Rows = [LibraryStore.SeriesKey: [String: (progress: ChapterProgress, at: Date)]]
+
+    nonisolated private static func rows(_ descriptor: FetchDescriptor<ChapterState>, of wanted: Set<LibraryStore.SeriesKey>?,
+                                         in database: ModelContainer) -> Rows? {
         // Its own context, so that the rows do not stay in memory.
-        guard let states = try? ModelContext(database).fetch(descriptor) else { return false }
-        var latest: [LibraryStore.SeriesKey: [String: (progress: ChapterProgress, at: Date)]] = [:]
+        guard let states = try? ModelContext(database).fetch(descriptor) else { return nil }
+        var latest: Rows = [:]
         // Unlike a property's own getter, this records nothing for the view whose body is reading.
         let source = \ChapterState.sourceID, series = \ChapterState.seriesURL, chapter = \ChapterState.chapterURL
         let read = \ChapterState.isRead, bookmarked = \ChapterState.isBookmarked
@@ -98,12 +130,15 @@ import SwiftData
                                            lastPage: state.getValue(forKey: page), pageCount: state.getValue(forKey: count))
             latest[key, default: [:]][url] = (progress, updatedAt)
         }
-        for key in wanted ?? Set(latest.keys) where loaded[key] == nil {
+        return latest
+    }
+
+    private func keep(_ latest: Rows, for keys: Set<LibraryStore.SeriesKey>) {
+        for key in keys where loaded[key] == nil {
             let series = Series()
             series.stored = latest[key]?.mapValues(\.progress) ?? [:]
             loaded[key] = series
         }
-        return true
     }
 
     /// Records saved changes.
