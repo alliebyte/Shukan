@@ -45,8 +45,9 @@ enum {
 	FORMAT_PNG = 1,
 };
 
-/* Images larger than this many pixels are refused (the int array alone would be 1 GB). */
-#define MAX_PIXELS (256 * 1024 * 1024)
+/* Images larger than this many pixels are refused. The int array alone is then 256 MB, half of the
+ * VM's heap (-Xmx512m in ShukanJava.c), which leaves room for the one copy a descrambler makes. */
+#define MAX_PIXELS (64 * 1024 * 1024)
 
 static int typeOf(CGImageSourceRef source)
 {
@@ -253,16 +254,17 @@ static jintArray decodeImage(JNIEnv *env, jclass unused, jbyteArray data, jint o
 	if ((width == 0) || (height == 0) || (width > INT_MAX) || (height > INT_MAX)) {
 		goto done;
 	}
-	if (sampleSize > 1) {
-		width = (width / (size_t)sampleSize > 0) ? width / (size_t)sampleSize : 1;
-		height = (height / (size_t)sampleSize > 0) ? height / (size_t)sampleSize : 1;
-	}
+	/* Before sampling: ImageIO may unpack the whole image even to draw it smaller. */
 	if (width * height > MAX_PIXELS) {
 		jclass failure = (*env)->FindClass(env, "java/lang/OutOfMemoryError");
 		if (NULL != failure) {
 			(*env)->ThrowNew(env, failure, "image too large to decode");
 		}
 		goto done;
+	}
+	if (sampleSize > 1) {
+		width = (width / (size_t)sampleSize > 0) ? width / (size_t)sampleSize : 1;
+		height = (height / (size_t)sampleSize > 0) ? height / (size_t)sampleSize : 1;
 	}
 	{
 		jintArray array = (*env)->NewIntArray(env, (jsize)(width * height));

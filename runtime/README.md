@@ -10,7 +10,7 @@ Run `runtime/build-all.sh` from the repo root (both SDKs; pass `IOS_SDKS=iphoneo
 
 | Script | Purpose & Output |
 |---|---|
-| `10-fetch-sources.sh` | Shallow-clone JDK 17, OpenJ9, OMR (~1 GB) → `vendor/` |
+| `10-fetch-sources.sh` | Shallow-clone JDK 17, OpenJ9, OMR (~1 GB) → `vendor/`; fails unless each is at its commit in `sources.lock` |
 | `20-build-host.sh` | Apply `patches/` and build macOS arm64 no-JIT host JDK |
 | `25-host-static-libs.sh` | Build host JDK static native libs and log compile commands |
 | `30-cross-ios-vm.sh` | Cross-compile VM components (`IOS_SDK`) → `build/ios-vm-<sdk>/` |

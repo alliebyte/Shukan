@@ -38,6 +38,8 @@ struct ShukanApp: App {
                         await updater.refreshOnOpenIfDue()
                     }
                     .task { await library.downloads.watchNetwork() }
+                    // A file opens in the window already there, not in a new one beside an open import.
+                    .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
                     .onOpenURL { url in
                         guard url.isFileURL else { return }
                         library.incomingFiles.append(url)

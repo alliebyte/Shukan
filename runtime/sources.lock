@@ -1,0 +1,5 @@
+# The commit of each source tree 10-fetch-sources.sh accepts, for OPENJ9_TAG in env.sh.
+# When moving to another release, look the new commits up at each project and update all three.
+5c3a14b18275414ca3968c77c61d95a37c9e697b  openj9-openjdk-jdk17
+a1daf225f5cb0ccfb5d7309014701570435a94c4  openj9-openjdk-jdk17/openj9
+ebd02d9129dc06fa67a6f885f99a3926aa869154  openj9-openjdk-jdk17/omr

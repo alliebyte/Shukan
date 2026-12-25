@@ -246,6 +246,17 @@ private fun graphics() {
     check("inSampleSize 2 halves the size and inMutable gives a mutable bitmap", half.width == 32 && half.height == 24 && half.isMutable)
     check("bytes that are not an image decode to null", BitmapFactory.decodeByteArray(ByteArray(100) { it.toByte() }, 0, 100) == null && BitmapFactory.decodeStream(ByteArray(0).inputStream()) == null)
 
+    // A small file that declares 16000 x 16000 pixels is refused before they are allocated.
+    val filler = Random(6)
+    val huge = handMadePng(200, 200, grey = true) { _, _ -> filler.nextInt(256) } // ImageIO wants a file of some size
+    ByteBuffer.wrap(huge).putInt(16, 16_000).putInt(20, 16_000).putInt(29, CRC32().also { it.update(huge, 12, 17) }.value.toInt())
+    for (sample in listOf(1, 4)) {
+        checkThrows("an image with too many pixels is refused (inSampleSize $sample)", OutOfMemoryError::class.java) {
+            BitmapFactory.decodeByteArray(huge, 0, huge.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        }
+    }
+    check("its size can still be read", BitmapFactory.decodeByteArray(huge, 0, huge.size, bounds) == null && bounds.outWidth == 16_000 && bounds.outHeight == 16_000)
+
     // Alpha through PNG.
     val translucent = Bitmap.createBitmap(intArrayOf(0x00000000, 0xFF336699.toInt(), 0x80FF0000.toInt()), 3, 1, Bitmap.Config.ARGB_8888)
     val back = decode(png(translucent))

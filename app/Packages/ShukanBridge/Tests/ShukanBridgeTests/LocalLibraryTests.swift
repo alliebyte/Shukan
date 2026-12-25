@@ -106,6 +106,31 @@ struct ZipArchiveTests {
         #expect(!FileManager.default.fileExists(atPath: output.path))
     }
 
+    /// The largest page allowed opens; one byte more is refused, whether the archive says so or not.
+    @Test func refusesAnEntryTooLargeForAPage() throws {
+        let scratch = try Scratch()
+        let output = scratch.url.appending(path: "out")
+        let limit = ZipArchive.maxEntrySize
+        let largest = try ZipArchive(url: scratch.zip("a.zip", ["1.png": Data(count: limit)], options: ["-1"]))
+        try largest.extract(try #require(largest.entries.first), to: output)
+        #expect(try output.resourceValues(forKeys: [.fileSizeKey]).fileSize == limit)
+        try FileManager.default.removeItem(at: output)
+
+        let file = try scratch.zip("b.zip", ["1.png": Data(count: limit + 1)], options: ["-1"])
+        let honest = try ZipArchive(url: file)
+        #expect(throws: ZipArchive.Failure.damaged) { try honest.extract(try #require(honest.entries.first), to: output) }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+
+        var data = try Data(contentsOf: file)
+        let listing = try #require(data.range(of: Data([0x50, 0x4b, 0x01, 0x02]), options: .backwards)).lowerBound
+        data.replaceSubrange((listing + 24)..<(listing + 28), with: [0, 0, 1, 0])
+        try data.write(to: file)
+        let lying = try ZipArchive(url: file)
+        #expect(lying.entries.first?.size == 65_536)
+        #expect(throws: ZipArchive.Failure.damaged) { try lying.extract(try #require(lying.entries.first), to: output) }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+
     /// No byte of a small archive, changed on its own, may crash the reader.
     @Test func survivesEveryFlippedByte() throws {
         let scratch = try Scratch()

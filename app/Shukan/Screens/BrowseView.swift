@@ -133,8 +133,9 @@ struct BrowseView: View {
             sync()
         }
         .onChange(of: library.incomingFiles, initial: true) { _, files in
-            // Local Files takes them once it is on screen.
-            guard !files.isEmpty else { return }
+            // Local Files takes them once it is on screen. During an import it already is, and
+            // going there again would close the import's sheet.
+            guard !files.isEmpty, library.importing == nil else { return }
             showingExtensions = false
             showingLanguages = false
             path = NavigationPath([LocalFilesRoute()])

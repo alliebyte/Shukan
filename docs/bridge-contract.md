@@ -395,6 +395,8 @@ Mihon does.
   to `destination + ".tmp"` and renames it on success, creating folders as needed, so a half-written
   file is never mistaken for an image. Bytes inside JSON would need base64 (a third larger) and extra
   string copies in an interpreter that hashes at about 8 MB/s.
+- A body over 128 MB is refused as `network` (`kind: "other"`): before reading when the server
+  announces its length, otherwise as soon as it passes the limit. No file is left behind.
 - The file is fetched **through the extension's own HTTP client** with its headers and interceptors,
   because some sources un-scramble images in an interceptor. This is the page-image decision of
   2026-10-08 (Java first, behind an interface).
