@@ -29,6 +29,7 @@ MODULES="java.base,java.xml,java.logging,java.sql,java.naming,jdk.unsupported,ja
 rm -rf "$OUT"
 # -Xdump:system:none: a crash of the JIT-less host VM would otherwise write a multi-GB core file.
 "$JLINK" -J-Xdump:system:none --add-modules "$MODULES" \
+  "--generate-jli-classes=@$RUNTIME_DIR/method-handle-shapes.txt" \
   --strip-debug --no-header-files --no-man-pages --output "$OUT"
 
 # macOS-only leftovers. They move to mac-jre/, from which 56-class-cache.sh makes this image run on the

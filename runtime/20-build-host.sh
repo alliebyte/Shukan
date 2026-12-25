@@ -33,6 +33,12 @@ if [ ! -f "$OUT/spec.gmk" ]; then
     --disable-warnings-as-errors-openj9) 2>&1 | tee "$LOG_DIR/host-configure.log"
 fi
 
+# make does not notice that this source file now comes from elsewhere (openj9 patch 0009).
+old_plugin=jdk/tools/jlink/internal/plugins/GenerateJLIClassesPlugin
+if [ -f "$OUT/support/j9jcl/jdk.jlink/share/classes/$old_plugin.java" ]; then
+  rm -rf "$OUT/support/j9jcl/jdk.jlink" "$OUT/jdk/modules/jdk.jlink"
+fi
+
 (cd "$JDK_SRC" && "$GMAKE" CONF="$CONF" JOBS="$JOBS" "${NOJIT_MAKE_ARGS[@]}" \
   images) 2>&1 | tee "$LOG_DIR/host-build.log"
 

@@ -42,6 +42,7 @@ train() {
   local name="$1"
   shift
   "$APP/jre/bin/java" -Xint -Xdump:none -Xmx512m "-Dj9shr.root=$APP" \
+    -Djava.lang.invoke.MethodHandle.TRACE_RESOLVE=true \
     "-Xshareclasses:name=shukan,cacheDir=$WORK/caches" -Xscmx"$CACHE_SIZE" \
     -Dshukan.natives="$(value NATIVES)" -cp "$CLASS_PATH" Outside "$TESTS" "$@" > "$WORK/logs/$name.log" 2>&1 \
     || { echo "class cache: $name failed" >&2; tail -30 "$WORK/logs/$name.log" >&2; exit 1; }
@@ -49,6 +50,12 @@ train() {
 train contract shukan.host.contract.RunnerKt "$(value JAR)" "$(value FIXTURES)"
 train shims shukan.host.shims.ShimTestsKt
 train rest shukan.host.cache.ClassCacheTrainingKt "$APP/host" "$ROOT_DIR/host/src/testExtension/test-signing.p12"
+
+# Method handle classes that jlink could have made (45-make-jre.sh).
+sed -nE 's/^(\[[A-Z]*_RESOLVE\] .*) \((fail|generated)\)$/\1/p' "$WORK"/logs/*.log | LC_ALL=C sort -u \
+  | grep -vxFf "$RUNTIME_DIR/method-handle-shapes.txt" > "$WORK/new-shapes.txt" || true
+[ ! -s "$WORK/new-shapes.txt" ] \
+  || echo "note: $(wc -l < "$WORK/new-shapes.txt" | tr -d ' ') lines for runtime/method-handle-shapes.txt are in $WORK/new-shapes.txt"
 
 # A full cache would silently lack classes.
 stats="$("$APP/jre/bin/java" -Xdump:none "-Xshareclasses:name=shukan,cacheDir=$WORK/caches,printStats" 2>&1 || true)"
