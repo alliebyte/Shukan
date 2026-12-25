@@ -29,8 +29,11 @@ echo "== running it on the Mac"
 
 echo "== comparing its cryptography with the unmodified JDK's"
 CRYPTO="$BUILD_DIR/crypto-compare"
-EXPORTS=(--add-exports java.base/sun.security.util.math=ALL-UNNAMED
-         --add-exports java.base/sun.security.util.math.intpoly=ALL-UNNAMED)
+EXPORTS=(--add-modules jdk.crypto.ec
+         --add-exports java.base/sun.security.util.math=ALL-UNNAMED
+         --add-exports java.base/sun.security.util.math.intpoly=ALL-UNNAMED
+         --add-exports jdk.crypto.ec/sun.security.ec=ALL-UNNAMED
+         --add-exports jdk.crypto.ec/sun.security.ec.point=ALL-UNNAMED)
 rm -rf "$CRYPTO"
 mkdir -p "$CRYPTO"
 "$BOOT_JDK/bin/javac" -Xlint:all "${EXPORTS[@]}" -d "$CRYPTO" "$RUNTIME_DIR/tests/CryptoCompare.java"

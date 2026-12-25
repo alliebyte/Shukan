@@ -4,12 +4,12 @@
 //  Shukan
 //
 //  The inner loops of java.base's cryptography in native code: AES (ECB, CBC, CTR), GHASH, SHA-1,
-//  SHA-2, MD5, the BigInteger products behind RSA, and the field products behind P-256, P-384 and
-//  X25519. On a VM with a JIT, HotSpot replaces the same methods with intrinsics; here everything is
+//  SHA-2, MD5, the BigInteger products behind RSA, and the field products and point multiplications of
+//  P-256, P-384 and X25519. On a VM with a JIT, HotSpot replaces the same methods with intrinsics; here everything is
 //  interpreted, which made each of these loops 50 to 1000 times slower than the processor needs.
 //
 //  runtime/env.sh copies this file into the JDK's libjava before it is built, and
-//  runtime/patches/jdk/0004 declares the methods. The Java callers keep all of their argument checks,
+//  runtime/patches/jdk/0004 and 0008 declare the methods. The Java callers keep all of their argument checks,
 //  as they do for the intrinsics, so nothing is checked again here. The AES and hash code uses the
 //  ARMv8 cryptography instructions, which every 64-bit iPhone and Apple-silicon Mac has; they run in
 //  constant time, unlike the table lookups they replace. The field products have no branches or table
@@ -763,3 +763,390 @@ Java_sun_security_util_math_intpoly_##name##_square(JNIEnv *env, jobject self, j
 FIELD(IntegerPolynomialP256, fieldP256)
 FIELD(IntegerPolynomialP384, fieldP384)
 FIELD(IntegerPolynomial25519, field25519)
+
+/* ---- Elliptic-curve points -------------------------------------------------------------------- */
+
+/* The scalar multiplications behind ECDSA, ECDH and X25519, whole: ECOperations.multiply for P-256 and
+ * P-384 and XECOperations.pointMultiply for X25519, with the same formulas in the same order. Sums are not
+ * reduced, so each reduce() stands where the Java code has setReduced(). Like there, nothing branches on or
+ * looks up memory by the scalar. */
+
+typedef struct { int64_t limb[MAX_LIMBS]; } Element;
+typedef struct { Element x, y, z; } Point;
+
+#define PRODUCT(name, field) \
+static __attribute__((noinline)) void name(Element *r, const Element *a, const Element *b) \
+{ \
+	multiplyField(&field, a->limb, b->limb, r->limb); \
+}
+
+PRODUCT(multiplyP256, fieldP256)
+PRODUCT(multiplyP384, fieldP384)
+PRODUCT(multiply25519, field25519)
+
+INLINE void multiply(const Field *f, Element *r, const Element *a, const Element *b)
+{
+	if (f == &fieldP256) multiplyP256(r, a, b);
+	else if (f == &fieldP384) multiplyP384(r, a, b);
+	else multiply25519(r, a, b);
+}
+
+INLINE void add(const Field *f, Element *r, const Element *a, const Element *b)
+{
+	for (int i = 0; i < f->limbs; i++) r->limb[i] = a->limb[i] + b->limb[i];
+}
+
+INLINE void subtract(const Field *f, Element *r, const Element *a, const Element *b)
+{
+	for (int i = 0; i < f->limbs; i++) r->limb[i] = a->limb[i] - b->limb[i];
+}
+
+INLINE void reduce(const Field *f, Element *a)
+{
+	int64_t c[MAX_LIMBS + 1] = { 0 };
+	int n = f->limbs;
+
+	memcpy(c, a->limb, (size_t)n * sizeof(*c));
+	carryLimb(c, n - 2, f->bits);
+	carryLimb(c, n - 1, f->bits);
+	reduceLimb(f, c, n);
+	for (int i = 0; i < n - 1; i++) carryLimb(c, i, f->bits);
+	memcpy(a->limb, c, (size_t)n * sizeof(*c));
+}
+
+INLINE void scale(const Field *f, Element *r, const Element *a, int factor)
+{
+	for (int i = 0; i < f->limbs; i++) r->limb[i] = a->limb[i] * factor;
+	reduce(f, r);
+}
+
+#define MUL(r, a, b) multiply(f, &(r), &(a), &(b))
+#define ADD(r, a, b) add(f, &(r), &(a), &(b))
+#define SUB(r, a, b) subtract(f, &(r), &(a), &(b))
+#define TIMES(r, a, k) scale(f, &(r), &(a), (k))
+#define REDUCE(r) reduce(f, &(r))
+
+/// ECOperations.setDouble
+INLINE void doublePoint(const Field *f, const Element *b, Point *p)
+{
+	Element t0, t1, t2, t3, t4;
+
+	MUL(t0, p->x, p->x);
+	MUL(t1, p->y, p->y);
+	MUL(t2, p->z, p->z);
+	MUL(t3, p->x, p->y);
+	MUL(t4, p->y, p->z);
+
+	ADD(t3, t3, t3);
+	MUL(p->z, p->z, p->x);
+	TIMES(p->z, p->z, 2);
+
+	MUL(p->y, t2, *b);
+	SUB(p->y, p->y, p->z);
+
+	TIMES(p->x, p->y, 2);
+	ADD(p->y, p->y, p->x);
+	REDUCE(p->y);
+	SUB(p->x, t1, p->y);
+
+	ADD(p->y, p->y, t1);
+	MUL(p->y, p->y, p->x);
+	MUL(p->x, p->x, t3);
+
+	TIMES(t3, t2, 2);
+	ADD(t2, t2, t3);
+	MUL(p->z, p->z, *b);
+
+	REDUCE(t2);
+	SUB(p->z, p->z, t2);
+	SUB(p->z, p->z, t0);
+	TIMES(t3, p->z, 2);
+	REDUCE(p->z);
+	ADD(p->z, p->z, t3);
+	TIMES(t0, t0, 3);
+
+	SUB(t0, t0, t2);
+	MUL(t0, t0, p->z);
+	ADD(p->y, p->y, t0);
+
+	ADD(t4, t4, t4);
+	MUL(p->z, p->z, t4);
+
+	SUB(p->x, p->x, p->z);
+	MUL(p->z, t4, t1);
+	TIMES(p->z, p->z, 4);
+}
+
+/// ECOperations.setSum with an affine point
+INLINE void addAffine(const Field *f, const Element *b, Point *p, const Element *x2, const Element *y2)
+{
+	Element t0, t1, t2, t3, t4;
+
+	MUL(t0, p->x, *x2);
+	MUL(t1, p->y, *y2);
+	ADD(t3, *x2, *y2);
+	ADD(t4, p->x, p->y);
+	REDUCE(p->x);
+	MUL(t3, t3, t4);
+	ADD(t4, t0, t1);
+
+	SUB(t3, t3, t4);
+	MUL(t4, *y2, p->z);
+	ADD(t4, t4, p->y);
+
+	MUL(p->y, *x2, p->z);
+	ADD(p->y, p->y, p->x);
+	t2 = p->z;
+	MUL(p->z, p->z, *b);
+
+	SUB(p->x, p->y, p->z);
+	REDUCE(p->x);
+	TIMES(p->z, p->x, 2);
+	ADD(p->x, p->x, p->z);
+
+	SUB(p->z, t1, p->x);
+	ADD(p->x, p->x, t1);
+	MUL(p->y, p->y, *b);
+
+	TIMES(t1, t2, 2);
+	ADD(t2, t2, t1);
+	REDUCE(t2);
+	SUB(p->y, p->y, t2);
+
+	SUB(p->y, p->y, t0);
+	REDUCE(p->y);
+	TIMES(t1, p->y, 2);
+	ADD(p->y, p->y, t1);
+
+	TIMES(t1, t0, 2);
+	ADD(t0, t0, t1);
+	SUB(t0, t0, t2);
+
+	MUL(t1, t4, p->y);
+	MUL(t2, t0, p->y);
+	MUL(p->y, p->x, p->z);
+
+	ADD(p->y, p->y, t2);
+	MUL(p->x, p->x, t3);
+	SUB(p->x, p->x, t1);
+
+	MUL(p->z, p->z, t4);
+	MUL(t1, t3, t0);
+	ADD(p->z, p->z, t1);
+}
+
+/// ECOperations.setSum with a projective point
+INLINE void addPoint(const Field *f, const Element *b, Point *p, const Point *p2)
+{
+	Element t0, t1, t2, t3, t4;
+
+	MUL(t0, p->x, p2->x);
+	MUL(t1, p->y, p2->y);
+	MUL(t2, p->z, p2->z);
+
+	ADD(t3, p->x, p->y);
+	ADD(t4, p2->x, p2->y);
+	MUL(t3, t3, t4);
+
+	ADD(t4, t0, t1);
+	SUB(t3, t3, t4);
+	ADD(t4, p->y, p->z);
+
+	ADD(p->y, p2->y, p2->z);
+	MUL(t4, t4, p->y);
+	ADD(p->y, t1, t2);
+
+	SUB(t4, t4, p->y);
+	ADD(p->x, p->x, p->z);
+	ADD(p->y, p2->x, p2->z);
+
+	MUL(p->x, p->x, p->y);
+	ADD(p->y, t0, t2);
+	SUB(p->y, p->x, p->y);
+	REDUCE(p->y);
+
+	MUL(p->z, t2, *b);
+	SUB(p->x, p->y, p->z);
+	TIMES(p->z, p->x, 2);
+
+	ADD(p->x, p->x, p->z);
+	REDUCE(p->x);
+	SUB(p->z, t1, p->x);
+	ADD(p->x, p->x, t1);
+
+	MUL(p->y, p->y, *b);
+	ADD(t1, t2, t2);
+	ADD(t2, t2, t1);
+	REDUCE(t2);
+
+	SUB(p->y, p->y, t2);
+	SUB(p->y, p->y, t0);
+	REDUCE(p->y);
+	ADD(t1, p->y, p->y);
+
+	ADD(p->y, p->y, t1);
+	TIMES(t1, t0, 2);
+	ADD(t0, t0, t1);
+
+	SUB(t0, t0, t2);
+	MUL(t1, t4, p->y);
+	MUL(t2, t0, p->y);
+
+	MUL(p->y, p->x, p->z);
+	ADD(p->y, p->y, t2);
+	MUL(p->x, p->x, t3);
+
+	SUB(p->x, p->x, t1);
+	MUL(p->z, p->z, t4);
+	MUL(t1, t3, t0);
+	ADD(p->z, p->z, t1);
+}
+
+/// result = multiples[index], reading all of them
+INLINE void lookUp(const Field *f, Point *result, const Point *multiples, unsigned index)
+{
+	memset(result, 0, sizeof(*result));
+	for (unsigned i = 0; i < 16; i++) {
+		int64_t mask = ((int64_t)(i ^ index) - 1) >> 63;
+
+		for (int j = 0; j < f->limbs; j++) {
+			result->x.limb[j] |= multiples[i].x.limb[j] & mask;
+			result->y.limb[j] |= multiples[i].y.limb[j] & mask;
+			result->z.limb[j] |= multiples[i].z.limb[j] & mask;
+		}
+	}
+}
+
+/// ECOperations.multiply: four bits of the scalar (least significant byte first) at a time
+INLINE void multiplyPoint(const Field *f, const Element *b, const Element *x, const Element *y,
+                          const uint8_t *scalar, int length, Point *result)
+{
+	Point multiples[16], found;
+
+	memset(multiples, 0, 2 * sizeof(*multiples));
+	multiples[0].y.limb[0] = 1;
+	multiples[1].x = *x;
+	multiples[1].y = *y;
+	multiples[1].z.limb[0] = 1;
+	for (int i = 2; i < 16; i++) {
+		multiples[i] = multiples[i - 1];
+		addAffine(f, b, &multiples[i], x, y);
+	}
+	*result = multiples[0];
+	for (int i = (2 * length) - 1; i >= 0; i--) {
+		for (int j = 0; j < 4; j++) doublePoint(f, b, result);
+		lookUp(f, &found, multiples, (scalar[i / 2] >> (4 * (i % 2))) & 15u);
+		addPoint(f, b, result, &found);
+	}
+	reduce(f, &result->x);
+	reduce(f, &result->y);
+	reduce(f, &result->z);
+	wipe(multiples, sizeof(multiples));
+	wipe(&found, sizeof(found));
+}
+
+#define CURVE(name, field) \
+static __attribute__((noinline)) void name(const Element *b, const Element *x, const Element *y, \
+                                           const uint8_t *scalar, int length, Point *result) \
+{ \
+	multiplyPoint(&field, b, x, y, scalar, length, result); \
+}
+
+CURVE(multiplyPointP256, fieldP256)
+CURVE(multiplyPointP384, fieldP384)
+
+#define MAX_SCALAR 64
+
+/// void multiplyPoint(int size, long[] b, long[] x, long[] y, byte[] scalar, long[] rx, long[] ry, long[] rz)
+/// for the curve over the prime with `size` bits; the caller checks that the scalar has at most 64 bytes.
+JNIEXPORT void JNICALL
+Java_sun_security_util_math_intpoly_IntegerPolynomial_multiplyPoint(JNIEnv *env, jclass type, jint size, jlongArray b,
+	jlongArray x, jlongArray y, jbyteArray scalar, jlongArray rx, jlongArray ry, jlongArray rz)
+{
+	const Field *f = (256 == size) ? &fieldP256 : &fieldP384;
+	jsize length = (*env)->GetArrayLength(env, scalar);
+	uint8_t bytes[MAX_SCALAR];
+	Element eb, ex, ey;
+	Point result;
+
+	(void)type;
+	(*env)->GetLongArrayRegion(env, b, 0, f->limbs, (jlong *)eb.limb);
+	(*env)->GetLongArrayRegion(env, x, 0, f->limbs, (jlong *)ex.limb);
+	(*env)->GetLongArrayRegion(env, y, 0, f->limbs, (jlong *)ey.limb);
+	(*env)->GetByteArrayRegion(env, scalar, 0, length, (jbyte *)bytes);
+	if ((*env)->ExceptionCheck(env)) return;
+	if (f == &fieldP256) multiplyPointP256(&eb, &ex, &ey, bytes, length, &result);
+	else multiplyPointP384(&eb, &ex, &ey, bytes, length, &result);
+	(*env)->SetLongArrayRegion(env, rx, 0, f->limbs, (const jlong *)result.x.limb);
+	(*env)->SetLongArrayRegion(env, ry, 0, f->limbs, (const jlong *)result.y.limb);
+	(*env)->SetLongArrayRegion(env, rz, 0, f->limbs, (const jlong *)result.z.limb);
+	wipe(bytes, sizeof(bytes));
+	wipe(&result, sizeof(result));
+}
+
+INLINE void swapElements(const Field *f, int64_t mask, Element *a, Element *b)
+{
+	for (int i = 0; i < f->limbs; i++) {
+		int64_t changed = mask & (a->limb[i] ^ b->limb[i]);
+		a->limb[i] ^= changed;
+		b->limb[i] ^= changed;
+	}
+}
+
+/// void multiplyX25519(byte[] k, long[] u, long[] result): the ladder of RFC 7748, for a scalar of 32 bytes
+JNIEXPORT void JNICALL
+Java_sun_security_util_math_intpoly_IntegerPolynomial_multiplyX25519(JNIEnv *env, jclass type, jbyteArray k,
+	jlongArray u, jlongArray result)
+{
+	const Field *f = &field25519;
+	uint8_t bytes[32];
+	struct { Element x1, x2, z2, x3, z3, a, da, e, scaled; } s;
+	int64_t swap = 0;
+
+	(void)type;
+	memset(&s, 0, sizeof(s));
+	(*env)->GetByteArrayRegion(env, k, 0, 32, (jbyte *)bytes);
+	(*env)->GetLongArrayRegion(env, u, 0, f->limbs, (jlong *)s.x1.limb);
+	if ((*env)->ExceptionCheck(env)) return;
+	s.x2.limb[0] = 1;
+	s.x3 = s.x1;
+	s.z3.limb[0] = 1;
+	for (int t = 254; t >= 0; t--) {
+		int64_t bit = (bytes[t / 8] >> (t % 8)) & 1;
+
+		swapElements(f, -(swap ^ bit), &s.x2, &s.x3);
+		swapElements(f, -(swap ^ bit), &s.z2, &s.z3);
+		swap = bit;
+
+		ADD(s.a, s.x2, s.z2);
+		SUB(s.da, s.x3, s.z3);
+		MUL(s.da, s.da, s.a);
+		MUL(s.a, s.a, s.a);        /* AA */
+		SUB(s.x2, s.x2, s.z2);     /* B */
+		ADD(s.x3, s.x3, s.z3);
+		MUL(s.x3, s.x3, s.x2);     /* CB */
+		MUL(s.x2, s.x2, s.x2);     /* BB */
+		SUB(s.e, s.a, s.x2);
+		TIMES(s.scaled, s.e, 121665);
+		MUL(s.x2, s.x2, s.a);
+		ADD(s.z2, s.a, s.scaled);
+		MUL(s.z2, s.z2, s.e);
+		SUB(s.z3, s.da, s.x3);
+		MUL(s.z3, s.z3, s.z3);
+		MUL(s.z3, s.z3, s.x1);
+		ADD(s.x3, s.x3, s.da);
+		MUL(s.x3, s.x3, s.x3);
+	}
+	swapElements(f, -swap, &s.x2, &s.x3);
+	swapElements(f, -swap, &s.z2, &s.z3);
+	/* x2 / z2: z2^(p - 2), where p - 2 = 2^255 - 21 has every bit set but the third and the fifth. */
+	s.a = s.z2;
+	for (int i = 253; i >= 0; i--) {
+		MUL(s.a, s.a, s.a);
+		if ((2 != i) && (4 != i)) MUL(s.a, s.a, s.z2);
+	}
+	MUL(s.x2, s.x2, s.a);
+	(*env)->SetLongArrayRegion(env, result, 0, f->limbs, (const jlong *)s.x2.limb);
+	wipe(bytes, sizeof(bytes));
+	wipe(&s, sizeof(s));
+}

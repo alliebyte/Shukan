@@ -1,0 +1,100 @@
+A TLS connection to a new site spent most of its time in elliptic-curve arithmetic: its field products
+are native since 0004, but each step of a point still ran dozens of small Java methods around them.
+Whole multiplications on P-256 and P-384 and the X25519 function are native now, with the same
+formulas (libjava, runtime/natives/shukan_crypto.c). Other curves are as before.
+
+diff --git a/src/java.base/share/classes/sun/security/util/math/intpoly/IntegerPolynomial.java b/src/java.base/share/classes/sun/security/util/math/intpoly/IntegerPolynomial.java
+index a5c5d3340..b4bd3e28b 100644
+--- a/src/java.base/share/classes/sun/security/util/math/intpoly/IntegerPolynomial.java
++++ b/src/java.base/share/classes/sun/security/util/math/intpoly/IntegerPolynomial.java
+@@ -504,6 +504,57 @@ public abstract class IntegerPolynomial implements IntegerFieldModuloP {
+         decode(reducedLimbs, result, 0, result.length);
+     }
+ 
++    /** The largest scalar that multiplyPoint accepts, in bytes. */
++    private static final int MAX_SCALAR = 64;
++
++    /**
++     * Multiplies a point of the curve y^2 = x^3 - 3x + b over this field by a little-endian scalar in
++     * native code (libjava, shukan_crypto.c), with the formulas of ECOperations.multiply.
++     *
++     * @return false if there is no native code for this field; then the result has not been changed
++     */
++    public boolean multiplyPoint(IntegerModuloP b, IntegerModuloP x, IntegerModuloP y, byte[] scalar,
++        MutableIntegerModuloP resultX, MutableIntegerModuloP resultY, MutableIntegerModuloP resultZ) {
++
++        if (!(this instanceof IntegerPolynomialP256 || this instanceof IntegerPolynomialP384)
++            || scalar.length > MAX_SCALAR) {
++            return false;
++        }
++        Element[] in = { (Element) b, (Element) x, (Element) y };
++        MutableElement[] out = { (MutableElement) resultX, (MutableElement) resultY, (MutableElement) resultZ };
++        for (Element element : in) {
++            if (element.numAdds != 0) {
++                return false;
++            }
++        }
++        multiplyPoint(modulus.bitLength(), in[0].limbs, in[1].limbs, in[2].limbs, scalar,
++            out[0].limbs, out[1].limbs, out[2].limbs);
++        for (MutableElement element : out) {
++            element.numAdds = 0;
++        }
++        return true;
++    }
++
++    private static native void multiplyPoint(int size, long[] b, long[] x, long[] y, byte[] scalar,
++        long[] resultX, long[] resultY, long[] resultZ);
++
++    /**
++     * The X25519 function on a pruned scalar in native code (libjava, shukan_crypto.c).
++     *
++     * @return null if this is another field
++     */
++    public IntegerModuloP multiplyX25519(byte[] k, IntegerModuloP u) {
++        Element point = (Element) u;
++        if (!(this instanceof IntegerPolynomial25519) || k.length != 32 || point.numAdds != 0) {
++            return null;
++        }
++        long[] result = new long[numLimbs];
++        multiplyX25519(k, point.limbs, result);
++        return new ImmutableElement(result, 0);
++    }
++
++    private static native void multiplyX25519(byte[] k, long[] u, long[] result);
++
+     private abstract class Element implements IntegerModuloP {
+ 
+         protected long[] limbs;
+diff --git a/src/jdk.crypto.ec/share/classes/sun/security/ec/ECOperations.java b/src/jdk.crypto.ec/share/classes/sun/security/ec/ECOperations.java
+index 6f611eebb..3342e8b18 100644
+--- a/src/jdk.crypto.ec/share/classes/sun/security/ec/ECOperations.java
++++ b/src/jdk.crypto.ec/share/classes/sun/security/ec/ECOperations.java
+@@ -237,6 +237,11 @@ public class ECOperations {
+         // at the beginning of the operation.
+ 
+         IntegerFieldModuloP field = affineP.getX().getField();
++        ProjectivePoint.Mutable product = new ProjectivePoint.Mutable(field);
++        if (field instanceof IntegerPolynomial && ((IntegerPolynomial) field).multiplyPoint(b,
++            affineP.getX(), affineP.getY(), s, product.getX(), product.getY(), product.getZ())) {
++            return product;
++        }
+         ImmutableIntegerModuloP zero = field.get0();
+         // temporaries
+         MutableIntegerModuloP t0 = zero.mutable();
+diff --git a/src/jdk.crypto.ec/share/classes/sun/security/ec/XECOperations.java b/src/jdk.crypto.ec/share/classes/sun/security/ec/XECOperations.java
+index d26ec634b..b3152f675 100644
+--- a/src/jdk.crypto.ec/share/classes/sun/security/ec/XECOperations.java
++++ b/src/jdk.crypto.ec/share/classes/sun/security/ec/XECOperations.java
+@@ -208,6 +208,12 @@ public class XECOperations {
+     private IntegerModuloP pointMultiply(byte[] k,
+                                          ImmutableIntegerModuloP u) {
+ 
++        if (field instanceof IntegerPolynomial25519) {
++            IntegerModuloP product = ((IntegerPolynomial25519) field).multiplyX25519(k, u);
++            if (product != null) {
++                return product;
++            }
++        }
+         ImmutableIntegerModuloP x_1 = u;
+         MutableIntegerModuloP x_2 = this.one.mutable();
+         MutableIntegerModuloP z_2 = this.zero.mutable();

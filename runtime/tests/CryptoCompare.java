@@ -11,6 +11,8 @@
 
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
+import java.security.AlgorithmParameters;
+import java.security.InvalidParameterException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
@@ -18,6 +20,7 @@ import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.spec.AlgorithmParameterSpec;
 import java.security.spec.ECGenParameterSpec;
+import java.security.spec.ECParameterSpec;
 import java.security.spec.NamedParameterSpec;
 import java.util.Arrays;
 import java.util.Random;
@@ -30,6 +33,11 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
+import sun.security.ec.ECOperations;
+import sun.security.ec.XECOperations;
+import sun.security.ec.XECParameters;
+import sun.security.ec.point.AffinePoint;
+import sun.security.ec.point.MutablePoint;
 import sun.security.util.math.IntegerFieldModuloP;
 import sun.security.util.math.IntegerModuloP;
 import sun.security.util.math.MutableIntegerModuloP;
@@ -251,6 +259,60 @@ public final class CryptoCompare {
         }
     }
 
+    /** Whole scalar multiplications, also with the scalars and points where a formula could go wrong. */
+    private static void points() throws Exception {
+        for (String curve : new String[] {"secp256r1", "secp384r1", "secp521r1"}) {
+            Random random = new Random(12);
+            AlgorithmParameters parameters = AlgorithmParameters.getInstance("EC");
+            parameters.init(new ECGenParameterSpec(curve));
+            ECParameterSpec spec = parameters.getParameterSpec(ECParameterSpec.class);
+            ECOperations operations = ECOperations.forParameters(spec).get();
+            IntegerFieldModuloP field = operations.getField();
+            BigInteger order = spec.getOrder();
+            AffinePoint point = new AffinePoint(field.getElement(spec.getGenerator().getAffineX()),
+                    field.getElement(spec.getGenerator().getAffineY()));
+            BigInteger[] special = {BigInteger.ZERO, BigInteger.ONE, BigInteger.TWO, BigInteger.valueOf(15),
+                BigInteger.valueOf(16), order.subtract(BigInteger.TWO), order.subtract(BigInteger.ONE), order,
+                order.add(BigInteger.ONE), field.getSize(), BigInteger.ONE.shiftLeft(order.bitLength()).subtract(BigInteger.ONE)};
+            for (int round = 0; round < (curve.equals("secp521r1") ? 20 : 400); round++) {
+                BigInteger number = (round < special.length) ? special[round]
+                        : (round % 5 == 0) ? order.subtract(BigInteger.valueOf(random.nextInt(40)))
+                        : (round % 7 == 0) ? number(random, order.bitLength() - 1) : new BigInteger(order.bitLength(), random);
+                byte[] scalar = new byte[(order.bitLength() + 7) / 8 + (round % 3)];
+                byte[] big = number.toByteArray();
+                for (int i = 0; i < Math.min(big.length, scalar.length); i++) scalar[i] = big[big.length - 1 - i];
+                MutablePoint product = operations.multiply(point, scalar);
+                add(new byte[] {(byte) (operations.isNeutral(product) ? 1 : 0)});
+                AffinePoint affine = product.asAffine();
+                add(affine.getX().asBigInteger());
+                add(affine.getY().asBigInteger());
+                /* Sums that follow a product, as in the check of a signature. */
+                operations.setSum(product, point);
+                AffinePoint sum = product.asAffine();
+                add(sum.getX().asBigInteger());
+                add(sum.getY().asBigInteger());
+                if (!operations.isNeutral(product) && round >= special.length) {
+                    point = new AffinePoint(field.getElement(sum.getX().asBigInteger()), field.getElement(sum.getY().asBigInteger()));
+                }
+            }
+            group("points of " + curve);
+        }
+        Random random = new Random(13);
+        XECOperations operations = new XECOperations(XECParameters.get(InvalidParameterException::new, NamedParameterSpec.X25519));
+        BigInteger p = new IntegerPolynomial25519().getSize();
+        BigInteger[] special = {BigInteger.ZERO, BigInteger.ONE, BigInteger.TWO, BigInteger.valueOf(9), p.subtract(BigInteger.ONE)};
+        for (int round = 0; round < 600; round++) {
+            byte[] scalar = bytes(random, 32);
+            if (round % 50 == 1) Arrays.fill(scalar, (byte) (round % 100 == 1 ? 0 : 0xff));
+            add(operations.computePublic(scalar.clone()));
+            add(operations.encodedPointMultiply(scalar.clone(), (round < special.length) ? special[round] : number(random, 254)));
+            byte[] encoded = bytes(random, 32);
+            if (round % 20 == 2) Arrays.fill(encoded, (byte) 0xff);
+            add(operations.encodedPointMultiply(scalar, encoded));
+        }
+        group("points of X25519");
+    }
+
     private static void keys() throws Exception {
         byte[] message = bytes(new Random(6), 1000);
         for (String curve : new String[] {"secp256r1", "secp384r1", "secp521r1"}) {
@@ -317,6 +379,7 @@ public final class CryptoCompare {
         ciphers();
         numbers();
         fields();
+        points();
         keys();
     }
 }
