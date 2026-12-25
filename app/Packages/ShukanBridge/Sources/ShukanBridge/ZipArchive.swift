@@ -2,6 +2,7 @@
 
 import Compression
 import Foundation
+import zlib
 
 /// Reads a ZIP (or CBZ) file one entry at a time, straight from the central directory at its end,
 /// so opening a chapter never unpacks the pages that are not shown. Never writes to the file.
@@ -168,19 +169,12 @@ private extension [UInt8] {
 
 /// The checksum ZIP files carry for each entry.
 struct CRC32 {
-    private static let table: [UInt32] = (0..<256).map { byte in
-        (0..<8).reduce(UInt32(byte)) { value, _ in value & 1 == 1 ? 0xedb8_8320 ^ (value >> 1) : value >> 1 }
-    }
-    private var state: UInt32 = 0xffff_ffff
-    var value: UInt32 { ~state }
+    private(set) var value: UInt32 = 0
 
     mutating func update(_ data: Data) {
-        var state = state
-        Self.table.withUnsafeBufferPointer { table in
-            data.withUnsafeBytes { bytes in
-                for byte in bytes { state = table[Int(UInt8(truncatingIfNeeded: state) ^ byte)] ^ (state >> 8) }
-            }
+        guard !data.isEmpty else { return }
+        value = data.withUnsafeBytes { bytes in
+            UInt32(crc32_z(uLong(value), bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count))
         }
-        self.state = state
     }
 }
