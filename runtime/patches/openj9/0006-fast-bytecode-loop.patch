@@ -1,0 +1,890 @@
+A fast loop for the common bytecodes. Without a JIT, all Java code runs in run(), one very
+large function in which the compiler keeps much of the interpreter's state in memory. The new
+loop has one small function per bytecode, chained by guaranteed tail calls, so that state stays
+in registers; it leaves every unusual case to run(). It is ordinary compiled code.
+
+diff --git a/runtime/vm/BytecodeInterpreter.hpp b/runtime/vm/BytecodeInterpreter.hpp
+index 0214d85..aa10bf5 100644
+--- a/runtime/vm/BytecodeInterpreter.hpp
++++ b/runtime/vm/BytecodeInterpreter.hpp
+@@ -162,6 +162,14 @@ ffiCallWithSetJmpForUpcall(J9VMThread *currentThread, ffi_cif *cif, void *functi
+ }
+ #endif /* JAVA_SPEC_VERSION >= 16 */
+ 
++/* For full pointers on AArch64 only, and only if the compiler can chain functions without a stack. */
++#if !defined(DEBUG_VERSION) && defined(OMR_OVERRIDE_COMPRESS_OBJECT_REFERENCES) && !OMR_OVERRIDE_COMPRESS_OBJECT_REFERENCES && defined(OSX) && defined(J9AARCH64)
++#if __has_attribute(preserve_none) && __has_attribute(musttail)
++#define FAST_BYTECODE_LOOP
++#include "FastBytecodeLoop.hpp"
++#endif /* __has_attribute(preserve_none) && __has_attribute(musttail) */
++#endif /* !DEBUG_VERSION && full pointers && OSX && J9AARCH64 */
++
+ class INTERPRETER_CLASS
+ {
+ /*
+@@ -10396,7 +10404,12 @@ public:
+ 			goto *(bytecodeTable[number]); \
+ 		} while (0)
+ #define EXECUTE_SEND_TARGET(number) goto *(sendTargetTable[number])
++#if defined(FAST_BYTECODE_LOOP)
++	bool const useFastLoop = fastLoopSupported(_vm);
++#define EXECUTE_CURRENT_BYTECODE() goto executeCurrentBytecode
++#else /* FAST_BYTECODE_LOOP */
+ #define EXECUTE_CURRENT_BYTECODE() EXECUTE_BYTECODE_NUMBER(*_pc)
++#endif /* FAST_BYTECODE_LOOP */
+ 	static JUMP_TABLE_TYPE bytecodeTable[] = {
+ 		JUMP_TABLE_ENTRY(JBnop),/* 0x00(0) */
+ 		JUMP_TABLE_ENTRY(JBaconstnull), /* 0x01(1) */
+@@ -11071,6 +11084,16 @@ public:
+ 	}
+ 	Assert_VM_unreachable();
+ 
++#if defined(FAST_BYTECODE_LOOP)
++executeCurrentBytecode:
++	if (useFastLoop) {
++		updateVMStruct(REGISTER_ARGS);
++		fastLoop(_currentThread);
++		VMStructHasBeenUpdated(REGISTER_ARGS);
++	}
++	EXECUTE_BYTECODE_NUMBER(*_pc);
++#endif /* FAST_BYTECODE_LOOP */
++
+ #if defined(DO_HOOKS)
+ methodEnter:
+ 	PERFORM_ACTION(reportMethodEnter(REGISTER_ARGS));
+diff --git a/runtime/vm/FastBytecodeLoop.hpp b/runtime/vm/FastBytecodeLoop.hpp
+new file mode 100644
+index 0000000..83f2ae3
+--- /dev/null
++++ b/runtime/vm/FastBytecodeLoop.hpp
+@@ -0,0 +1,830 @@
++/*
++ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 OR GPL-2.0-only WITH OpenJDK-assembly-exception-1.0
++ */
++
++/*
++ * A fast loop for the common bytecodes, for a VM that has no JIT.
++ *
++ * VM_BytecodeInterpreterFull::run is one very large function, so the compiler keeps much of its state
++ * in memory and moves it between registers for every bytecode. Here each bytecode is a small function
++ * of its own that ends in a guaranteed tail call of the next one, and the whole state stays in the
++ * argument registers. The value on top of the stack is one of the arguments, too, which saves most
++ * bytecodes a round trip through memory; it is always written to the stack as well.
++ *
++ * A function here handles only the ordinary case of its bytecode: references that are resolved, null
++ * checks that pass, no exception, no pending event, nothing that can block or start a collection. For
++ * everything else it changes nothing and calls fastExit, which returns to run; run then executes that
++ * one bytecode itself. The meaning of every bytecode is therefore still defined in run.
++ */
++
++#if !defined(FASTBYTECODELOOP_HPP_)
++#define FASTBYTECODELOOP_HPP_
++
++namespace {
++
++struct FastEntry;
++
++/*
++ * sp, pc, a0, literals, thread: as in run.
++ * tos: *sp. For a slot with an int or float only the low 32 bits count.
++ * table: fastTable.
++ * cp: the constant pool of literals, or NULL if literals is NULL.
++ */
++#define FAST_PARAMS UDATA *sp, U_8 *pc, UDATA *a0, J9Method *literals, J9VMThread *thread, UDATA tos, FastEntry const *table, J9ConstantPool *cp
++#define FAST_ARGS sp, pc, a0, literals, thread, tos, table, cp
++#define FAST_CALL __attribute__((preserve_none))
++
++struct FastEntry {
++	FAST_CALL void (*handler)(FAST_PARAMS);
++};
++
++#define FAST(name) FAST_CALL void fast_##name(FAST_PARAMS)
++#define NEXT() __attribute__((musttail)) return table[*pc].handler(FAST_ARGS)
++#define EXIT() __attribute__((musttail)) return fastExit(FAST_ARGS)
++#define EXIT_IF(condition) do { if (J9_UNEXPECTED(condition)) { EXIT(); } } while (0)
++/* Push a value and go on, with n bytes of bytecode done. */
++#define PUSH_NEXT(value, n) do { UDATA const pushed = (UDATA)(value); pc += (n); *--sp = pushed; tos = pushed; NEXT(); } while (0)
++/* Drop slots and go on. */
++#define DROP_NEXT(slots, n) do { pc += (n); sp += (slots); tos = *sp; NEXT(); } while (0)
++/* Replace the value slots down the stack, making it the top. */
++#define REPLACE_NEXT(slots, value, n) do { UDATA const replaced = (UDATA)(value); pc += (n); sp += (slots); *sp = replaced; tos = replaced; NEXT(); } while (0)
++#define INT(value) ((UDATA)(U_32)(value))
++#define U16_AT(address) (*(U_16 *)(address))
++#define EVENT_PENDING() (J9_EVENT_SOM_VALUE == *(UDATA volatile *)&thread->stackOverflowMark)
++
++FAST_CALL void
++fastExit(FAST_PARAMS)
++{
++	thread->arg0EA = a0;
++	thread->sp = sp;
++	thread->pc = pc;
++	thread->literals = literals;
++}
++
++/* Constants and locals */
++
++FAST(nop) { pc += 1; NEXT(); }
++FAST(aconstnull) { PUSH_NEXT(0, 1); }
++FAST(iconstm1) { PUSH_NEXT(INT(-1), 1); }
++FAST(iconst1) { PUSH_NEXT(1, 1); }
++FAST(iconst2) { PUSH_NEXT(2, 1); }
++FAST(iconst3) { PUSH_NEXT(3, 1); }
++FAST(iconst4) { PUSH_NEXT(4, 1); }
++FAST(iconst5) { PUSH_NEXT(5, 1); }
++FAST(bipush) { PUSH_NEXT(INT(*(I_8 *)(pc + 1)), 2); }
++FAST(sipush) { PUSH_NEXT(INT(*(I_16 *)(pc + 1)), 3); }
++FAST(lconst0) { sp -= 1; PUSH_NEXT(0, 1); }
++FAST(lconst1) { sp -= 1; PUSH_NEXT(1, 1); }
++
++template <int size> VMINLINE bool
++fastConstant(J9ConstantPool *cp, U_8 *pc, UDATA *value)
++{
++	UDATA const index = (1 == size) ? pc[1] : U16_AT(pc + 1);
++	UDATA const resolved = *(UDATA volatile *)&((J9RAMStringRef *)cp)[index].stringObject;
++	U_32 const cpType = ((J9ROMStringRef *)cp->romConstantPool)[index].cpType;
++	if ((0 == resolved) || (J9DescriptionCpTypeConstantDynamic == (cpType & J9DescriptionCpTypeMask))) {
++		return false;
++	}
++	*value = (J9DescriptionCpTypeClass == cpType) ? (UDATA)J9VM_J9CLASS_TO_HEAPCLASS((J9Class *)resolved) : resolved;
++	return true;
++}
++
++FAST(ldc) { UDATA value; EXIT_IF(!fastConstant<1>(cp, pc, &value)); PUSH_NEXT(value, 2); }
++FAST(ldcw) { UDATA value; EXIT_IF(!fastConstant<2>(cp, pc, &value)); PUSH_NEXT(value, 3); }
++
++FAST(ldc2lw)
++{
++	UDATA const index = U16_AT(pc + 1);
++	EXIT_IF(J9CPTYPE_CONSTANT_DYNAMIC == J9_CP_TYPE(J9ROMCLASS_CPSHAPEDESCRIPTION(cp->ramClass->romClass), index));
++	J9ROMConstantRef *constant = ((J9ROMConstantRef *)cp->romConstantPool) + index;
++	sp -= 1;
++	PUSH_NEXT(*(U_64 *)&constant->slot1, 3);
++}
++
++FAST(aload) { PUSH_NEXT(*(a0 - pc[1]), 2); }
++FAST(aload0) { PUSH_NEXT(a0[0], 1); }
++FAST(aload1) { PUSH_NEXT(a0[-1], 1); }
++FAST(aload2) { PUSH_NEXT(a0[-2], 1); }
++FAST(aload3) { PUSH_NEXT(a0[-3], 1); }
++FAST(lload) { sp -= 1; PUSH_NEXT(*(a0 - pc[1] - 1), 2); }
++FAST(lload0) { sp -= 1; PUSH_NEXT(a0[-1], 1); }
++FAST(lload1) { sp -= 1; PUSH_NEXT(a0[-2], 1); }
++FAST(lload2) { sp -= 1; PUSH_NEXT(a0[-3], 1); }
++FAST(lload3) { sp -= 1; PUSH_NEXT(a0[-4], 1); }
++FAST(astore) { *(a0 - pc[1]) = tos; DROP_NEXT(1, 2); }
++FAST(astore0) { a0[0] = tos; DROP_NEXT(1, 1); }
++FAST(astore1) { a0[-1] = tos; DROP_NEXT(1, 1); }
++FAST(astore2) { a0[-2] = tos; DROP_NEXT(1, 1); }
++FAST(astore3) { a0[-3] = tos; DROP_NEXT(1, 1); }
++FAST(lstore) { *(a0 - pc[1] - 1) = tos; DROP_NEXT(2, 2); }
++FAST(lstore0) { a0[-1] = tos; DROP_NEXT(2, 1); }
++FAST(lstore1) { a0[-2] = tos; DROP_NEXT(2, 1); }
++FAST(lstore2) { a0[-3] = tos; DROP_NEXT(2, 1); }
++FAST(lstore3) { a0[-4] = tos; DROP_NEXT(2, 1); }
++FAST(iinc) { UDATA *local = a0 - pc[1]; *local = INT(*(U_32 *)local + (U_32)(I_32)*(I_8 *)(pc + 2)); pc += 3; tos = *sp; NEXT(); }
++
++/* Stack */
++
++FAST(pop) { DROP_NEXT(1, 1); }
++FAST(pop2) { DROP_NEXT(2, 1); }
++FAST(dup) { PUSH_NEXT(tos, 1); }
++FAST(dupx1) { UDATA const second = sp[1]; sp[1] = tos; sp[0] = second; PUSH_NEXT(tos, 1); }
++FAST(dupx2) { UDATA const second = sp[1]; UDATA const third = sp[2]; sp[2] = tos; sp[1] = third; sp[0] = second; PUSH_NEXT(tos, 1); }
++FAST(dup2) { UDATA const second = sp[1]; *--sp = second; PUSH_NEXT(tos, 1); }
++
++FAST(swap) { UDATA const second = sp[1]; sp[1] = tos; REPLACE_NEXT(0, second, 1); }
++
++/* Arithmetic. Unsigned, because Java's overflow wraps. */
++
++#define FAST_INT(name, expression) FAST(name) { U_32 const right = (U_32)tos; U_32 const left = *(U_32 *)(sp + 1); REPLACE_NEXT(1, INT(expression), 1); }
++#define FAST_LONG(name, expression) FAST(name) { U_64 const right = tos; U_64 const left = sp[2]; REPLACE_NEXT(2, expression, 1); }
++#define FAST_LONG_SHIFT(name, expression) FAST(name) { U_32 const right = (U_32)tos & 63; U_64 const left = sp[1]; REPLACE_NEXT(1, expression, 1); }
++FAST_INT(iadd, left + right)
++FAST_INT(isub, left - right)
++FAST_INT(imul, left * right)
++FAST_INT(iand, left & right)
++FAST_INT(ior, left | right)
++FAST_INT(ixor, left ^ right)
++FAST_INT(ishl, left << (right & 31))
++FAST_INT(ishr, (I_32)left >> (right & 31))
++FAST_INT(iushr, left >> (right & 31))
++FAST_LONG(ladd, left + right)
++FAST_LONG(lsub, left - right)
++FAST_LONG(lmul, left * right)
++FAST_LONG(land, left & right)
++FAST_LONG(lor, left | right)
++FAST_LONG(lxor, left ^ right)
++FAST_LONG_SHIFT(lshl, left << right)
++FAST_LONG_SHIFT(lshr, (I_64)left >> right)
++FAST_LONG_SHIFT(lushr, left >> right)
++FAST(lneg) { REPLACE_NEXT(0, 0 - (U_64)tos, 1); }
++FAST(idiv) { I_32 const right = (I_32)tos; EXIT_IF((0 == right) || (-1 == right)); REPLACE_NEXT(1, INT(*(I_32 *)(sp + 1) / right), 1); }
++FAST(irem) { I_32 const right = (I_32)tos; EXIT_IF((0 == right) || (-1 == right)); REPLACE_NEXT(1, INT(*(I_32 *)(sp + 1) % right), 1); }
++FAST(ldiv) { I_64 const right = (I_64)tos; EXIT_IF((0 == right) || (-1 == right)); REPLACE_NEXT(2, (I_64)sp[2] / right, 1); }
++FAST(lrem) { I_64 const right = (I_64)tos; EXIT_IF((0 == right) || (-1 == right)); REPLACE_NEXT(2, (I_64)sp[2] % right, 1); }
++FAST(ineg) { REPLACE_NEXT(0, INT(0 - (U_32)tos), 1); }
++FAST(lcmp) { I_64 const right = (I_64)tos; I_64 const left = (I_64)sp[2]; REPLACE_NEXT(3, INT((left > right) - (left < right)), 1); }
++FAST(i2l) { sp -= 1; REPLACE_NEXT(0, (I_64)(I_32)tos, 1); }
++FAST(l2i) { REPLACE_NEXT(1, INT(tos), 1); }
++FAST(i2b) { REPLACE_NEXT(0, INT((I_8)tos), 1); }
++FAST(i2c) { REPLACE_NEXT(0, INT((U_16)tos), 1); }
++FAST(i2s) { REPLACE_NEXT(0, INT((I_16)tos), 1); }
++
++/* Branches */
++
++#define FAST_BRANCH(name, condition, slots) \
++	FAST(name) \
++	{ \
++		if (condition) { \
++			EXIT_IF(EVENT_PENDING()); \
++			DROP_NEXT(slots, *(I_16 *)(pc + 1)); \
++		} \
++		DROP_NEXT(slots, 3); \
++	}
++#define FAST_BRANCHES(name, operator) \
++	FAST_BRANCH(if##name, (I_32)tos operator 0, 1) \
++	FAST_BRANCH(ificmp##name, *(I_32 *)(sp + 1) operator (I_32)tos, 2)
++FAST_BRANCHES(eq, ==)
++FAST_BRANCHES(ne, !=)
++FAST_BRANCHES(lt, <)
++FAST_BRANCHES(ge, >=)
++FAST_BRANCHES(gt, >)
++FAST_BRANCHES(le, <=)
++FAST_BRANCH(ifnull, 0 == tos, 1)
++FAST_BRANCH(ifnonnull, 0 != tos, 1)
++FAST_BRANCH(ifacmpeq, sp[1] == tos, 2)
++FAST_BRANCH(ifacmpne, sp[1] != tos, 2)
++FAST_BRANCH(goto, true, 0)
++
++FAST(tableswitch)
++{
++	I_32 *data = (I_32 *)(((UDATA)pc + 1 + 3) & ~(UDATA)3);
++	I_32 const index = (I_32)tos;
++	I_32 offset = data[0];
++	EXIT_IF(EVENT_PENDING());
++	if ((index >= data[1]) && (index <= data[2])) {
++		offset = data[3 + ((IDATA)index - data[1])];
++	}
++	DROP_NEXT(1, offset);
++}
++
++FAST(lookupswitch)
++{
++	I_32 *data = (I_32 *)(((UDATA)pc + 1 + 3) & ~(UDATA)3);
++	I_32 const key = (I_32)tos;
++	I_32 offset = data[0];
++	EXIT_IF(EVENT_PENDING());
++	/* The keys are in ascending order. */
++	UDATA low = 0;
++	UDATA high = (U_32)data[1];
++	while (low < high) {
++		UDATA const middle = (low + high) / 2;
++		I_32 const middleKey = data[2 + (2 * middle)];
++		if (middleKey == key) {
++			offset = data[3 + (2 * middle)];
++			break;
++		}
++		if (middleKey < key) {
++			low = middle + 1;
++		} else {
++			high = middle;
++		}
++	}
++	DROP_NEXT(1, offset);
++}
++
++/* Fields */
++
++#define FIELD_AT(type, object, valueOffset) (*(type *)((UDATA)(object) + (valueOffset) + sizeof(J9ObjectFull)))
++
++/*
++ * Whether storing value into object needs work of the collector. No: value is null, or object is
++ * new, or both are old and no concurrent mark is active. fastLoopSupported checks that these are
++ * the rules of the current policy.
++ */
++VMINLINE bool
++fastStoreNeedsBarrier(J9VMThread *thread, UDATA object, UDATA value)
++{
++	UDATA const base = (UDATA)thread->heapBaseForBarrierRange0;
++	UDATA const size = thread->heapSizeForBarrierRange0;
++	return (0 != value) && ((object - base) < size)
++		&& (((value - base) >= size) || (0 != (thread->privateFlags & J9_PRIVATE_FLAGS_CONCURRENT_MARK_ACTIVE)));
++}
++
++#define FAST_GETFIELD(object, indexOffset, slots) \
++	do { \
++		UDATA const objectref = (object); \
++		J9RAMFieldRef *ref = ((J9RAMFieldRef *)cp) + U16_AT(pc + (indexOffset)); \
++		UDATA const flags = ref->flags; \
++		UDATA const valueOffset = ref->valueOffset; \
++		EXIT_IF(!VM_VMHelpers::instanceFieldRefIsResolved(flags, valueOffset) || (0 == objectref)); \
++		if (J9_UNEXPECTED(0 != (flags & J9AccVolatile))) { \
++			EXIT_IF(0 != (flags & J9FieldSizeDouble)); \
++			UDATA const value = (0 != (flags & J9FieldFlagObject)) ? FIELD_AT(UDATA volatile, objectref, valueOffset) : FIELD_AT(U_32 volatile, objectref, valueOffset); \
++			VM_AtomicSupport::readBarrier(); \
++			REPLACE_NEXT(slots, value, (indexOffset) + 2); \
++		} \
++		if (0 != (flags & J9FieldFlagObject)) { \
++			REPLACE_NEXT(slots, FIELD_AT(UDATA, objectref, valueOffset), (indexOffset) + 2); \
++		} \
++		if (J9_UNEXPECTED(0 != (flags & J9FieldSizeDouble))) { \
++			REPLACE_NEXT((slots) - 1, FIELD_AT(U_64, objectref, valueOffset), (indexOffset) + 2); \
++		} \
++		REPLACE_NEXT(slots, FIELD_AT(U_32, objectref, valueOffset), (indexOffset) + 2); \
++	} while (0)
++
++FAST(getfield) { FAST_GETFIELD(tos, 1, 0); }
++FAST(aload0getfield) { FAST_GETFIELD(a0[0], 2, -1); }
++
++FAST(putfield)
++{
++	J9RAMFieldRef *ref = ((J9RAMFieldRef *)cp) + U16_AT(pc + 1);
++	UDATA const flags = ref->flags;
++	UDATA const valueOffset = ref->valueOffset;
++	EXIT_IF(!VM_VMHelpers::instanceFieldRefIsResolved(flags, valueOffset)
++		|| !VM_VMHelpers::resolvedInstanceFieldRefIsPutResolved(flags, literals, cp)
++		|| (0 != (flags & J9AccVolatile)));
++	if (0 != (flags & J9FieldSizeDouble)) {
++		UDATA const objectref = sp[2];
++		EXIT_IF(0 == objectref);
++		FIELD_AT(U_64, objectref, valueOffset) = tos;
++		DROP_NEXT(3, 3);
++	}
++	UDATA const objectref = sp[1];
++	EXIT_IF(0 == objectref);
++	if (0 != (flags & J9FieldFlagObject)) {
++		EXIT_IF(fastStoreNeedsBarrier(thread, objectref, tos));
++		FIELD_AT(UDATA, objectref, valueOffset) = tos;
++		DROP_NEXT(2, 3);
++	}
++	U_32 value = (U_32)tos;
++	switch (flags & J9FieldTypeMask) {
++	case J9FieldTypeBoolean:
++		value &= 1;
++		break;
++	case J9FieldTypeByte:
++		value = (U_32)(I_32)(I_8)value;
++		break;
++	case J9FieldTypeChar:
++		value &= 0xFFFF;
++		break;
++	case J9FieldTypeShort:
++		value = (U_32)(I_32)(I_16)value;
++		break;
++	}
++	FIELD_AT(U_32, objectref, valueOffset) = value;
++	DROP_NEXT(2, 3);
++}
++
++FAST(getstatic)
++{
++	J9RAMStaticFieldRef *ref = ((J9RAMStaticFieldRef *)cp) + U16_AT(pc + 1);
++	UDATA const valueOffset = *(UDATA volatile *)&ref->valueOffset;
++	IDATA const flagsAndClass = *(IDATA volatile *)&ref->flagsAndClass;
++	EXIT_IF(!VM_VMHelpers::staticFieldRefIsResolved(flagsAndClass, valueOffset));
++	UDATA const classAndFlags = J9CLASSANDFLAGS_FROM_FLAGSANDCLASS(flagsAndClass);
++	void *address = J9STATICADDRESS(flagsAndClass, valueOffset);
++	UDATA const type = classAndFlags & J9StaticFieldRefTypeMask;
++	if (J9_UNEXPECTED(0 != (classAndFlags & J9StaticFieldRefVolatile))) {
++		EXIT_IF(J9StaticFieldRefTypeLongDouble == type);
++		UDATA const value = (J9StaticFieldRefTypeObject == type) ? *(UDATA volatile *)address : *(U_32 volatile *)address;
++		VM_AtomicSupport::readBarrier();
++		PUSH_NEXT(value, 3);
++	}
++	if (J9StaticFieldRefTypeObject == type) {
++		PUSH_NEXT(*(UDATA *)address, 3);
++	}
++	if (J9_UNEXPECTED(J9StaticFieldRefTypeLongDouble == type)) {
++		sp -= 1;
++		PUSH_NEXT(*(U_64 *)address, 3);
++	}
++	PUSH_NEXT(*(U_32 *)address, 3);
++}
++
++/* Arrays */
++
++#define ARRAY_AT(type, array, index) (((type *)((UDATA)(array) + sizeof(J9IndexableObjectContiguousFull)))[index])
++#define ARRAY_SIZE(array) (((J9IndexableObjectContiguousFull *)(array))->size)
++
++FAST(arraylength) { EXIT_IF(0 == tos); REPLACE_NEXT(0, INT(J9INDEXABLEOBJECT_SIZE(thread, (j9object_t)tos)), 1); }
++
++#define FAST_ARRAY_LOAD(name, type, slots, conversion) \
++	FAST(name) \
++	{ \
++		UDATA const array = sp[1]; \
++		U_32 const index = (U_32)tos; \
++		EXIT_IF((0 == array) || (index >= ARRAY_SIZE(array))); \
++		REPLACE_NEXT(slots, conversion(ARRAY_AT(type, array, index)), 1); \
++	}
++FAST_ARRAY_LOAD(iaload, U_32, 1, INT)
++FAST_ARRAY_LOAD(laload, U_64, 0, UDATA)
++FAST_ARRAY_LOAD(aaload, UDATA, 1, UDATA)
++FAST_ARRAY_LOAD(baload, I_8, 1, INT)
++FAST_ARRAY_LOAD(caload, U_16, 1, INT)
++FAST_ARRAY_LOAD(saload, I_16, 1, INT)
++
++#define FAST_ARRAY_STORE(name, type, wide) \
++	FAST(name) \
++	{ \
++		UDATA const array = sp[2 + (wide)]; \
++		U_32 const index = *(U_32 *)(sp + 1 + (wide)); \
++		EXIT_IF((0 == array) || (index >= ARRAY_SIZE(array))); \
++		ARRAY_AT(type, array, index) = (type)tos; \
++		DROP_NEXT(3 + (wide), 1); \
++	}
++FAST_ARRAY_STORE(iastore, U_32, 0)
++FAST_ARRAY_STORE(lastore, U_64, 1)
++FAST_ARRAY_STORE(castore, U_16, 0)
++
++FAST(bastore)
++{
++	UDATA const array = sp[2];
++	U_32 const index = *(U_32 *)(sp + 1);
++	EXIT_IF((0 == array) || (index >= ARRAY_SIZE(array)));
++	U_8 value = (U_8)tos;
++	if (thread->javaVM->booleanArrayClass == J9OBJECT_CLAZZ(thread, (j9object_t)array)) {
++		value &= 1;
++	}
++	ARRAY_AT(U_8, array, index) = value;
++	DROP_NEXT(3, 1);
++}
++
++__attribute__((noinline)) bool
++fastIsInstance(J9Class *instanceClass, J9Class *castClass)
++{
++	return VM_VMHelpers::inlineCheckCast(instanceClass, castClass);
++}
++
++FAST(aastore)
++{
++	UDATA const array = sp[2];
++	U_32 const index = *(U_32 *)(sp + 1);
++	EXIT_IF((0 == array) || (index >= ARRAY_SIZE(array)));
++	if (0 != tos) {
++		J9Class *valueClass = J9OBJECT_CLAZZ(thread, (j9object_t)tos);
++		J9Class *componentType = ((J9ArrayClass *)J9OBJECT_CLAZZ(thread, (j9object_t)array))->componentType;
++		EXIT_IF((valueClass != componentType) && (0 != J9CLASS_DEPTH(componentType)) && !fastIsInstance(valueClass, componentType));
++		EXIT_IF(fastStoreNeedsBarrier(thread, array, tos));
++	}
++	ARRAY_AT(UDATA, array, index) = tos;
++	DROP_NEXT(3, 1);
++}
++
++/* Objects */
++
++FAST(checkcast)
++{
++	if (0 != tos) {
++		J9Class *castClass = *(J9Class * volatile *)&((J9RAMClassRef *)cp)[U16_AT(pc + 1)].value;
++		EXIT_IF(NULL == castClass);
++		J9Class *instanceClass = J9OBJECT_CLAZZ(thread, (j9object_t)tos);
++		EXIT_IF((instanceClass != castClass) && ((UDATA)castClass != instanceClass->castClassCache) && !fastIsInstance(instanceClass, castClass));
++	}
++	pc += 3;
++	NEXT();
++}
++
++FAST(instanceof)
++{
++	UDATA result = 0;
++	if (0 != tos) {
++		J9Class *castClass = *(J9Class * volatile *)&((J9RAMClassRef *)cp)[U16_AT(pc + 1)].value;
++		EXIT_IF(NULL == castClass);
++		J9Class *instanceClass = J9OBJECT_CLAZZ(thread, (j9object_t)tos);
++		result = (instanceClass == castClass) || fastIsInstance(instanceClass, castClass);
++	}
++	REPLACE_NEXT(0, result, 3);
++}
++
++__attribute__((noinline)) UDATA
++fastAllocate(J9VMThread *thread, J9Class *clazz)
++{
++	return (UDATA)MM_ObjectAllocationAPI(thread).inlineAllocateObject(thread, clazz);
++}
++
++#define FAST_NEW() \
++	J9Class *clazz = *(J9Class * volatile *)&((J9RAMClassRef *)cp)[U16_AT(pc + 1)].value; \
++	EXIT_IF((NULL == clazz) || !J9ROMCLASS_ALLOCATES_VIA_NEW(clazz->romClass) || VM_VMHelpers::classRequiresInitialization(thread, clazz)); \
++	UDATA const instance = fastAllocate(thread, clazz); \
++	EXIT_IF(0 == instance)
++
++FAST(new) { FAST_NEW(); PUSH_NEXT(instance, 3); }
++FAST(newdup) { FAST_NEW(); *--sp = instance; PUSH_NEXT(instance, 4); }
++
++__attribute__((noinline)) UDATA
++fastAllocateArray(J9VMThread *thread, J9Class *arrayClass, U_32 size)
++{
++	return (UDATA)MM_ObjectAllocationAPI(thread).inlineAllocateIndexableObject(thread, arrayClass, size);
++}
++
++FAST(newarray)
++{
++	EXIT_IF((I_32)tos < 0);
++	UDATA const instance = fastAllocateArray(thread, (&thread->javaVM->booleanArrayClass)[pc[1] - 4], (U_32)tos);
++	EXIT_IF(0 == instance);
++	REPLACE_NEXT(0, instance, 2);
++}
++
++FAST(anewarray)
++{
++	J9Class *clazz = *(J9Class * volatile *)&((J9RAMClassRef *)cp)[U16_AT(pc + 1)].value;
++	EXIT_IF((NULL == clazz) || (NULL == clazz->arrayClass) || ((I_32)tos < 0));
++	UDATA const instance = fastAllocateArray(thread, clazz->arrayClass, (U_32)tos);
++	EXIT_IF(0 == instance);
++	REPLACE_NEXT(0, instance, 3);
++}
++
++/* Locks which are free. All others are for run. */
++
++__attribute__((noinline)) bool
++fastLock(J9VMThread *thread, UDATA object)
++{
++	return VM_ObjectMonitor::inlineFastObjectMonitorEnter(thread, (j9object_t)object);
++}
++
++__attribute__((noinline)) bool
++fastUnlock(J9VMThread *thread, UDATA object)
++{
++	return VM_ObjectMonitor::inlineFastObjectMonitorExit(thread, (j9object_t)object);
++}
++
++__attribute__((noinline)) bool
++fastMonitorEnter(J9VMThread *thread, UDATA object, UDATA *a0)
++{
++	if (!fastLock(thread, object)) {
++		return false;
++	}
++	if (!VM_ObjectMonitor::recordBytecodeMonitorEnter(thread, (j9object_t)object, a0)) {
++		fastUnlock(thread, object);
++		return false;
++	}
++	return true;
++}
++
++FAST(monitorenter) { EXIT_IF((0 == tos) || !fastMonitorEnter(thread, tos, a0)); DROP_NEXT(1, 1); }
++
++FAST(monitorexit)
++{
++	EXIT_IF((0 == tos) || !fastUnlock(thread, tos));
++	VM_ObjectMonitor::recordBytecodeMonitorExit(thread, (j9object_t)tos);
++	DROP_NEXT(1, 1);
++}
++
++/* Calls */
++
++#define SEND_TARGET(method) J9_BCLOOP_DECODE_SEND_TARGET((method)->methodRunAddress)
++
++/* Enter a method that is neither synchronized, native nor in need of a large stack. */
++#define SEND(method) \
++	do { \
++		J9Method *const target = (method); \
++		if (J9_UNEXPECTED(J9_BCLOOP_SEND_TARGET_NON_SYNC != SEND_TARGET(target))) { \
++			__attribute__((musttail)) return fastOther(sp, pc, a0, literals, thread, (UDATA)target, table, cp); \
++		} \
++		EXIT_IF(!HAS_STACK(target, sp)); \
++		ENTER(target, pc); \
++	} while (0)
++/*
++ * Whether the frame of a method fits below stack. Another thread can change stackOverflowMark at any
++ * moment to stop this one, so a function must ask only once, and before it changes anything.
++ */
++#define HAS_STACK(target, stack) \
++	((UDATA)((J9SFStackFrame *)((stack) - J9_ROM_METHOD_FROM_RAM_METHOD(target)->tempCount) - 1) >= *(UDATA volatile *)&thread->stackOverflowMark)
++/* Needs HAS_STACK. returnPC: the invoke bytecode of the caller */
++#define ENTER(target, returnPC) \
++	do { \
++		U_8 *const bytecodes = (target)->bytecodes; \
++		J9ROMMethod *const romMethod = (J9ROMMethod *)(bytecodes - sizeof(J9ROMMethod)); \
++		UDATA *const newA0 = sp + romMethod->argCount - 1; \
++		J9SFStackFrame *const frame = (J9SFStackFrame *)(sp - romMethod->tempCount) - 1; \
++		frame->savedA0 = a0; \
++		frame->savedPC = (returnPC); \
++		frame->savedCP = literals; \
++		sp = (UDATA *)frame; \
++		pc = bytecodes; \
++		a0 = newA0; \
++		literals = (target); \
++		cp = J9_CP_FROM_METHOD(literals); \
++		NEXT(); \
++	} while (0)
++
++__attribute__((noinline)) bool
++fastArrayCopy(J9VMThread *thread, UDATA *sp)
++{
++	j9object_t source = (j9object_t)sp[4];
++	j9object_t destination = (j9object_t)sp[2];
++	I_32 const from = *(I_32 *)(sp + 3);
++	I_32 const to = *(I_32 *)(sp + 1);
++	I_32 const length = *(I_32 *)sp;
++	I_32 invalidIndex = 0;
++	if ((NULL == source) || (NULL == destination) || (length < 0)) {
++		return false;
++	}
++	J9Class *clazz = J9OBJECT_CLAZZ(thread, source);
++	if ((clazz != J9OBJECT_CLAZZ(thread, destination)) || !J9CLASS_IS_ARRAY(clazz)
++		|| !VM_ArrayCopyHelpers::rangeCheck(thread, source, from, length, &invalidIndex)
++		|| !VM_ArrayCopyHelpers::rangeCheck(thread, destination, to, length, &invalidIndex)
++	) {
++		return false;
++	}
++	if (OBJECT_HEADER_SHAPE_POINTERS == J9CLASS_SHAPE(clazz)) {
++		/* Arrays of the same class, so no element can be refused. */
++		VM_ArrayCopyHelpers::referenceArrayCopy(thread, source, from, destination, to, length);
++	} else if (length > 0) {
++		VM_ArrayCopyHelpers::primitiveArrayCopy(thread, source, from, destination, to, length, ((J9ROMArrayClass *)clazz->romClass)->arrayShape & 0x0000FFFF);
++	}
++	return true;
++}
++
++__attribute__((noinline)) UDATA
++fastIdentityHashCode(J9VMThread *thread, UDATA object)
++{
++	return INT(VM_ObjectHash::inlineObjectHashCode(thread->javaVM, (j9object_t)object));
++}
++
++__attribute__((noinline)) UDATA
++fastReferent(J9VMThread *thread, UDATA reference)
++{
++	return (UDATA)thread->javaVM->memoryManagerFunctions->j9gc_objaccess_referenceGet(thread, (j9object_t)reference);
++}
++
++#define MEMBER_TARGET(memberName) ((J9Method *)(UDATA)J9OBJECT_U64_LOAD(thread, (j9object_t)(memberName), thread->javaVM->vmtargetOffset))
++#define CAN_ENTER(target, stack) \
++	((J9_BCLOOP_SEND_TARGET_NON_SYNC == SEND_TARGET(target)) && HAS_STACK(target, stack))
++
++/*
++ * Called for a method that SEND does not enter; tos is the method. The natives which run implements
++ * itself, as far as they are frequent, and synchronized methods.
++ */
++FAST_CALL void
++fastOther(FAST_PARAMS)
++{
++	J9Method *const target = (J9Method *)tos;
++	tos = *sp;
++	switch (SEND_TARGET(target)) {
++	case J9_BCLOOP_SEND_TARGET_INL_OBJECT_GET_CLASS:
++		REPLACE_NEXT(0, J9VM_J9CLASS_TO_HEAPCLASS(J9OBJECT_CLAZZ(thread, (j9object_t)tos)), 3);
++	case J9_BCLOOP_SEND_TARGET_INL_SYSTEM_ARRAYCOPY:
++		EXIT_IF(!fastArrayCopy(thread, sp));
++		DROP_NEXT(5, 3);
++	case J9_BCLOOP_SEND_TARGET_SYNC: {
++		J9ROMMethod *const romMethod = J9_ROM_METHOD_FROM_RAM_METHOD(target);
++		UDATA *const newA0 = sp + romMethod->argCount - 1;
++		UDATA const object = *newA0;
++		J9SFStackFrame *const frame = (J9SFStackFrame *)(sp - romMethod->tempCount - 1) - 1;
++		EXIT_IF(((UDATA)frame < *(UDATA volatile *)&thread->stackOverflowMark) || !fastLock(thread, object));
++		*(UDATA *)(frame + 1) = object;
++		frame->savedA0 = a0;
++		frame->savedPC = pc;
++		frame->savedCP = literals;
++		sp = (UDATA *)frame;
++		pc = target->bytecodes;
++		a0 = newA0;
++		literals = target;
++		cp = J9_CP_FROM_METHOD(literals);
++		tos = *sp;
++		NEXT();
++	}
++	case J9_BCLOOP_SEND_TARGET_METHODHANDLE_INVOKEBASIC: {
++		UDATA const handle = sp[((J9RAMMethodRef *)cp)[U16_AT(pc + 1)].methodIndexAndArgCount & 0xFF];
++		EXIT_IF(0 == handle);
++		J9Method *const method = MEMBER_TARGET(J9VMJAVALANGINVOKELAMBDAFORM_VMENTRY(thread, J9VMJAVALANGINVOKEMETHODHANDLE_FORM(thread, (j9object_t)handle)));
++		EXIT_IF(!CAN_ENTER(method, sp));
++		ENTER(method, pc);
++	}
++	case J9_BCLOOP_SEND_TARGET_METHODHANDLE_LINKTOSTATICSPECIAL: {
++		EXIT_IF(0 == tos);
++		J9Method *const method = MEMBER_TARGET(tos);
++		EXIT_IF(!CAN_ENTER(method, sp + 1));
++		J9ROMMethod *const romMethod = J9_ROM_METHOD_FROM_RAM_METHOD(method);
++		EXIT_IF(J9_ARE_NO_BITS_SET(romMethod->modifiers, J9AccStatic) && (0 == sp[romMethod->argCount]));
++		sp += 1;
++		ENTER(method, pc);
++	}
++	case J9_BCLOOP_SEND_TARGET_INL_CLASS_IS_INSTANCE: {
++		UDATA result = 0;
++		if (0 != tos) {
++			J9Class *clazz = J9VM_J9CLASS_FROM_HEAPCLASS(thread, (j9object_t)sp[1]);
++			result = fastIsInstance(J9OBJECT_CLAZZ(thread, (j9object_t)tos), clazz);
++		}
++		REPLACE_NEXT(1, result, 3);
++	}
++	case J9_BCLOOP_SEND_TARGET_INL_THREAD_CURRENT_THREAD:
++		PUSH_NEXT(thread->threadObject, 3);
++	case J9_BCLOOP_SEND_TARGET_INL_INTERNALS_IDENTITY_HASH_CODE:
++		REPLACE_NEXT(0, fastIdentityHashCode(thread, tos), 3);
++	case J9_BCLOOP_SEND_TARGET_INL_REFERENCE_GETIMPL:
++		REPLACE_NEXT(0, fastReferent(thread, tos), 3);
++	case J9_BCLOOP_SEND_TARGET_INL_CLASS_IS_ARRAY:
++		REPLACE_NEXT(0, 0 != J9ROMCLASS_IS_ARRAY(J9VM_J9CLASS_FROM_HEAPCLASS(thread, (j9object_t)tos)->romClass), 3);
++	case J9_BCLOOP_SEND_TARGET_INL_CLASS_IS_PRIMITIVE:
++		REPLACE_NEXT(0, 0 != J9ROMCLASS_IS_PRIMITIVE_TYPE(J9VM_J9CLASS_FROM_HEAPCLASS(thread, (j9object_t)tos)->romClass), 3);
++	case J9_BCLOOP_SEND_TARGET_INL_CLASS_GET_COMPONENT_TYPE: {
++		J9Class *clazz = J9VM_J9CLASS_FROM_HEAPCLASS(thread, (j9object_t)tos);
++		REPLACE_NEXT(0, J9CLASS_IS_ARRAY(clazz) ? J9VM_J9CLASS_TO_HEAPCLASS(((J9ArrayClass *)clazz)->componentType) : NULL, 3);
++	}
++	case J9_BCLOOP_SEND_TARGET_INL_UNSAFE_ALLOCATE_INSTANCE: {
++		EXIT_IF(0 == tos);
++		J9Class *clazz = J9VM_J9CLASS_FROM_HEAPCLASS(thread, (j9object_t)tos);
++		EXIT_IF(!VM_VMHelpers::classCanBeInstantiated(clazz) || VM_VMHelpers::classRequiresInitialization(thread, clazz));
++		UDATA const instance = fastAllocate(thread, clazz);
++		EXIT_IF(0 == instance);
++		REPLACE_NEXT(1, instance, 3);
++	}
++	}
++	EXIT();
++}
++
++FAST(invokedynamic)
++{
++	j9object_t cache = cp->ramClass->callSites[U16_AT(pc + 1)];
++	EXIT_IF(NULL == cache);
++	J9Method *const method = MEMBER_TARGET(ARRAY_AT(UDATA, cache, 0));
++	UDATA const appendix = ARRAY_AT(UDATA, cache, 1);
++	EXIT_IF(!CAN_ENTER(method, sp - 1));
++	if (0 != appendix) {
++		*--sp = appendix;
++	}
++	ENTER(method, pc);
++}
++
++FAST(invokevirtual)
++{
++	UDATA const methodIndexAndArgCount = *(UDATA volatile *)&((J9RAMVirtualMethodRef *)cp)[U16_AT(pc + 1)].methodIndexAndArgCount;
++	UDATA const receiver = sp[methodIndexAndArgCount & 0xFF];
++	EXIT_IF(0 == receiver);
++	SEND(*(J9Method **)((UDATA)J9OBJECT_CLAZZ(thread, (j9object_t)receiver) + (methodIndexAndArgCount >> 8)));
++}
++
++FAST(invokestatic) { SEND(*(J9Method * volatile *)&((J9RAMStaticMethodRef *)cp)[U16_AT(pc + 1)].method); }
++
++FAST(invokespecial)
++{
++	J9RAMSpecialMethodRef *ref = ((J9RAMSpecialMethodRef *)cp) + U16_AT(pc + 1);
++	J9Method *method = *(J9Method * volatile *)&ref->method;
++	UDATA const receiver = sp[ref->methodIndexAndArgCount & 0xFF];
++	EXIT_IF((0 == receiver) || J9_ARE_ANY_BITS_SET(cp->ramClass->hostClass->romClass->modifiers, J9AccInterface));
++	if (J9_BCLOOP_SEND_TARGET_EMPTY_OBJ_CTOR == SEND_TARGET(method)) {
++		EXIT_IF(0 != (J9CLASS_FLAGS(J9OBJECT_CLAZZ(thread, (j9object_t)receiver)) & J9_JAVA_CLASS_FINALIZER_CHECK_MASK));
++		DROP_NEXT(1, 3);
++	}
++	SEND(method);
++}
++
++/* offset: 2 for invokeinterface2, which has two bytes before the invokeinterface it stands for. */
++#define FAST_INVOKEINTERFACE(offset) \
++	do { \
++		J9RAMInterfaceMethodRef *ref = ((J9RAMInterfaceMethodRef *)cp) + U16_AT(pc + 1 + (offset)); \
++		UDATA const interfaceClass = ref->interfaceClass; \
++		UDATA const methodIndexAndArgCount = ref->methodIndexAndArgCount; \
++		UDATA const receiver = sp[methodIndexAndArgCount & 0xFF]; \
++		EXIT_IF((0 == receiver) || (0 == interfaceClass) || J9_ARE_ANY_BITS_SET(methodIndexAndArgCount, J9_ITABLE_INDEX_TAG_BITS)); \
++		J9Class *receiverClass = J9OBJECT_CLAZZ(thread, (j9object_t)receiver); \
++		J9ITable *iTable = receiverClass->lastITable; \
++		if (interfaceClass != (UDATA)iTable->interfaceClass) { \
++			iTable = (J9ITable *)receiverClass->iTable; \
++			while ((NULL != iTable) && (interfaceClass != (UDATA)iTable->interfaceClass)) { \
++				iTable = iTable->next; \
++			} \
++			EXIT_IF(NULL == iTable); \
++			receiverClass->lastITable = iTable; \
++		} \
++		J9Method *method = *(J9Method **)((UDATA)receiverClass + ((UDATA *)(iTable + 1))[methodIndexAndArgCount >> J9_ITABLE_INDEX_SHIFT]); \
++		EXIT_IF((J9_BCLOOP_SEND_TARGET_NON_SYNC != SEND_TARGET(method)) || J9_ARE_NO_BITS_SET(J9_ROM_METHOD_FROM_RAM_METHOD(method)->modifiers, J9AccPublic) || !HAS_STACK(method, sp)); \
++		ENTER(method, pc + (offset)); \
++	} while (0)
++
++FAST(invokeinterface) { FAST_INVOKEINTERFACE(0); }
++FAST(invokeinterface2) { FAST_INVOKEINTERFACE(2); }
++
++/* Leave a method whose frame is directly above its result. */
++#define LEAVE(slots) \
++	EXIT_IF(0 != (sp[slots] & J9_STACK_FLAGS_J2_IFRAME)); \
++	J9SFStackFrame *const frame = (J9SFStackFrame *)(sp + (slots)); \
++	sp = a0 + 1; \
++	literals = frame->savedCP; \
++	pc = frame->savedPC + 3; \
++	a0 = frame->savedA0; \
++	cp = (NULL == literals) ? NULL : J9_CP_FROM_METHOD(literals)
++
++FAST(return0) { LEAVE(0); tos = *sp; NEXT(); }
++FAST(returnFromConstructor) { EXIT_IF(0 != (sp[0] & J9_STACK_FLAGS_J2_IFRAME)); VM_AtomicSupport::writeBarrier(); LEAVE(0); tos = *sp; NEXT(); }
++FAST(return1) { LEAVE(1); PUSH_NEXT(tos, 0); }
++FAST(return2) { LEAVE(2); sp -= 1; PUSH_NEXT(tos, 0); }
++FAST(returnZ) { LEAVE(1); PUSH_NEXT(tos & 1, 0); }
++FAST(returnB) { LEAVE(1); PUSH_NEXT(INT((I_8)tos), 0); }
++FAST(returnC) { LEAVE(1); PUSH_NEXT(INT((U_16)tos), 0); }
++FAST(returnS) { LEAVE(1); PUSH_NEXT(INT((I_16)tos), 0); }
++
++/* Leave a synchronized method. Its object is in the slot above the frame. */
++#define UNLOCK(slots) \
++	EXIT_IF((0 != (sp[slots] & J9_STACK_FLAGS_J2_IFRAME)) || !fastUnlock(thread, sp[(slots) + (sizeof(J9SFStackFrame) / sizeof(UDATA))]))
++
++FAST(syncReturn0) { UNLOCK(0); LEAVE(0); tos = *sp; NEXT(); }
++FAST(syncReturn1) { UNLOCK(1); LEAVE(1); PUSH_NEXT(tos, 0); }
++FAST(syncReturn2) { UNLOCK(2); LEAVE(2); sp -= 1; PUSH_NEXT(tos, 0); }
++
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Winitializer-overrides"
++#pragma clang diagnostic ignored "-Wc99-designator"
++#pragma clang diagnostic ignored "-Wreorder-init-list"
++#define E(name) [JB##name] = { fast_##name }
++/* A bytecode with the same effect as another one */
++#define SAME(name, other) [JB##name] = { fast_##other }
++FastEntry const fastTable[256] = {
++	[0 ... 255] = { fastExit },
++	E(nop), E(aconstnull), E(iconstm1), SAME(iconst0, aconstnull), E(iconst1), E(iconst2), E(iconst3), E(iconst4), E(iconst5),
++	SAME(fconst0, aconstnull), E(lconst0), E(lconst1), SAME(dconst0, lconst0), E(bipush), E(sipush), E(ldc), E(ldcw), E(ldc2lw), SAME(ldc2dw, ldc2lw),
++	E(aload), SAME(iload, aload), SAME(fload, aload), E(lload), SAME(dload, lload),
++	E(aload0), E(aload1), E(aload2), E(aload3),
++	SAME(iload0, aload0), SAME(iload1, aload1), SAME(iload2, aload2), SAME(iload3, aload3),
++	SAME(fload0, aload0), SAME(fload1, aload1), SAME(fload2, aload2), SAME(fload3, aload3),
++	E(lload0), E(lload1), E(lload2), E(lload3),
++	SAME(dload0, lload0), SAME(dload1, lload1), SAME(dload2, lload2), SAME(dload3, lload3),
++	E(astore), SAME(istore, astore), SAME(fstore, astore), E(lstore), SAME(dstore, lstore),
++	E(astore0), E(astore1), E(astore2), E(astore3),
++	SAME(istore0, astore0), SAME(istore1, astore1), SAME(istore2, astore2), SAME(istore3, astore3),
++	SAME(fstore0, astore0), SAME(fstore1, astore1), SAME(fstore2, astore2), SAME(fstore3, astore3),
++	E(lstore0), E(lstore1), E(lstore2), E(lstore3),
++	SAME(dstore0, lstore0), SAME(dstore1, lstore1), SAME(dstore2, lstore2), SAME(dstore3, lstore3),
++	E(iinc), E(pop), E(pop2), E(dup), E(dupx1), E(dupx2), E(dup2), E(swap),
++	E(iadd), E(isub), E(imul), E(iand), E(ior), E(ixor), E(ishl), E(ishr), E(iushr), E(ineg), E(idiv), E(irem), E(ldiv), E(lrem), E(lneg),
++	E(ladd), E(lsub), E(lmul), E(land), E(lor), E(lxor), E(lshl), E(lshr), E(lushr), E(lcmp),
++	E(i2l), E(l2i), E(i2b), E(i2c), E(i2s),
++	E(ifeq), E(ifne), E(iflt), E(ifge), E(ifgt), E(ifle), E(ifnull), E(ifnonnull),
++	E(ificmpeq), E(ificmpne), E(ificmplt), E(ificmpge), E(ificmpgt), E(ificmple), E(ifacmpeq), E(ifacmpne),
++	E(goto), E(tableswitch), E(lookupswitch),
++	E(getfield), E(aload0getfield), E(putfield), E(getstatic),
++	E(arraylength), E(iaload), E(laload), E(aaload), E(baload), E(caload), E(saload), SAME(faload, iaload), SAME(daload, laload),
++	E(iastore), E(lastore), E(aastore), E(bastore), E(castore), SAME(sastore, castore), SAME(fastore, iastore), SAME(dastore, lastore),
++	E(checkcast), E(instanceof), E(new), E(newdup), E(newarray), E(anewarray),
++	E(invokevirtual), E(invokestatic), E(invokespecial), E(invokeinterface), E(invokeinterface2),
++	E(invokedynamic), E(monitorenter), E(monitorexit), E(syncReturn0), E(syncReturn1), E(syncReturn2),
++	E(return0), E(return1), E(return2), E(returnFromConstructor), E(returnZ), E(returnB), E(returnC), E(returnS),
++};
++#undef E
++#undef SAME
++#pragma clang diagnostic pop
++
++/* Whether the collector and the object layout are the ones the functions above are written for. */
++VMINLINE bool
++fastLoopSupported(J9JavaVM *vm)
++{
++	return ((j9gc_modron_wrtbar_cardmark_and_oldcheck == vm->gcWriteBarrierType) || (j9gc_modron_wrtbar_oldcheck == vm->gcWriteBarrierType))
++		&& (j9gc_modron_readbar_none == vm->gcReadBarrierType)
++		&& (J9IndexableObjectLayout_NoDataAddr_NoArraylet == vm->indexableObjectLayout);
++}
++
++/* Execute bytecodes from the state in thread, up to one that this loop does not handle. */
++VMINLINE void
++fastLoop(J9VMThread *thread)
++{
++	UDATA *sp = thread->sp;
++	U_8 *pc = thread->pc;
++	J9Method *literals = thread->literals;
++	fastTable[*pc].handler(sp, pc, thread->arg0EA, literals, thread, *sp, fastTable, (NULL == literals) ? NULL : J9_CP_FROM_METHOD(literals));
++}
++
++} /* namespace */
++
++#endif /* FASTBYTECODELOOP_HPP_ */

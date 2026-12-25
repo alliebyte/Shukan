@@ -32,6 +32,14 @@ App Store builds cannot ship loose dylibs, so the app links `libopenj9-runtime.a
 - **Runtime image path (`openj9/0003`):** `jvm.c` locates `<app>/jre/lib/default` on iOS.
 - **Self-test:** `tests/SelfTest.java` verifies VM + natives offline (loopback + temp dir only); extend it whenever changing VM/natives.
 
+## Fast Bytecode Loop
+
+`openj9/0006` adds `FastBytecodeLoop.hpp`: one small function per common bytecode, chained by guaranteed tail calls (`preserve_none`, `musttail`), so the interpreter's state stays in registers. It is ordinary compiled code, not generated at run time.
+
+- **Only the usual case:** for an exception, an unresolved entry, a contended lock, a pending event or a collection, a function changes nothing and returns to `run()`, which executes that bytecode. Ask every question before the first change, and ask `stackOverflowMark` only once: other threads change it.
+- **Collector:** the store check is written for `gencon`. With another policy or object layout the VM uses only `run()`.
+- **Self-test:** step 50 compares every kind of bytecode with the unmodified JDK (`tests/BytecodeCompare.java`), also with a heap so small that objects move all the time.
+
 ## Class Cache
 
 The app bundles an OpenJ9 shared class cache: the classes that start-up, the host and extensions usually need, already parsed. The VM maps it read-only, so those classes cost no jar reading, unzipping or parsing, and their memory is clean file pages.
@@ -46,5 +54,5 @@ The app bundles an OpenJ9 shared class cache: the classes that start-up, the hos
 Applied in order by every script; iOS-only patches are guarded with `TARGET_OS_IPHONE`:
 - `jdk/0001` extra no-JIT platforms; `0002` iOS `libjava`/`libnet` fixes; `0003` strip `statfs`/`statvfs` (privacy manifest).
 - `jdk/0004` AES, GHASH, SHA-1/2, MD5, RSA and P-256/P-384/X25519 inner loops as native methods (`natives/shukan_crypto.c`, which `env.sh` copies into `libjava`). HotSpot has intrinsics for the same methods; interpreted they were 50 to 400 times slower. Step 50 compares them with the unmodified JDK (`tests/CryptoCompare.java`).
-- `openj9/0001` Xcode 27 `.cfi` label order; `0002` skip JIT compiler dir; `0003` built-in VM libs & `<app>/jre`; `0004` no search for memory below 4 GB at start-up; `0005` a class cache that may move with the app's folder.
+- `openj9/0001` Xcode 27 `.cfi` label order; `0002` skip JIT compiler dir; `0003` built-in VM libs & `<app>/jre`; `0004` no search for memory below 4 GB at start-up; `0005` a class cache that may move with the app's folder; `0006` a loop of its own for the common bytecodes.
 - `omr/0001` no core dumps; `0002` no `libproc.h`; `0003` `sys_icache_invalidate`; `0004` no JIT write-protect; `0005` built-in libs; `0006` strip `statfs`/`statvfs`.

@@ -4,7 +4,8 @@
 # itself shows up here and not on the phone.
 #
 # It also checks the native cryptography (runtime/natives/shukan_crypto.c): the same work
-# on that JDK and on the unmodified JDK that built it must give the same results.
+# on that JDK and on the unmodified JDK that built it must give the same results. The same goes for
+# the loop for common bytecodes (runtime/patches/openj9/0006-fast-bytecode-loop.patch).
 #
 # Output: build/ios-runtime/selftest.jar
 . "$(dirname "$0")/env.sh"
@@ -37,3 +38,17 @@ mkdir -p "$CRYPTO"
 "$HOST_JAVA" -Xdump:none "${EXPORTS[@]}" -cp "$CRYPTO" CryptoCompare > "$CRYPTO/actual.txt"
 diff "$CRYPTO/expected.txt" "$CRYPTO/actual.txt"
 echo "same results in $(wc -l < "$CRYPTO/actual.txt" | tr -d ' ') groups"
+
+echo "== comparing its bytecodes with the unmodified JDK's"
+BYTECODES="$BUILD_DIR/bytecode-compare"
+rm -rf "$BYTECODES"
+mkdir -p "$BYTECODES"
+"$BOOT_JDK/bin/javac" --release 17 -Xlint:all -d "$BYTECODES" "$RUNTIME_DIR/tests/BytecodeCompare.java"
+"$BOOT_JDK/bin/java" -cp "$BYTECODES" BytecodeCompare > "$BYTECODES/expected.txt"
+# Once like the app, and once with little memory, so that objects move all the time.
+for memory in -Xmx512m "-Xmn1m -Xmx40m"; do
+    # shellcheck disable=SC2086
+    "$HOST_JAVA" -Xdump:none $memory -cp "$BYTECODES" BytecodeCompare > "$BYTECODES/actual.txt"
+    diff "$BYTECODES/expected.txt" "$BYTECODES/actual.txt"
+done
+echo "same results in $(wc -l < "$BYTECODES/actual.txt" | tr -d ' ') groups"

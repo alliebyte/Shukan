@@ -1,0 +1,17 @@
+# Only warm, repeated work: what the interpreter itself costs. For comparing builds of the VM.
+host-init	1	call	{"id":"b1","method":"host.init","args":{"dataDirectory":"@WORK@/data","persistentDirectory":"@WORK@/data","contractVersion":1}}
+*	1	call	{"id":"b3","method":"extension.load","args":{"jar":"@OUT@/bench-extension.jar"}}
+*	1	call	{"id":"b4","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+*	1	call	{"id":"b6","method":"source.search","args":{"sourceId":"1441373392861797173","page":1,"query":"moon"}}
+*	1	call	{"id":"b8","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+popular x10	10	call	{"id":"b5","method":"source.popular","args":{"sourceId":"1441373392861797173","page":1}}
+search x10	10	call	{"id":"b7","method":"source.search","args":{"sourceId":"1441373392861797173","page":1,"query":"moon"}}
+details+chapters x10	10	call	{"id":"b9","method":"source.mangaUpdate","args":{"sourceId":"1441373392861797173","manga":{"url":"/series/item-1","title":"Paper Crane"}}}
+*	1	java	shukan/bench/Micro regex @FIXTURES@
+regex x10	10	java	shukan/bench/Micro regex @FIXTURES@
+*	1	java	shukan/bench/Micro jsoup @FIXTURES@
+jsoup x10	10	java	shukan/bench/Micro jsoup @FIXTURES@
+*	1	java	shukan/bench/Micro json @FIXTURES@
+json x10	10	java	shukan/bench/Micro json @FIXTURES@
+*	1	java	shukan/bench/Micro strings @FIXTURES@
+strings x10	10	java	shukan/bench/Micro strings @FIXTURES@
