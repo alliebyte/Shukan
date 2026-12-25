@@ -20,4 +20,24 @@ struct WebViewTests {
         let result = try await WKWebView().evaluateJavaScript(script)
         #expect(HostWebView.encode(result) == json)
     }
+
+    @Test func aLinkToANewWindowOpensInTheSameOne() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appending(path: "first.html")
+        try Data(#"<title>First</title><a target="_blank" href="login.html">Log in</a>"#.utf8).write(to: first)
+        try Data("<title>Login</title>".utf8).write(to: folder.appending(path: "login.html"))
+
+        let browser = SiteBrowser()
+        func wait(for title: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while browser.title != title, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(browser.title == title)
+        }
+        browser.webView.loadFileURL(first, allowingReadAccessTo: folder)
+        try await wait(for: "First")
+        _ = try await browser.webView.evaluateJavaScript("document.querySelector('a').click()")
+        try await wait(for: "Login")
+    }
 }

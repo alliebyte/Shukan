@@ -58,7 +58,7 @@ struct SiteBrowserView: View {
 }
 
 @MainActor @Observable
-final class SiteBrowser: NSObject, WKNavigationDelegate {
+final class SiteBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     private(set) var title = ""
     private(set) var progress = 0.0
@@ -74,6 +74,7 @@ final class SiteBrowser: NSObject, WKNavigationDelegate {
         webView.allowsBackForwardNavigationGestures = true
         super.init()
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         observations = [
             webView.observe(\.estimatedProgress) { [weak self] view, _ in
                 let value = view.estimatedProgress
@@ -119,6 +120,15 @@ final class SiteBrowser: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { await sendCookies() }
+    }
+
+    /// A link or script that asks for a new window (many logins do) goes on in this one.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let scheme = navigationAction.request.url?.scheme, scheme != "about" {
+            webView.load(navigationAction.request)
+        }
+        return nil
     }
 
     private static func json(_ cookie: HostCookie) -> [String: Any] {
