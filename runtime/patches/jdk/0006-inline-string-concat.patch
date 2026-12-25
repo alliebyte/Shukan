@@ -1,0 +1,15 @@
+java.base already concatenates strings with ordinary code. In the other modules (XML, SQL, logging)
+each concatenation made the VM generate classes when it first ran, which our interpreter pays for.
+
+diff --git a/make/CompileJavaModules.gmk b/make/CompileJavaModules.gmk
+index b4ee5e78a..a9f7dd36c 100644
+--- a/make/CompileJavaModules.gmk
++++ b/make/CompileJavaModules.gmk
+@@ -108,6 +108,7 @@ $(eval $(call SetupJavaCompilation, $(MODULE), \
+     EXCLUDE_FILES := $(EXCLUDE_FILES), \
+     KEEP_ALL_TRANSLATIONS := $(KEEP_ALL_TRANSLATIONS), \
+     JAVAC_FLAGS := \
++        -XDstringConcat=inline \
+         $(DOCLINT) \
+         $(JAVAC_FLAGS) \
+         --module-source-path $(MODULESOURCEPATH) \

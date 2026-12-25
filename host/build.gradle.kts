@@ -46,6 +46,9 @@ kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
         freeCompilerArgs.add("-Xjdk-release=17")
+        // Without these, the VM generates code for every lambda and string template when it first runs,
+        // which is a quarter of what starting the host costs. As classes they are in the class cache.
+        freeCompilerArgs.addAll("-Xlambdas=class", "-Xsam-conversions=class", "-Xstring-concat=inline")
     }
 }
 
@@ -56,6 +59,7 @@ java {
 
 tasks.withType<JavaCompile>().configureEach {
     options.release = 17
+    options.compilerArgs.add("-XDstringConcat=inline")
 }
 
 application {
