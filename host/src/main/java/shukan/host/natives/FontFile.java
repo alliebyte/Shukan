@@ -13,11 +13,21 @@ public final class FontFile {
     public FontFile(String path) {
         font = Natives.fontOpen(path);
         if (font != 0) {
-            Natives.Leftovers.CLEANER.register(this, closing(font));
+            Natives.Leftovers.CLEANER.register(this, new Closing(font));
         }
     }
 
-    private static Runnable closing(long font) {
-        return () -> Natives.fontClose(font);
+    /** Not a lambda: one that holds a long would need method handle classes made at run time. */
+    private static final class Closing implements Runnable {
+        private final long font;
+
+        Closing(long font) {
+            this.font = font;
+        }
+
+        @Override
+        public void run() {
+            Natives.fontClose(font);
+        }
     }
 }
