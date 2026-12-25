@@ -201,7 +201,7 @@ public actor ExtensionService {
             throw ExtensionServiceError.decoding("Could not read the answer to \(method): \(error)")
         }
         if let failure = envelope.error {
-            if failure.code == .cancelled { throw ExtensionServiceError.cancelled }
+            // "cancelled" included: this task was not (see above), so the extension gave up by itself.
             throw ExtensionServiceError.host(failure)
         }
         guard let result = envelope.ok else {
