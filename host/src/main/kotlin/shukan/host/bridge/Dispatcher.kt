@@ -178,10 +178,8 @@ internal object HostState {
             extensions.values.firstNotNullOfOrNull { other -> other.sources.lastOrNull { it.id == source.id } }
                 ?.let { sources[source.id] = it }
         }
-        try {
-            entry.loaded.loader?.close()
-        } catch (_: IOException) {
-        }
+        // The class loader is not closed: a call that is still running may need another of the
+        // extension's classes. The collector closes the jar once nothing uses the extension.
         return true
     }
 

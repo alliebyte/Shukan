@@ -317,6 +317,8 @@ honoured.
   it stays and `unloaded` is `false`. Without `retiredJar` the unload is the plain one: whatever jar
   is loaded is unloaded, and any jar may be loaded again. The app retires a jar only after its
   records no longer name it, and gives every installed version its own file name.
+- Calls that are running when their extension is unloaded finish normally. If two loaded extensions
+  have a source with the same id, the one loaded last answers, and the other once that one is unloaded.
 - `extension.load` runs the extension's constructor, so it can fail with `extensionFailed`.
 - APK conversion verifies the APK with Android's signature verifier before translating the DEX.
   The host caches converted jars by the SHA-256 of the APK bytes within the supplied cache directory.

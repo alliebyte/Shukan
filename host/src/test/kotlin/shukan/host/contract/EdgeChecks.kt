@@ -112,6 +112,14 @@ internal fun edgeChecks(
     Thread.sleep(200)
     check("and no partial file stays", images.listFiles()!!.none { it.name.endsWith(".tmp") }) { images.list()!!.joinToString() }
 
+    // An update or a removal while the old version is still working.
+    var late: JsonObject? = null
+    val working = thread { late = details("late") }
+    Thread.sleep(250)
+    call("extension.unload", buildJsonObject { put("packageName", "shukan.contracttest") })
+    working.join()
+    check("a call finishes although its extension was unloaded meanwhile", late?.title() == "Late") { late.toString() }
+
     // Two extensions can carry the same source (a fork of another repository's extension).
     val twin = copyAs(jar, "shukan.contracttest.twin", File(folder, "twin.jar"))
     fun popular() = call("source.popular", buildJsonObject { put("sourceId", sourceId); put("page", 1) })

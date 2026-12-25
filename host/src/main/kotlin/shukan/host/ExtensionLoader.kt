@@ -31,7 +31,7 @@ data class ExtensionInfo(
 class LoadedExtension(
     val info: ExtensionInfo,
     val sources: List<Source>,
-    /** The class loader holding the extension's classes; closed when the extension is unloaded. */
+    /** The class loader holding the extension's classes. Closing it breaks calls that are still running. */
     val loader: URLClassLoader? = null,
 )
 
