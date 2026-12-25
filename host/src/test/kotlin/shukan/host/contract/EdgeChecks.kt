@@ -112,6 +112,20 @@ internal fun edgeChecks(
     Thread.sleep(200)
     check("and no partial file stays", images.listFiles()!!.none { it.name.endsWith(".tmp") }) { images.list()!!.joinToString() }
 
+    // Two extensions can carry the same source (a fork of another repository's extension).
+    val twin = copyAs(jar, "shukan.contracttest.twin", File(folder, "twin.jar"))
+    fun popular() = call("source.popular", buildJsonObject { put("sourceId", sourceId); put("page", 1) })
+    fun unload(name: String) = call("extension.unload", buildJsonObject { put("packageName", name) })
+    load(jar)
+    load(twin)
+    unload("shukan.contracttest")
+    check("unloading one of two extensions with the same source leaves the other's", "ok" in popular()) { popular().toString() }
+    load(jar)
+    unload("shukan.contracttest.twin")
+    check("also the other way round", "ok" in popular()) { popular().toString() }
+    load(jar)
+    check("and loading it again brings its source back", "ok" in popular()) { popular().toString() }
+
     // Android's editor starts anew after apply() and commit().
     for (preferences in listOf(MemorySharedPreferences(), FileSharedPreferences(File(folder, "editor.json")))) {
         val name = preferences.javaClass.simpleName

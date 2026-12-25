@@ -115,7 +115,10 @@ internal object HostState {
             }
         val key = keyOf(jar)
         val existing = extensions[info.packageName]
-        if (existing != null && existing.jarKey == key) return describe(existing)
+        if (existing != null && existing.jarKey == key) {
+            existing.sources.forEach { sources[it.id] = it }
+            return describe(existing)
+        }
         if (existing != null) unloadLocked(info.packageName)
 
         val loaded =
@@ -169,7 +172,12 @@ internal object HostState {
 
     private fun unloadLocked(packageName: String): Boolean {
         val entry = extensions.remove(packageName) ?: return false
-        entry.sources.forEach { sources.remove(it.id) }
+        for (source in entry.sources) {
+            // Another extension may carry the same source; what it loaded stays, or takes over.
+            if (!sources.remove(source.id, source)) continue
+            extensions.values.firstNotNullOfOrNull { other -> other.sources.lastOrNull { it.id == source.id } }
+                ?.let { sources[source.id] = it }
+        }
         try {
             entry.loaded.loader?.close()
         } catch (_: IOException) {
@@ -438,6 +446,8 @@ internal object Dispatcher {
         } catch (e: Throwable) {
             temporary.delete()
             throw e
+        } finally {
+            temporaries.remove(temporary.path)
         }
         return buildJsonObject {
             put("path", destination.path)
@@ -446,6 +456,18 @@ internal object Dispatcher {
             if (imageUrl != null) put("imageUrl", imageUrl)
         }
     }
+
+    /** Temporary files being written. */
+    private val temporaries = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * `destination.tmp`, or `destination.1.tmp` and so on while a cancelled call for the same
+     * destination has not let go of the first. Few names, so what a killed app leaves is overwritten.
+     */
+    private fun reserveTemporary(destination: File): File =
+        generateSequence(0) { it + 1 }
+            .map { if (it == 0) "${destination.path}.tmp" else "${destination.path}.$it.tmp" }
+            .first { temporaries.add(it) }.let(::File)
 
     private fun imageTooLarge() =
         BridgeException("network", "The site sent a file too large for an image.", buildJsonObject { put("kind", "other") })
@@ -468,8 +490,6 @@ internal object Dispatcher {
 
     private fun preferences(args: JsonObject): JsonElement {
         val source = configurableSourceOf(args)
-        } finally {
-            temporaries.remove(temporary.path)
         val screen = buildPreferenceScreen(source)
         return buildJsonObject { put("preferences", screen.toPreferencesJson()) }
     }
@@ -479,18 +499,6 @@ internal object Dispatcher {
         val key = args.requireString("key")
         if (key.isEmpty()) throw BridgeException.invalid("key", "must not be empty")
         val screen = buildPreferenceScreen(source)
-    /** Temporary files being written. */
-    private val temporaries = ConcurrentHashMap.newKeySet<String>()
-
-    /**
-     * `destination.tmp`, or `destination.1.tmp` and so on while a cancelled call for the same
-     * destination has not let go of the first. Few names, so what a killed app leaves is overwritten.
-     */
-    private fun reserveTemporary(destination: File): File =
-        generateSequence(0) { it + 1 }
-            .map { if (it == 0) "${destination.path}.tmp" else "${destination.path}.$it.tmp" }
-            .first { temporaries.add(it) }.let(::File)
-
         val preference = screen.findPreference(key)
             ?: throw BridgeException.invalid("key", "is not a preference of \"${source.name}\"")
         val accepted = applyPreferenceValue(preference, args["value"])
