@@ -184,7 +184,8 @@ public actor LocalLibrary {
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             let isFolder = (try? source.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            let name = Self.normalized(source.lastPathComponent)
+            var name = Self.normalized(source.lastPathComponent)
+            if isFolder { name = Self.visible(name) }
             guard isFolder || Self.isArchive(name) else { result.failed += 1; continue }
             let folder = Self.folderName(series)
             guard isFolder || !folder.isEmpty else { result.failed += 1; continue }
@@ -217,9 +218,11 @@ public actor LocalLibrary {
     /// `text` as a folder name that is safe, visible and not nested.
     public static func folderName(_ text: String) -> String {
         let cleaned = text.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 }
-        let trimmed = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines).drop { $0 == "." }
-        return normalized(String(trimmed.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmed = String(cleaned).drop { $0 == "." || $0.isWhitespace }
+        return visible(normalized(String(trimmed.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)))
     }
+
+    private static func visible(_ folder: String) -> String { folder == inbox ? "\(inbox) 2" : folder }
 
     /// A series name for some chapter files: what their names share, without a trailing chapter or
     /// volume marker. "Example v01.cbz" and "Example v02.cbz" give "Example".

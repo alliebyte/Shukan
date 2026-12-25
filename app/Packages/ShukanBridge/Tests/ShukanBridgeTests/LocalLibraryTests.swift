@@ -341,6 +341,19 @@ struct LocalLibraryTests {
         #expect(await library.path(of: files[0]) == nil)
     }
 
+    /// "Inbox" is where iOS puts files sent from other apps, which are never listed.
+    @Test func nothingImportedIsHidden() async throws {
+        let home = try Scratch(), other = try Scratch()
+        let file = try other.zip("1.cbz", ["1.png": page])
+        try other.write("Inbox/1.png")
+        let library = library(home)
+        #expect(try await library.importItems([other.url.appending(path: "Inbox")], series: "").added == 1)
+        #expect(try await library.importItems([file], series: "Inbox").added == 1)
+        #expect(try await library.importItems([file], series: ". .Dots").added == 1)
+        #expect(await library.series().map(\.url) == ["Dots", "Inbox 2"])
+        #expect(try await library.importItems([other.url.appending(path: "Inbox")], series: "").skipped == 1)
+    }
+
     @Test func suggestsASeriesName() {
         #expect(LocalLibrary.suggestedSeries(for: ["Example v01.cbz", "Example v02.cbz"]) == "Example")
         #expect(LocalLibrary.suggestedSeries(for: ["Example - Chapter 9.cbz", "Example - Chapter 10.cbz"]) == "Example")
