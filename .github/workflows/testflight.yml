@@ -1,10 +1,9 @@
 name: TestFlight
 
+# Manual fallback: version tags are uploaded by CircleCI (.circleci/config.yml). To use this
+# instead, run it by hand with a version tag chosen as the ref.
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,7 +20,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
-    if: github.event.created
     runs-on: xcode-27
     timeout-minutes: 120
     environment: testflight

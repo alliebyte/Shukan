@@ -1,19 +1,16 @@
 name: Release
 
-# A new version tag publishes a GitHub release with generated notes, an unsigned IPA for sideloading
+# Manual fallback: version tags are released by CircleCI (.circleci/config.yml). Run by hand for an
+# existing tag, this publishes a GitHub release with generated notes, an unsigned IPA for sideloading
 # (AltStore, SideStore, Feather and similar tools re-sign it on the device), and source.json, the
 # repository file those tools read to offer updates.
 #
 # Every release is built as a draft and published last, so a half-finished run is never visible.
 # A published release is never changed unless it has no assets at all (a backfill, taken back to
-# draft first). Release notes are drafted with OpenCode when the OPENCODE_CLIENT_ID secret is set;
+# draft first). Release notes are drafted with OpenCode when the OPENCODE_API_KEY secret is set;
 # otherwise, or on any failure, GitHub's generated notes are kept.
 
 on:
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
     inputs:
       tag:
@@ -37,7 +34,6 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: write
-      id-token: write
     defaults:
       run:
         shell: bash
@@ -153,34 +149,14 @@ jobs:
           gh release upload "$TAG" "$IPA_PATH" --clobber
           gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/notes.md"
 
-      - name: Sign in to OpenCode
-        continue-on-error: true
-        env:
-          AUDIENCE: https://opencode.ai/console
-          CLIENT_ID: ${{ secrets.OPENCODE_CLIENT_ID }}
-        run: |
-          # Exchanges this run's GitHub OIDC token for a short-lived OpenCode key (about an hour).
-          [ -n "$CLIENT_ID" ] || { echo "No OPENCODE_CLIENT_ID secret; skipping."; exit 0; }
-          oidc=$(curl -sSf --max-time 60 --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
-          token=$(curl -sSf --max-time 60 https://opencode.ai/console/auth/oauth/token \
-            -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
-            -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
-            -d client_id="$CLIENT_ID" \
-            -d subject_token="$oidc" | jq -r .access_token)
-          if [ -z "$token" ] || [ "$token" = null ]; then
-            echo "::warning::OpenCode sign-in returned no token; keeping generated notes."
-            exit 0
-          fi
-          echo "::add-mask::$token"
-          echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
-
       - name: Draft release notes with OpenCode
         continue-on-error: true
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           # Best effort: any failure keeps the generated notes that are already on the release.
           if [ -z "${OPENCODE_API_KEY:-}" ]; then
-            echo "No OpenCode key; keeping generated notes."
+            echo "No OPENCODE_API_KEY secret; keeping generated notes."
             exit 0
           fi
           if grep -qF '<!-- opencode-summary -->' "$RUNNER_TEMP/notes.md"; then
@@ -203,7 +179,7 @@ jobs:
             ($commits | split("\n") | map(select(length > 0)) | .[:60] | join("\n")) as $subjects |
             ($prs | .[:12000]) as $prtext |
             {
-              model: "glm-5.3",
+              model: "muse-ember-1.1",
               reasoning_effort: "high",
               max_tokens: 20000,
               temperature: 0.2,
@@ -218,7 +194,8 @@ jobs:
                 }
               ]
             }')"
-          raw="$(curl -sSf --max-time 120 https://opencode.ai/zen/v1/chat/completions \
+          raw="$(curl -sSf --max-time 120 https://opencode.ai/inference/go/openai/v1/chat/completions \
+            -A 'release-notes-script/1.0' -H "x-opencode-session: $(uuidgen)" \
             -H "Authorization: Bearer $OPENCODE_API_KEY" -H 'Content-Type: application/json' \
             -d "$prompt")" || {
             echo "::warning::OpenCode request failed; keeping generated notes."

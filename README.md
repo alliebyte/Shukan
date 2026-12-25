@@ -179,9 +179,9 @@ Kotlin contract tests, is described in [docs/verify.md](docs/verify.md).
 
 ### Build an IPA for your own device
 
-The release workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) builds an
-unsigned IPA. You can do the same locally from the repository root, then sign and install it with
-AltStore, SideStore or Feather (Xcode's device installer needs a signed, provisioned app):
+The release script ([`.circleci/release.sh`](.circleci/release.sh)) builds an unsigned IPA. You can
+do the same locally from the repository root, then sign and install it with AltStore, SideStore or
+Feather (Xcode's device installer needs a signed, provisioned app):
 
 ```bash
 IOS_SDKS=iphoneos runtime/build-all.sh   # device runtime only

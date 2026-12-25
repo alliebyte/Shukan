@@ -1,0 +1,134 @@
+version: 2.1
+
+# A version tag (v1.2 or v1.2.3) builds the app's Java runtime once, then in parallel:
+#   release     an unsigned IPA for sideloading, and source.json, on a GitHub release
+#   testflight  a signed build uploaded to TestFlight, then assigned to its groups
+#
+# To rehearse without publishing or uploading anything, trigger a pipeline on a branch with the
+# parameter dry_run set to true. Any other push runs nothing.
+#
+# Contexts (files are base64 encoded):
+#   shukan-release     GH_TOKEN (this repository: Contents read and write, Pull requests read),
+#                      OPENCODE_API_KEY (optional; without it GitHub's generated notes are kept)
+#   shukan-testflight  APPLE_DISTRIBUTION_P12, APPLE_DISTRIBUTION_P12_PASSWORD,
+#                      APPLE_APP_STORE_PROFILE, APP_STORE_CONNECT_PRIVATE_KEY_BASE64,
+#                      APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID,
+#                      ASC_APP_ID, ASC_TESTFLIGHT_GROUP_IDS
+
+parameters:
+  dry_run:
+    type: boolean
+    default: false
+
+executors:
+  mac:
+    macos:
+      xcode: "27.2"
+    resource_class: m4pro.medium
+
+jobs:
+  runtime:
+    executor: mac
+    steps:
+      - checkout
+      - run:
+          name: Install runtime build tools
+          command: |
+            xcodebuild -version
+            brew install autoconf cmake make openjdk@17 openjdk@21 python@3.13
+            echo "export PATH=\"$(brew --prefix python@3.13)/libexec/bin:\$PATH\"" >> "$BASH_ENV"
+            echo "export JAVA_HOME=\"$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home\"" >> "$BASH_ENV"
+      - run:
+          name: Build the iOS runtime and Kotlin host
+          command: IOS_SDKS=iphoneos bash runtime/build-all.sh
+          no_output_timeout: 40m
+      - persist_to_workspace:
+          root: .
+          paths:
+            - build/ios-runtime
+            - build/bundled-extensions
+
+  release:
+    executor: mac
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install release tools
+          command: brew install gh jq
+      - run:
+          name: Build the sideload IPA and publish the release
+          command: .circleci/release.sh
+          no_output_timeout: 30m
+
+  testflight:
+    executor: mac
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Install Node.js
+          command: command -v node || brew install node
+      - run:
+          name: Archive, sign and upload to TestFlight
+          command: .circleci/testflight.sh
+          no_output_timeout: 30m
+      - persist_to_workspace:
+          root: .
+          paths:
+            - build/testflight.env
+
+  # Apart from the upload, so a rerun from failed picks up the build that was already uploaded.
+  assign-groups:
+    docker:
+      - image: cimg/node:lts
+    resource_class: small
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Wait for Apple and assign TestFlight groups
+          command: |
+            if [ -z "$CIRCLE_TAG" ]; then
+              echo "No version tag: nothing was uploaded, so there is nothing to assign."
+              exit 0
+            fi
+            set -a
+            . build/testflight.env
+            ASC_KEY="$(printf '%s' "$APP_STORE_CONNECT_PRIVATE_KEY_BASE64" | base64 --decode)"
+            ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID"
+            ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER_ID"
+            node .github/scripts/assign-testflight-groups.mjs
+          no_output_timeout: 40m
+
+job-groups:
+  release-all:
+    # Every job needs the filter itself, or CircleCI would not run it for a tag.
+    jobs:
+      - runtime:
+          filters: &tag-or-dry-run 'pipeline.git.tag matches /^v[0-9]+\.[0-9]+(\.[0-9]+)?$/ or pipeline.parameters.dry_run'
+      - release:
+          requires: [runtime]
+          context: shukan-release
+          filters: *tag-or-dry-run
+      - testflight:
+          requires: [runtime]
+          context: shukan-testflight
+          filters: *tag-or-dry-run
+      - assign-groups:
+          requires: [testflight]
+          context: shukan-testflight
+          filters: *tag-or-dry-run
+
+workflows:
+  release:
+    jobs:
+      # One release at a time, so two never read the same feed or pick the same build number. The
+      # whole group queues from its first job: CircleCI skips an older pipeline that joins a serial
+      # group after a newer one, which would happen if only the last jobs were serialized.
+      - release-all:
+          serial-group: << pipeline.project.slug >>/release
+          filters: *tag-or-dry-run
