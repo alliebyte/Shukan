@@ -339,6 +339,13 @@ private fun extraChecks(
     val missing = File(destination, "missing.png")
     val failed = call("source.fetchUrl", buildJsonObject { put("sourceId", sourceId); put("url", "${server.baseUrl}/no-such-file.png"); put("destination", missing.path) })
     check("a failed download is an http error and leaves no file", errorCode(failed) == "http" && !missing.exists() && !File(missing.path + ".tmp").exists()) { failed.toString() }
+    // An answer too large for an image ends the request instead of filling the storage.
+    val tooLarge = File(destination, "too-large.png")
+    for (path in listOf("huge", "endless")) {
+        val refused = call("source.fetchUrl", buildJsonObject { put("sourceId", sourceId); put("url", "${server.baseUrl}/img/$path.png"); put("destination", tooLarge.path) })
+        check("an image of $path size is a network error and leaves no file",
+            errorCode(refused) == "network" && !tooLarge.exists() && !File(tooLarge.path + ".tmp").exists()) { refused.toString() }
+    }
     check("no .tmp files are left in the image folder", destination.walkTopDown().none { it.name.endsWith(".tmp") }) { destination.walkTopDown().joinToString("\n") }
 
     // extension.load checks the signature too, so an altered jar is never loaded.

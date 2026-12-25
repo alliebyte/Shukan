@@ -108,6 +108,19 @@ class TestServer(
                     // The timeout test closes the connection while the response is streaming.
                 }
             }
+            // Never stops sending (/img/endless.png), or announces a terabyte (/img/huge.png).
+            path == "/img/endless.png" || path == "/img/huge.png" -> {
+                exchange.responseHeaders.add("Content-Type", "image/png")
+                exchange.sendResponseHeaders(200, if (path == "/img/huge.png") 1L shl 40 else 0)
+                val chunk = ByteArray(64 * 1024)
+                try {
+                    while (true) exchange.responseBody.write(chunk)
+                } catch (_: IOException) {
+                    // The host gave up, as it should.
+                } finally {
+                    exchange.close()
+                }
+            }
             (parts.size == 2 && (parts[0] == "img" || parts[0] == "covers")) ->
                 if (refererOk(exchange)) reply(exchange, 200, "image/png", PNG) else reply(exchange, 403, "text/plain", "no referer")
             else -> reply(exchange, 404, "text/plain", "not found")

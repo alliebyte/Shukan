@@ -32,6 +32,9 @@ import java.util.concurrent.ConcurrentHashMap
 const val CONTRACT_VERSION = 1
 const val HOST_VERSION = "0.1.3"
 
+/** The largest image saved. A page is a few megabytes; this stops an endless answer from filling the storage. */
+private const val MAX_IMAGE_BYTES = 128L * 1024 * 1024
+
 /** Everything the host keeps between calls: the loaded extensions and the calls in flight. */
 internal object HostState {
     @Volatile
@@ -363,7 +366,10 @@ internal object Dispatcher {
         return saveBody(response, destination, url)
     }
 
-    /** Writes the body to `destination.tmp`, then renames it, so a half-written file is never taken for an image. */
+    /**
+     * Writes the body to `destination.tmp`, then renames it, so a half-written file is never taken for an image.
+     * A body over [MAX_IMAGE_BYTES] ends the request.
+     */
     private suspend fun saveBody(
         response: okhttp3.Response,
         destination: File,
@@ -375,7 +381,19 @@ internal object Dispatcher {
         try {
             response.use { r ->
                 HttpTransport.observeImageRoute(destination.name, r)
-                temporary.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+                if (r.body.contentLength() > MAX_IMAGE_BYTES) throw imageTooLarge()
+                temporary.outputStream().use { out ->
+                    val input = r.body.byteStream()
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var written = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        written += count
+                        if (written > MAX_IMAGE_BYTES) throw imageTooLarge()
+                        out.write(buffer, 0, count)
+                    }
+                }
             }
             if (temporary.length() == 0L) {
                 throw BridgeException("network", "The site sent an empty file.", buildJsonObject { put("kind", "other") })
@@ -394,6 +412,9 @@ internal object Dispatcher {
             if (imageUrl != null) put("imageUrl", imageUrl)
         }
     }
+
+    private fun imageTooLarge() =
+        BridgeException("network", "The site sent a file too large for an image.", buildJsonObject { put("kind", "other") })
 
     private fun mangaUrl(args: JsonObject): JsonElement {
         val source = httpSourceOf(args)
