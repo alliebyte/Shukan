@@ -69,10 +69,10 @@ index 0214d85..9ec3152 100644
  	PERFORM_ACTION(reportMethodEnter(REGISTER_ARGS));
 diff --git a/runtime/vm/FastBytecodeLoop.hpp b/runtime/vm/FastBytecodeLoop.hpp
 new file mode 100644
-index 0000000..2b189bb
+index 0000000..7b18f5d
 --- /dev/null
 +++ b/runtime/vm/FastBytecodeLoop.hpp
-@@ -0,0 +1,875 @@
+@@ -0,0 +1,936 @@
 +/*
 + * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 OR GPL-2.0-only WITH OpenJDK-assembly-exception-1.0
 + */
@@ -97,24 +97,70 @@ index 0000000..2b189bb
 +
 +namespace {
 +
-+struct FastEntry;
++union FastEntry;
 +
 +/*
 + * sp, pc, a0, literals, thread: as in run.
 + * tos: *sp. For a slot with an int or float only the low 32 bits count.
-+ * table: fastTable.
++ * table: fastTable, see FastEntry.
 + * cp: the constant pool of literals, or NULL if literals is NULL.
 + */
 +#define FAST_PARAMS UDATA *sp, U_8 *pc, UDATA *a0, J9Method *literals, J9VMThread *thread, UDATA tos, FastEntry const *table, J9ConstantPool *cp
 +#define FAST_ARGS sp, pc, a0, literals, thread, tos, table, cp
 +#define FAST_CALL __attribute__((preserve_none))
 +
-+struct FastEntry {
++/*
++ * What to do for a bytecode. fastTable has two parts: first what to do after another bytecode, then,
++ * from FAST_HANDLERS on, the handler of each bytecode.
++ *
++ * Processors predict a jump with two outcomes much better than one with a hundred, and wrong guesses
++ * are most of the cost of real code. About a third of all bytecodes only push a local or a small
++ * constant. So in the first part these have no handler but a description of the value, and whatever
++ * comes before them does them as well, up to two in a row.
++ */
++union FastEntry {
 +	FAST_CALL void (*handler)(FAST_PARAMS);
++	UDATA push;
 +};
++#define FAST_HANDLERS 256
++/* A push, which no address of a function looks like. With no other bit: of the int in the low half. */
++#define FAST_PUSH ((UDATA)1 << 63)
++/* A push of a local. All of push is then the negative number of bytes from a0 + 1 to the local. */
++#define FAST_LOCAL ((UDATA)1 << 62)
++/* A push of the local whose number is in the next byte. */
++#define FAST_WIDE ((UDATA)1 << 61)
 +
 +#define FAST(name) FAST_CALL void fast_##name(FAST_PARAMS)
-+#define NEXT() __attribute__((musttail)) return table[*pc].handler(FAST_ARGS)
++/* Makes the compiler finish sp and pc here, instead of keeping their old and new values for each outcome. */
++#define SETTLE() __asm__("" : "+r"(sp), "+r"(pc))
++#define DO_PUSH(entry) \
++	do { \
++		if (0 != ((entry).push & FAST_LOCAL)) { \
++			tos = *(UDATA *)((UDATA)(a0 + 1) + (entry).push); \
++		} else if (0 != ((entry).push & FAST_WIDE)) { \
++			tos = *(a0 - pc[1]); \
++			pc += 1; \
++		} else { \
++			tos = INT((entry).push); \
++		} \
++		pc += 1; \
++		*--sp = tos; \
++		SETTLE(); \
++	} while (0)
++#define NEXT() \
++	do { \
++		SETTLE(); \
++		FastEntry next = table[*pc]; \
++		if (0 != (next.push & FAST_PUSH)) { \
++			DO_PUSH(next); \
++			next = table[*pc]; \
++			if (0 != (next.push & FAST_PUSH)) { \
++				DO_PUSH(next); \
++				next = table[FAST_HANDLERS + *pc]; \
++			} \
++		} \
++		__attribute__((musttail)) return next.handler(FAST_ARGS); \
++	} while (0)
 +#define EXIT() __attribute__((musttail)) return fastExit(FAST_ARGS)
 +#define EXIT_IF(condition) do { if (J9_UNEXPECTED(condition)) { EXIT(); } } while (0)
 +/* Push a value and go on, with n bytes of bytecode done. */
@@ -888,39 +934,54 @@ index 0000000..2b189bb
 +#pragma clang diagnostic ignored "-Winitializer-overrides"
 +#pragma clang diagnostic ignored "-Wc99-designator"
 +#pragma clang diagnostic ignored "-Wreorder-init-list"
++#define FAST_BYTECODES \
++	E(nop), E(aconstnull), E(iconstm1), SAME(iconst0, aconstnull), E(iconst1), E(iconst2), E(iconst3), E(iconst4), E(iconst5), \
++	SAME(fconst0, aconstnull), E(lconst0), E(lconst1), SAME(dconst0, lconst0), E(bipush), E(sipush), E(ldc), E(ldcw), E(ldc2lw), SAME(ldc2dw, ldc2lw), \
++	E(aload), SAME(iload, aload), SAME(fload, aload), E(lload), SAME(dload, lload), \
++	E(aload0), E(aload1), E(aload2), E(aload3), \
++	SAME(iload0, aload0), SAME(iload1, aload1), SAME(iload2, aload2), SAME(iload3, aload3), \
++	SAME(fload0, aload0), SAME(fload1, aload1), SAME(fload2, aload2), SAME(fload3, aload3), \
++	E(lload0), E(lload1), E(lload2), E(lload3), \
++	SAME(dload0, lload0), SAME(dload1, lload1), SAME(dload2, lload2), SAME(dload3, lload3), \
++	E(astore), SAME(istore, astore), SAME(fstore, astore), E(lstore), SAME(dstore, lstore), \
++	E(astore0), E(astore1), E(astore2), E(astore3), \
++	SAME(istore0, astore0), SAME(istore1, astore1), SAME(istore2, astore2), SAME(istore3, astore3), \
++	SAME(fstore0, astore0), SAME(fstore1, astore1), SAME(fstore2, astore2), SAME(fstore3, astore3), \
++	E(lstore0), E(lstore1), E(lstore2), E(lstore3), \
++	SAME(dstore0, lstore0), SAME(dstore1, lstore1), SAME(dstore2, lstore2), SAME(dstore3, lstore3), \
++	E(iinc), E(pop), E(pop2), E(dup), E(dupx1), E(dupx2), E(dup2), E(swap), \
++	E(iadd), E(isub), E(imul), E(iand), E(ior), E(ixor), E(ishl), E(ishr), E(iushr), E(ineg), E(idiv), E(irem), E(ldiv), E(lrem), E(lneg), \
++	E(ladd), E(lsub), E(lmul), E(land), E(lor), E(lxor), E(lshl), E(lshr), E(lushr), E(lcmp), \
++	E(i2l), E(l2i), E(i2b), E(i2c), E(i2s), \
++	E(ifeq), E(ifne), E(iflt), E(ifge), E(ifgt), E(ifle), E(ifnull), E(ifnonnull), \
++	E(ificmpeq), E(ificmpne), E(ificmplt), E(ificmpge), E(ificmpgt), E(ificmple), E(ifacmpeq), E(ifacmpne), \
++	E(goto), E(tableswitch), E(lookupswitch), \
++	E(getfield), E(aload0getfield), E(putfield), E(getstatic), \
++	E(arraylength), E(iaload), E(laload), E(aaload), E(baload), E(caload), E(saload), SAME(faload, iaload), SAME(daload, laload), \
++	E(iastore), E(lastore), E(aastore), E(bastore), E(castore), SAME(sastore, castore), SAME(fastore, iastore), SAME(dastore, lastore), \
++	E(checkcast), E(instanceof), E(new), E(newdup), E(newarray), E(anewarray), \
++	E(invokevirtual), E(invokestatic), E(invokespecial), E(invokeinterface), E(invokeinterface2), \
++	E(invokedynamic), E(monitorenter), E(monitorexit), E(syncReturn0), E(syncReturn1), E(syncReturn2), \
++	E(return0), E(return1), E(return2), E(returnFromConstructor), E(returnZ), E(returnB), E(returnC), E(returnS)
++#define FAST_PUSH_LOCAL(number) { .push = (UDATA)-(IDATA)(((number) + 1) * sizeof(UDATA)) }
++#define FAST_PUSH_INT(value) { .push = FAST_PUSH | (U_32)(value) }
++#define FAST_PUSH_LOCALS(type) \
++	[JB##type##0] = FAST_PUSH_LOCAL(0), [JB##type##1] = FAST_PUSH_LOCAL(1), [JB##type##2] = FAST_PUSH_LOCAL(2), [JB##type##3] = FAST_PUSH_LOCAL(3), \
++	[JB##type] = { .push = FAST_PUSH | FAST_WIDE }
++FastEntry const fastTable[2 * FAST_HANDLERS] = {
++	[0 ... (2 * FAST_HANDLERS) - 1] = { fastExit },
 +#define E(name) [JB##name] = { fast_##name }
 +/* A bytecode with the same effect as another one */
 +#define SAME(name, other) [JB##name] = { fast_##other }
-+FastEntry const fastTable[256] = {
-+	[0 ... 255] = { fastExit },
-+	E(nop), E(aconstnull), E(iconstm1), SAME(iconst0, aconstnull), E(iconst1), E(iconst2), E(iconst3), E(iconst4), E(iconst5),
-+	SAME(fconst0, aconstnull), E(lconst0), E(lconst1), SAME(dconst0, lconst0), E(bipush), E(sipush), E(ldc), E(ldcw), E(ldc2lw), SAME(ldc2dw, ldc2lw),
-+	E(aload), SAME(iload, aload), SAME(fload, aload), E(lload), SAME(dload, lload),
-+	E(aload0), E(aload1), E(aload2), E(aload3),
-+	SAME(iload0, aload0), SAME(iload1, aload1), SAME(iload2, aload2), SAME(iload3, aload3),
-+	SAME(fload0, aload0), SAME(fload1, aload1), SAME(fload2, aload2), SAME(fload3, aload3),
-+	E(lload0), E(lload1), E(lload2), E(lload3),
-+	SAME(dload0, lload0), SAME(dload1, lload1), SAME(dload2, lload2), SAME(dload3, lload3),
-+	E(astore), SAME(istore, astore), SAME(fstore, astore), E(lstore), SAME(dstore, lstore),
-+	E(astore0), E(astore1), E(astore2), E(astore3),
-+	SAME(istore0, astore0), SAME(istore1, astore1), SAME(istore2, astore2), SAME(istore3, astore3),
-+	SAME(fstore0, astore0), SAME(fstore1, astore1), SAME(fstore2, astore2), SAME(fstore3, astore3),
-+	E(lstore0), E(lstore1), E(lstore2), E(lstore3),
-+	SAME(dstore0, lstore0), SAME(dstore1, lstore1), SAME(dstore2, lstore2), SAME(dstore3, lstore3),
-+	E(iinc), E(pop), E(pop2), E(dup), E(dupx1), E(dupx2), E(dup2), E(swap),
-+	E(iadd), E(isub), E(imul), E(iand), E(ior), E(ixor), E(ishl), E(ishr), E(iushr), E(ineg), E(idiv), E(irem), E(ldiv), E(lrem), E(lneg),
-+	E(ladd), E(lsub), E(lmul), E(land), E(lor), E(lxor), E(lshl), E(lshr), E(lushr), E(lcmp),
-+	E(i2l), E(l2i), E(i2b), E(i2c), E(i2s),
-+	E(ifeq), E(ifne), E(iflt), E(ifge), E(ifgt), E(ifle), E(ifnull), E(ifnonnull),
-+	E(ificmpeq), E(ificmpne), E(ificmplt), E(ificmpge), E(ificmpgt), E(ificmple), E(ifacmpeq), E(ifacmpne),
-+	E(goto), E(tableswitch), E(lookupswitch),
-+	E(getfield), E(aload0getfield), E(putfield), E(getstatic),
-+	E(arraylength), E(iaload), E(laload), E(aaload), E(baload), E(caload), E(saload), SAME(faload, iaload), SAME(daload, laload),
-+	E(iastore), E(lastore), E(aastore), E(bastore), E(castore), SAME(sastore, castore), SAME(fastore, iastore), SAME(dastore, lastore),
-+	E(checkcast), E(instanceof), E(new), E(newdup), E(newarray), E(anewarray),
-+	E(invokevirtual), E(invokestatic), E(invokespecial), E(invokeinterface), E(invokeinterface2),
-+	E(invokedynamic), E(monitorenter), E(monitorexit), E(syncReturn0), E(syncReturn1), E(syncReturn2),
-+	E(return0), E(return1), E(return2), E(returnFromConstructor), E(returnZ), E(returnB), E(returnC), E(returnS),
++	FAST_BYTECODES,
++#undef E
++#undef SAME
++	FAST_PUSH_LOCALS(aload), FAST_PUSH_LOCALS(iload), FAST_PUSH_LOCALS(fload),
++	[JBaconstnull] = FAST_PUSH_INT(0), [JBfconst0] = FAST_PUSH_INT(0), [JBiconstm1] = FAST_PUSH_INT(-1), [JBiconst0] = FAST_PUSH_INT(0),
++	[JBiconst1] = FAST_PUSH_INT(1), [JBiconst2] = FAST_PUSH_INT(2), [JBiconst3] = FAST_PUSH_INT(3), [JBiconst4] = FAST_PUSH_INT(4), [JBiconst5] = FAST_PUSH_INT(5),
++#define E(name) [FAST_HANDLERS + JB##name] = { fast_##name }
++#define SAME(name, other) [FAST_HANDLERS + JB##name] = { fast_##other }
++	FAST_BYTECODES
 +};
 +#undef E
 +#undef SAME
@@ -942,7 +1003,7 @@ index 0000000..2b189bb
 +	UDATA *sp = thread->sp;
 +	U_8 *pc = thread->pc;
 +	J9Method *literals = thread->literals;
-+	fastTable[*pc].handler(sp, pc, thread->arg0EA, literals, thread, *sp, fastTable, (NULL == literals) ? NULL : J9_CP_FROM_METHOD(literals));
++	fastTable[FAST_HANDLERS + *pc].handler(sp, pc, thread->arg0EA, literals, thread, *sp, fastTable, (NULL == literals) ? NULL : J9_CP_FROM_METHOD(literals));
 +}
 +
 +} /* namespace */
@@ -950,10 +1011,10 @@ index 0000000..2b189bb
 +#endif /* FASTBYTECODELOOP_HPP_ */
 diff --git a/runtime/vm/FastIntrinsics.h b/runtime/vm/FastIntrinsics.h
 new file mode 100644
-index 0000000..1e7640f
+index 0000000..73cb74d
 --- /dev/null
 +++ b/runtime/vm/FastIntrinsics.h
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,119 @@
 +/*
 + * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 OR GPL-2.0-only WITH OpenJDK-assembly-exception-1.0
 + */
@@ -970,7 +1031,8 @@ index 0000000..1e7640f
 +#if !defined(FASTINTRINSICS_H_)
 +#define FASTINTRINSICS_H_
 +
-+#if !defined(DEBUG_VERSION) && (OMR_OVERRIDE_COMPRESS_OBJECT_REFERENCES == 0) && defined(OSX) && defined(J9AARCH64) && defined(__has_attribute)
++/* Not for arm64e, whose signed function pointers leave no bit for FAST_PUSH. */
++#if !defined(DEBUG_VERSION) && !defined(__arm64e__) && (OMR_OVERRIDE_COMPRESS_OBJECT_REFERENCES == 0) && defined(OSX) && defined(J9AARCH64) && defined(__has_attribute)
 +#if __has_attribute(preserve_none) && __has_attribute(musttail)
 +#define FAST_BYTECODE_LOOP
 +#endif /* __has_attribute(preserve_none) && __has_attribute(musttail) */
