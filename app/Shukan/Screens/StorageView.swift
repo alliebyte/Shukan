@@ -150,7 +150,7 @@ struct StorageView: View {
             }
         }
         .navigationTitle("Storage")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
         .task(id: signature) { await refresh() }
         .refreshable { await refresh() }
         .confirmationDialog("Delete downloads for this series?", isPresented: deletingSeriesBinding,

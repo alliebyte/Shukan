@@ -66,7 +66,7 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Clear", role: .destructive) {

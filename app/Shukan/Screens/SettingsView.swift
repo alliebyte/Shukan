@@ -31,9 +31,10 @@ struct SettingsView: View {
                 }
                 Section("Developer") {
                     NavigationLink("Bridge diagnostics") { BridgeDiagnosticsView() }
+                    Toggle("Always Show First-Install Cards", isOn: $alwaysShowGuides)
                     #if DEBUG
                     NavigationLink("Page Image Timings") {
-                        Form { ReaderTimingSettings() }.navigationTitle("Page Image Timings")
+                        Form { ReaderTimingSettings() }.navigationTitle("Page Image Timings").pushedScreen()
                     }
                     #endif
                 }
@@ -47,6 +48,7 @@ struct SettingsView: View {
                             Text("Downloaded chapters stay on this device until you delete them in Settings > Storage, remove their series from your library, or finish reading them with Delete After Reading turned on.")
                         }
                         .navigationTitle("Privacy & Storage")
+                        .pushedScreen()
                     }
                     NavigationLink("Open-source licenses") {
                         LicenseNoticesView()
@@ -65,6 +67,7 @@ struct SettingsView: View {
     }
 
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
+    @AppStorage(ExtensionSettings.alwaysShowGuidesKey) private var alwaysShowGuides = false
     /// The version being worked on. TestFlight builds keep an older `CFBundleShortVersionString`.
     private var version: String { Bundle.main.infoDictionary?["ShukanVersion"] as? String ?? "?" }
     /// Written by `tools/check-app-inputs.sh`: the branch this build came from, or its release tag.
@@ -93,7 +96,7 @@ private struct LicenseNoticesView: View {
             }
         }
         .navigationTitle("Open-source licenses")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
     }
 
     private func entries(in directory: URL) -> [URL] {

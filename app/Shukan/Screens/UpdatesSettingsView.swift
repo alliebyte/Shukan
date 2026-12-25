@@ -113,7 +113,7 @@ struct UpdatesSettingsView: View {
             }
         }
         .navigationTitle("Updates")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
         .task {
             await updater.refreshNotificationStatus()
             if notificationsEnabled && updater.notificationStatus == .denied {

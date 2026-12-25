@@ -48,7 +48,7 @@ struct DownloadSettingsView: View {
             }
         }
         .navigationTitle("Downloads")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
         .onChange(of: wifiOnly) { library.downloads.conditionsChanged() }
     }
 }

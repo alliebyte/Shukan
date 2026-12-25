@@ -28,6 +28,13 @@ extension View {
     func mainScreen(_ title: LocalizedStringKey) -> some View {
         modifier(MainScreenChrome(title: title))
     }
+
+    /// A list opened from another screen: a small centered title on every device, and the same
+    /// space under the bar as on the main screens.
+    func pushedScreen() -> some View {
+        navigationBarTitleDisplayMode(.inline)
+            .contentMargins(.top, 0, for: .scrollContent)
+    }
 }
 
 private struct MainScreenChrome: ViewModifier {
@@ -45,6 +52,7 @@ private struct MainScreenChrome: ViewModifier {
         content
             .navigationTitle(title)
             .toolbarTitleDisplayMode(tabBarAtTop ? .large : .inlineLarge)
+            .contentMargins(.top, 0, for: .scrollContent)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") {

@@ -22,6 +22,7 @@ struct LibrarySettingsView: View {
             }
         }
         .navigationTitle("Library")
+        .pushedScreen()
         .sheet(isPresented: $managing) { CategoryEditor(entry: nil) }
     }
 }

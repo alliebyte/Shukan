@@ -16,6 +16,7 @@ struct ExtensionsView: View {
     @Environment(ExtensionsModel.self) private var model
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @AppStorage(ExtensionSettings.languagesKey) private var storedLanguages = ""
+    @AppStorage(ExtensionSettings.alwaysShowGuidesKey) private var alwaysShowGuides = false
     @State private var filterText = ""
     @State private var addingRepo = false
     @State private var removing: InstalledExtension?
@@ -28,7 +29,7 @@ struct ExtensionsView: View {
     /// no repository of their own. Hidden while the built-in setup is running, while a name
     /// filter is in use, and when there is nothing at all (the empty state covers that case).
     private var showsAddRepositoryGuide: Bool {
-        !model.hasUserRepository
+        (alwaysShowGuides || !model.hasUserRepository)
             && !model.isPreparingBundled
             && filterText.trimmingCharacters(in: .whitespaces).isEmpty
             && !(model.repos.isEmpty && model.installed.isEmpty)
@@ -99,6 +100,7 @@ struct ExtensionsView: View {
             await model.refresh()
         }
         .navigationTitle("Extensions")
+        .pushedScreen()
         .searchable(text: $filterText, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: Text("Filter by name"))
         .toolbar {

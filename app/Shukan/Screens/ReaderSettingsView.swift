@@ -128,6 +128,7 @@ struct ReaderSettingsView: View {
             ReaderFields(values: preferences($global), inherited: nil)
         }
         .navigationTitle("Reader")
+        .pushedScreen()
     }
 }
 
@@ -178,6 +179,7 @@ private struct ReaderSources: View {
             if browse?.problems.isEmpty == false { Text("Some sources couldn’t load. Check Browse for details.") }
         }
         .navigationTitle("Source Overrides")
+        .pushedScreen()
         .task {
             if browse == nil { browse = BrowseModel.live(extensions) }
             await extensions.loadSaved()
@@ -211,7 +213,7 @@ private struct SourceReaderLink: View {
                 ReaderFields(values: preferences($data), inherited: ReaderSettings(global: ReaderOverrides(data: global)))
             }
             .navigationTitle(name)
-            .navigationBarTitleDisplayMode(.inline)
+            .pushedScreen()
         } label: {
             VStack(alignment: .leading) {
                 Text(name)

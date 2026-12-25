@@ -12,6 +12,7 @@ import SwiftUI
 
 struct RepositoriesView: View {
     @Environment(ExtensionsModel.self) private var model
+    @AppStorage(ExtensionSettings.alwaysShowGuidesKey) private var alwaysShowGuides = false
     @State private var addingRepo = false
     @State private var removing: Repo?
     @State private var removeFailure: String?
@@ -19,7 +20,7 @@ struct RepositoriesView: View {
     var body: some View {
         List {
             // (With no repositories at all the empty state covers the same workflow.)
-            if !model.repos.isEmpty, !model.hasUserRepository, !model.isPreparingBundled {
+            if !model.repos.isEmpty, alwaysShowGuides || !model.hasUserRepository, !model.isPreparingBundled {
                 Section { AddRepositoryGuide() }
             }
             Section {
@@ -38,6 +39,7 @@ struct RepositoriesView: View {
             }
         }
         .navigationTitle("Repositories")
+        .pushedScreen()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Add Repository", systemImage: "plus") { addingRepo = true }

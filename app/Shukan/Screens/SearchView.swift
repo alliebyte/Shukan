@@ -74,7 +74,7 @@ struct SearchView: View {
             .scrollDismissesKeyboard(.immediately)
         )
         .navigationTitle("Search")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
         .navigationDestination(for: SeriesRoute.self) { route in
             let snapshot = entries.first {
                 $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url

@@ -18,6 +18,7 @@ struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @AppStorage(ExtensionSettings.sourceLanguagesKey) private var storedSourceLanguages = ""
+    @AppStorage(ExtensionSettings.alwaysShowGuidesKey) private var alwaysShowGuides = false
     @State private var browse: BrowseModel?
     @State private var showingExtensions = false
     @State private var settingsRow: SourceRow?
@@ -120,7 +121,7 @@ struct BrowseView: View {
     /// every source is hidden by language.
     private func showsAddSourceGuide(_ browse: BrowseModel) -> Bool {
         !extensions.installed.isEmpty
-            && !extensions.hasUserInstalledExtension
+            && (alwaysShowGuides || !extensions.hasUserInstalledExtension)
             && !browse.visible.isEmpty
             && !browse.sections.isEmpty
             && !browse.isLoading

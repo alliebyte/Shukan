@@ -40,7 +40,7 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("Downloads")
-        .navigationBarTitleDisplayMode(.inline)
+        .pushedScreen()
         .confirmationDialog("Delete download?", isPresented: deletingBinding, presenting: deleting) { item in
             Button("Delete Download", role: .destructive) { manager.delete(item) }
         } message: { _ in
