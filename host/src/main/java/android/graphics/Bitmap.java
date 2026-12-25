@@ -91,7 +91,7 @@ public final class Bitmap {
         return createBitmap(source, 0, 0, source.getWidth(), source.getHeight());
     }
 
-    /** The part (x, y, width, height) of source; source itself if that is all of an immutable bitmap. */
+    /** The part (x, y, width, height) of source; source itself if that is all of an immutable bitmap, else a mutable copy. */
     public static Bitmap createBitmap(Bitmap source, int x, int y, int width, int height) {
         source.checkRecycled("Can't call createBitmap() on a recycled bitmap");
         if (x < 0) throw new IllegalArgumentException("x must be >= 0");
@@ -106,7 +106,7 @@ public final class Bitmap {
         for (int row = 0; row < height; row++) {
             System.arraycopy(source.pixels, (y + row) * source.width + x, pixels, row * width, width);
         }
-        return new Bitmap(width, height, pixels, source.config, source.hasAlpha, source.opaque, false);
+        return new Bitmap(width, height, pixels, source.config, source.hasAlpha, source.opaque, source.config != Config.HARDWARE);
     }
 
     public static Bitmap createBitmap(int[] colors, int offset, int stride, int width, int height, Config config) {
@@ -159,7 +159,7 @@ public final class Bitmap {
                 }
             }
         }
-        return new Bitmap(dstWidth, dstHeight, out, src.config, src.hasAlpha, src.opaque, false);
+        return new Bitmap(dstWidth, dstHeight, out, src.config, src.hasAlpha, src.opaque, src.config != Config.HARDWARE);
     }
 
     /** Bilinear blend of four colour ints, weighted in premultiplied space. */

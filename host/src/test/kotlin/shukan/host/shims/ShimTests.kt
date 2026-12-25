@@ -224,6 +224,12 @@ private fun graphics() {
     }
     check("an immutable bitmap at its own size is returned as is", Bitmap.createScaledBitmap(small, 5, 3, true) === small)
     checkThrows("Canvas refuses an immutable bitmap", IllegalStateException::class.java) { Canvas(small) }
+    for ((name, copy) in listOf("a part" to Bitmap.createBitmap(small, 1, 0, 3, 2), "a scaled copy" to Bitmap.createScaledBitmap(small, 10, 6, true))) {
+        check("$name of an immutable bitmap can be drawn on, like Android's", copy.isMutable && runCatching {
+            Canvas(copy).drawColor(Color.RED)
+            copy.getPixel(2, 1)
+        }.getOrNull() == Color.RED)
+    }
     checkThrows("a recycled bitmap cannot be read", IllegalStateException::class.java) {
         noise(1, 1, 4).apply { recycle() }.getPixel(0, 0)
     }
