@@ -16,21 +16,19 @@ import SwiftUI
 
 struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @AppStorage(ExtensionSettings.sourceLanguagesKey) private var storedSourceLanguages = ""
     @State private var browse: BrowseModel?
     @State private var showingExtensions = false
     @State private var settingsRow: SourceRow?
 
-    private var isPadRegular: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
-    }
-
     var body: some View {
         NavigationStack {
             List {
                 if let browse {
+                    if showsAddSourceGuide(browse) {
+                        Section { AddSourceGuide() }
+                    }
                     ForEach(browse.sections, id: \.language) { section in
                         Section(section.title) {
                             ForEach(section.rows) { row in
@@ -60,17 +58,6 @@ struct BrowseView: View {
                             }
                         }
                     }
-                }
-            }
-            .listSectionSpacing(.compact)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let browse, showsAddSourceGuide(browse) {
-                    AddSourceGuide()
-                        .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 16)
-                        .padding(.top, isPadRegular ? -48 : 4)
-                        .padding(.bottom, 8)
-                        .background(Color(uiColor: .systemGroupedBackground))
                 }
             }
             .overlay { emptyState }
@@ -236,15 +223,14 @@ struct BrowseView: View {
     }
 }
 
-/// How to get more sources than the built-in extension's, shown at the top directly under
-/// the Extensions toolbar button until the user installs an extension of their own.
+/// How to get more sources than the built-in extension's, shown above its sources until the
+/// user installs an extension of their own.
 private struct AddSourceGuide: View {
     var body: some View {
-        ToolbarGuideCard(
+        GuideCard(
             title: "More sources",
             systemImage: "puzzlepiece.extension",
-            message: "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories.",
-            arrowTrailingOffset: 54
+            message: "Sources come from installed extensions. Open Extensions to install more extensions, or add a repository there to see extensions from other repositories."
         )
     }
 }

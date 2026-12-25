@@ -20,13 +20,6 @@ struct ExtensionsView: View {
     @State private var addingRepo = false
     @State private var removing: InstalledExtension?
 
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    private var isRegular: Bool { horizontalSizeClass == .regular }
-    private var isPadRegular: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
-    }
-
     private var filter: CatalogFilter {
         CatalogFilter(languages: ExtensionSettings.languages(from: storedLanguages), showAdult: showAdult, text: filterText)
     }
@@ -53,6 +46,10 @@ struct ExtensionsView: View {
             return section.entries.isEmpty ? nil : section
         }
         List {
+            // (With no repositories at all the empty state covers the same workflow.)
+            if showsAddRepositoryGuide {
+                Section { AddRepositoryGuide() }
+            }
             ForEach(model.repos.filter { model.problems[$0.url] != nil }) { repo in
                 if let problem = model.problems[repo.url] {
                     Section {
@@ -95,23 +92,6 @@ struct ExtensionsView: View {
                 }
             }
         }
-        .listSectionSpacing(.compact)
-        .contentMargins(.top, 0, for: .scrollContent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 10) {
-                // At the very top, directly under the toolbar and above the search bar, until the
-                // user adds a repository of their own. (With no repositories at all the empty state
-                // covers the same workflow.)
-                if showsAddRepositoryGuide {
-                    AddRepositoryGuide()
-                }
-                ExtensionFilterBar(text: $filterText)
-            }
-            .padding(.horizontal, isRegular ? 20 : 16)
-            .padding(.top, isPadRegular ? -48 : 4)
-            .padding(.bottom, 8)
-            .background(Color(uiColor: .systemGroupedBackground))
-        }
         .overlay {
             emptyState(isEmpty: sections.isEmpty && installedItems.isEmpty)
         }
@@ -119,19 +99,9 @@ struct ExtensionsView: View {
             await model.refresh()
         }
         .navigationTitle("Extensions")
-        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $filterText, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: Text("Filter by name"))
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Text("Extensions")
-                    .font(.title2.bold())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .principal) {
-                Color.clear.frame(width: 1, height: 1)
-                    .accessibilityHidden(true)
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 NavigationLink {
                     LanguagesView()
@@ -269,58 +239,14 @@ enum InstalledNote {
     }
 }
 
-/// Inline filter bar placed below the top guide card in Extensions so the guide's arrow
-/// sits directly beneath the Repositories toolbar button with nothing in between.
-private struct ExtensionFilterBar: View {
-    @Binding var text: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("Filter by name", text: $text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("Clear filter"))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.fill.tertiary, in: Capsule())
-    }
-}
-
-/// Reusable onboarding card pinned directly underneath the trailing toolbar button it points at.
-/// On iPhone it spans the list width with the arrow aligned under the target button; on
-/// regular-width iPad it stays a compact trailing card under that button rather than stretching
-/// across the whole screen.
-struct ToolbarGuideCard: View {
+/// An onboarding card: the first row of a list, pointing up at the toolbar button to tap.
+struct GuideCard: View {
     let title: LocalizedStringKey
     let systemImage: String
     let message: LocalizedStringKey
-    /// Extra trailing inset when another toolbar button (e.g. Settings on Browse) sits to the
-    /// right of the target button.
-    var arrowTrailingOffset: CGFloat = 0
-
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    private var isRegular: Bool { horizontalSizeClass == .regular }
-    private var isPadRegular: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
-    }
 
     var body: some View {
-        let card = VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Label(title, systemImage: systemImage)
                     .font(.headline)
@@ -333,31 +259,20 @@ struct ToolbarGuideCard: View {
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.trailing, isRegular ? 0 : arrowTrailingOffset)
             }
             Text(message)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
-        .padding(16)
-        .frame(maxWidth: isRegular ? 360 : .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-        HStack(spacing: 0) {
-            if isRegular {
-                Spacer(minLength: 0)
-            }
-            card
-                .padding(.trailing, isRegular ? arrowTrailingOffset : 0)
-        }
+        .padding(.vertical, 4)
     }
 }
 
-/// How to get more extensions than the built-in repository's, shown at the top directly under
-/// the toolbar button that leads there until the user adds a repository of their own.
+/// How to get more extensions than the built-in repository's, shown at the top of the list until
+/// the user adds a repository of their own.
 struct AddRepositoryGuide: View {
     var body: some View {
-        ToolbarGuideCard(
+        GuideCard(
             title: "Add a repository",
             systemImage: "shippingbox",
             message: "Extensions come from repositories. Add a repository's address to see the extensions it offers, then install the ones you want."

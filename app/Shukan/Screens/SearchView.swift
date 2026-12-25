@@ -75,19 +75,6 @@ struct SearchView: View {
         )
         .navigationTitle("Search")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Text("Search")
-                    .font(.title2.bold())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .principal) {
-                Color.clear.frame(width: 1, height: 1)
-                    .accessibilityHidden(true)
-            }
-        }
         .navigationDestination(for: SeriesRoute.self) { route in
             let snapshot = entries.first {
                 $0.sourceID == route.source.id.rawValue && $0.seriesURL == route.manga.url
