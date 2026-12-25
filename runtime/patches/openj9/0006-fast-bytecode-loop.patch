@@ -69,10 +69,10 @@ index 0214d85..9ec3152 100644
  	PERFORM_ACTION(reportMethodEnter(REGISTER_ARGS));
 diff --git a/runtime/vm/FastBytecodeLoop.hpp b/runtime/vm/FastBytecodeLoop.hpp
 new file mode 100644
-index 0000000..5b6ff0a
+index 0000000..2b189bb
 --- /dev/null
 +++ b/runtime/vm/FastBytecodeLoop.hpp
-@@ -0,0 +1,850 @@
+@@ -0,0 +1,875 @@
 +/*
 + * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 OR GPL-2.0-only WITH OpenJDK-assembly-exception-1.0
 + */
@@ -635,6 +635,12 @@ index 0000000..5b6ff0a
 +	ENTER(target, pc);
 +}
 +
++__attribute__((noinline)) UDATA
++fastIdentityHashCode(J9VMThread *thread, UDATA object)
++{
++	return INT(VM_ObjectHash::inlineObjectHashCode(thread->javaVM, (j9object_t)object));
++}
++
 +#include "FastIntrinsics.hpp"
 +
 +__attribute__((noinline)) bool
@@ -666,17 +672,12 @@ index 0000000..5b6ff0a
 +}
 +
 +__attribute__((noinline)) UDATA
-+fastIdentityHashCode(J9VMThread *thread, UDATA object)
-+{
-+	return INT(VM_ObjectHash::inlineObjectHashCode(thread->javaVM, (j9object_t)object));
-+}
-+
-+__attribute__((noinline)) UDATA
 +fastReferent(J9VMThread *thread, UDATA reference)
 +{
 +	return (UDATA)thread->javaVM->memoryManagerFunctions->j9gc_objaccess_referenceGet(thread, (j9object_t)reference);
 +}
 +
++#define UNSAFE_IS_ORDINARY(slot, offset) ((0 != sp[slot]) && J9_ARE_NO_BITS_SET(offset, J9_SUN_STATIC_FIELD_OFFSET_TAG))
 +#define MEMBER_TARGET(memberName) ((J9Method *)(UDATA)J9OBJECT_U64_LOAD(thread, (j9object_t)(memberName), thread->javaVM->vmtargetOffset))
 +#define IS_ORDINARY(target) \
 +	((J9_BCLOOP_SEND_TARGET_NON_SYNC == SEND_TARGET(target)) || (SEND_TARGET(target) >= J9_BCLOOP_SEND_TARGET_FAST_INTRINSICS))
@@ -757,6 +758,30 @@ index 0000000..5b6ff0a
 +		J9Class *clazz = J9VM_J9CLASS_FROM_HEAPCLASS(thread, (j9object_t)tos);
 +		REPLACE_NEXT(0, J9CLASS_IS_ARRAY(clazz) ? J9VM_J9CLASS_TO_HEAPCLASS(((J9ArrayClass *)clazz)->componentType) : NULL, 3);
 +	}
++	/* Unsafe: its arguments are itself, an object and a long. The offset of a static field has a tag. */
++	case J9_BCLOOP_SEND_TARGET_INL_UNSAFE_GETOBJECT_VOLATILE: {
++		EXIT_IF(!UNSAFE_IS_ORDINARY(2, tos));
++		UDATA const value = *(UDATA volatile *)(sp[2] + tos);
++		VM_AtomicSupport::readBarrier();
++		REPLACE_NEXT(3, value, 3);
++	}
++	case J9_BCLOOP_SEND_TARGET_INL_UNSAFE_PUTOBJECT_VOLATILE:
++		EXIT_IF(!UNSAFE_IS_ORDINARY(3, sp[1]) || fastStoreNeedsBarrier(thread, sp[3], tos));
++		VM_AtomicSupport::writeBarrier();
++		*(UDATA volatile *)(sp[3] + sp[1]) = tos;
++		VM_AtomicSupport::readWriteBarrier();
++		DROP_NEXT(5, 3);
++	case J9_BCLOOP_SEND_TARGET_INL_UNSAFE_COMPAREANDSWAPINT: {
++		EXIT_IF(!UNSAFE_IS_ORDINARY(4, sp[2]));
++		U_32 const expected = (U_32)sp[1];
++		REPLACE_NEXT(5, expected == VM_AtomicSupport::lockCompareExchangeU32((U_32 *)(sp[4] + sp[2]), expected, (U_32)tos), 3);
++	}
++	case J9_BCLOOP_SEND_TARGET_INL_UNSAFE_COMPAREANDSWAPLONG:
++		EXIT_IF(!UNSAFE_IS_ORDINARY(6, sp[4]));
++		REPLACE_NEXT(7, sp[2] == VM_AtomicSupport::lockCompareExchange((UDATA *)(sp[6] + sp[4]), sp[2], tos), 3);
++	case J9_BCLOOP_SEND_TARGET_INL_UNSAFE_COMPAREANDSWAPOBJECT:
++		EXIT_IF(!UNSAFE_IS_ORDINARY(4, sp[2]) || fastStoreNeedsBarrier(thread, sp[4], tos));
++		REPLACE_NEXT(5, sp[1] == VM_AtomicSupport::lockCompareExchange((UDATA *)(sp[4] + sp[2]), sp[1], tos), 3);
 +	case J9_BCLOOP_SEND_TARGET_INL_UNSAFE_ALLOCATE_INSTANCE: {
 +		EXIT_IF(0 == tos);
 +		J9Class *clazz = J9VM_J9CLASS_FROM_HEAPCLASS(thread, (j9object_t)tos);
@@ -925,10 +950,10 @@ index 0000000..5b6ff0a
 +#endif /* FASTBYTECODELOOP_HPP_ */
 diff --git a/runtime/vm/FastIntrinsics.h b/runtime/vm/FastIntrinsics.h
 new file mode 100644
-index 0000000..0f422bd
+index 0000000..1e7640f
 --- /dev/null
 +++ b/runtime/vm/FastIntrinsics.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,118 @@
 +/*
 + * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 OR GPL-2.0-only WITH OpenJDK-assembly-exception-1.0
 + */
@@ -992,6 +1017,8 @@ index 0000000..0f422bd
 +	I(builderAppendString, "java/lang/AbstractStringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/AbstractStringBuilder;") \
 +	I(builderAppendRange, "java/lang/StringBuilder", "append", "(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;") \
 +	I(builderAppendRange, "java/lang/AbstractStringBuilder", "append", "(Ljava/lang/CharSequence;II)Ljava/lang/AbstractStringBuilder;") \
++	I(builderAppendBuilder, "java/lang/AbstractStringBuilder", "append", "(Ljava/lang/AbstractStringBuilder;)Ljava/lang/AbstractStringBuilder;") \
++	I(builderAppendSequence, "java/lang/StringBuilder", "append", "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;") \
 +	I(characterToLowerCase, "java/lang/Character", "toLowerCase", "(C)C") \
 +	I(characterToLowerCase, "java/lang/Character", "toLowerCase", "(I)I") \
 +	I(latin1DataToLowerCase, "java/lang/CharacterDataLatin1", "toLowerCase", "(I)I") \
@@ -1006,6 +1033,9 @@ index 0000000..0f422bd
 +	I(characterIsLetter, "java/lang/Character", "isLetter", "(I)Z") \
 +	I(characterIsLetterOrDigit, "java/lang/Character", "isLetterOrDigit", "(C)Z") \
 +	I(characterIsLetterOrDigit, "java/lang/Character", "isLetterOrDigit", "(I)Z") \
++	I(identityHashCode, "java/lang/Object", "hashCode", "()I") \
++	I(identityHashCode, "java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I") \
++	I(identityHashCode, "java/lang/J9VMInternals", "fastIdentityHashCode", "(Ljava/lang/Object;)I") \
 +	I(mathMin, "java/lang/Math", "min", "(II)I") \
 +	I(mathMax, "java/lang/Math", "max", "(II)I") \
 +	I(checkIndex, "java/util/Objects", "checkIndex", "(II)I") \
@@ -1044,10 +1074,10 @@ index 0000000..0f422bd
 +#endif /* FASTINTRINSICS_H_ */
 diff --git a/runtime/vm/FastIntrinsics.hpp b/runtime/vm/FastIntrinsics.hpp
 new file mode 100644
-index 0000000..969af43
+index 0000000..c30a11f
 --- /dev/null
 +++ b/runtime/vm/FastIntrinsics.hpp
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,748 @@
 +/*
 + * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 OR GPL-2.0-only WITH OpenJDK-assembly-exception-1.0
 + */
@@ -1561,6 +1591,42 @@ index 0000000..969af43
 +FAST(builderAppendString) { JAVA_IF(!fastAppend(thread, METHOD_CLASS(), sp[1], sp[0], 0, -1)); RESULT(2, sp[1]); }
 +FAST(builderAppendRange) { JAVA_IF((INT_ARG(0) < 0) || !fastAppend(thread, METHOD_CLASS(), sp[3], sp[2], INT_ARG(1), INT_ARG(0))); RESULT(4, sp[3]); }
 +
++/* Appends another builder if it has the same coder and fits. */
++__attribute__((noinline)) bool
++fastAppendBuilder(J9VMThread *thread, J9Class *clazz, UDATA builder, UDATA other)
++{
++	if ((0 == other) || !BUILDER_KNOWN(clazz)) {
++		return false;
++	}
++	UDATA const value = BUILDER_VALUE(builder);
++	UDATA const source = BUILDER_VALUE(other);
++	U_32 const coder = BUILDER_CODER(builder);
++	I_32 const count = BUILDER_COUNT(builder);
++	I_32 const length = BUILDER_COUNT(other);
++	if ((0 == value) || (0 == source) || (coder != BUILDER_CODER(other)) || !IN_RANGE(0, length, ARRAY_SIZE(source) >> coder)
++		|| !IN_RANGE(count, length, ARRAY_SIZE(value) >> coder)) {
++		return false;
++	}
++	memmove(BYTES(value) + ((UDATA)count << coder), BYTES(source), (UDATA)length << coder);
++	BUILDER_COUNT(builder) = count + length;
++	return true;
++}
++
++FAST(builderAppendBuilder) { JAVA_IF(!fastAppendBuilder(thread, METHOD_CLASS(), sp[1], sp[0])); RESULT(2, sp[1]); }
++
++/* The method is one of StringBuilder, which is final. */
++FAST(builderAppendSequence)
++{
++	UDATA const text = sp[0];
++	JAVA_IF(0 == text);
++	if (J9OBJECT_CLAZZ(thread, (j9object_t)text) == METHOD_CLASS()) {
++		JAVA_IF(!fastAppendBuilder(thread, METHOD_CLASS(), sp[1], text));
++	} else {
++		JAVA_IF(!fastAppend(thread, METHOD_CLASS(), sp[1], text, 0, -1));
++	}
++	RESULT(2, sp[1]);
++}
++
 +/* Characters: ASCII */
 +
 +#define FAST_ASCII(name, expression) FAST(name) { U_32 const c = (U_32)INT_ARG(0); JAVA_IF(c >= 0x80); RESULT(1, expression); }
@@ -1577,6 +1643,7 @@ index 0000000..969af43
 +
 +/* Small helpers */
 +
++FAST(identityHashCode) { JAVA_IF(0 == *sp); RESULT(1, fastIdentityHashCode(thread, *sp)); }
 +FAST(mathMin) { RESULT(2, INT(OMR_MIN(INT_ARG(1), INT_ARG(0)))); }
 +FAST(mathMax) { RESULT(2, INT(OMR_MAX(INT_ARG(1), INT_ARG(0)))); }
 +FAST(checkIndex) { JAVA_IF((INT_ARG(1) < 0) || (INT_ARG(1) >= INT_ARG(0))); RESULT(2, INT(INT_ARG(1))); }

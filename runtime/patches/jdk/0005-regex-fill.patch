@@ -1,0 +1,71 @@
+A Matcher resets its groups before every attempt at a match, with a loop. Arrays.fill does the
+same, and natively in our VM (openj9/0006).
+
+diff --git a/src/java.base/share/classes/java/util/regex/Matcher.java b/src/java.base/share/classes/java/util/regex/Matcher.java
+index ea319ed4a..9b1b0eb18 100644
+--- a/src/java.base/share/classes/java/util/regex/Matcher.java
++++ b/src/java.base/share/classes/java/util/regex/Matcher.java
+@@ -25,6 +25,7 @@
+ 
+ package java.util.regex;
+ 
++import java.util.Arrays;
+ import java.util.ConcurrentModificationException;
+ import java.util.Iterator;
+ import java.util.NoSuchElementException;
+@@ -379,10 +380,8 @@ public final class Matcher implements MatchResult {
+         int parentGroupCount = Math.max(newPattern.capturingGroupCount, 10);
+         groups = new int[parentGroupCount * 2];
+         locals = new int[newPattern.localCount];
+-        for (int i = 0; i < groups.length; i++)
+-            groups[i] = -1;
+-        for (int i = 0; i < locals.length; i++)
+-            locals[i] = -1;
++        Arrays.fill(groups, -1);
++        Arrays.fill(locals, -1);
+         localsPos = new IntHashSet[parentPattern.localTCNCount];
+         modCount++;
+         return this;
+@@ -402,10 +401,8 @@ public final class Matcher implements MatchResult {
+         first = -1;
+         last = 0;
+         oldLast = -1;
+-        for(int i=0; i<groups.length; i++)
+-            groups[i] = -1;
+-        for(int i=0; i<locals.length; i++)
+-            locals[i] = -1;
++        Arrays.fill(groups, -1);
++        Arrays.fill(locals, -1);
+         for (int i = 0; i < localsPos.length; i++) {
+             if (localsPos[i] != null)
+                 localsPos[i].clear();
+@@ -738,8 +735,7 @@ public final class Matcher implements MatchResult {
+ 
+         // If next search starts beyond region then it fails
+         if (nextSearchIndex > to) {
+-            for (int i = 0; i < groups.length; i++)
+-                groups[i] = -1;
++            Arrays.fill(groups, -1);
+             return false;
+         }
+         return search(nextSearchIndex);
+@@ -1718,8 +1714,7 @@ public final class Matcher implements MatchResult {
+         from        = from < 0 ? 0 : from;
+         this.first  = from;
+         this.oldLast = oldLast < 0 ? from : oldLast;
+-        for (int i = 0; i < groups.length; i++)
+-            groups[i] = -1;
++        Arrays.fill(groups, -1);
+         for (int i = 0; i < localsPos.length; i++) {
+             if (localsPos[i] != null)
+                 localsPos[i].clear();
+@@ -1745,8 +1740,7 @@ public final class Matcher implements MatchResult {
+         from        = from < 0 ? 0 : from;
+         this.first  = from;
+         this.oldLast = oldLast < 0 ? from : oldLast;
+-        for (int i = 0; i < groups.length; i++)
+-            groups[i] = -1;
++        Arrays.fill(groups, -1);
+         for (int i = 0; i < localsPos.length; i++) {
+             if (localsPos[i] != null)
+                 localsPos[i].clear();

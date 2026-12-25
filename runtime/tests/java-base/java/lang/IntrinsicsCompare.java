@@ -12,6 +12,7 @@
 
 package java.lang;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -22,7 +23,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import jdk.internal.misc.Unsafe;
 import jdk.internal.util.Preconditions;
 
 public final class IntrinsicsCompare {
@@ -204,6 +213,79 @@ public final class IntrinsicsCompare {
         check(() -> none.append('c')); check(() -> none.append("c")); check(() -> none.length());
     }
 
+    private static void appendedBuilders() {
+        for (String first : STRINGS) for (String second : STRINGS) {
+            StringBuilder a = new StringBuilder(first); StringBuilder b = new StringBuilder(second);
+            add(a.append(b) == a); add(a.toString()); add(b.toString());
+            a.append((CharSequence) second).append((CharSequence) b).append(new StringBuffer(second)).append((CharSequence) new StringBuffer(first)); add(a.toString()); add(a.length());
+            a.append(a); add(a.toString()); a.append((CharSequence) a); add(a.toString()); add(a.isLatin1());
+            b.setLength(0); b.append(a); b.setLength(second.length() / 2); a.append(b); add(a.toString());
+            StringBuffer buffer = new StringBuffer(first); buffer.append(new StringBuffer(second)).append((CharSequence) a).append(b); add(buffer.toString());
+        }
+        StringBuilder builder = new StringBuilder("x");
+        check(() -> builder.append((CharSequence) null)); check(() -> builder.append((StringBuffer) null)); check(() -> builder.append((Object) builder)); check(() -> builder.append(new Text())); add(builder.toString());
+    }
+
+    private static final class Cell { volatile int number = 5; volatile long wide = 1L << 40; volatile Object object = "first"; static volatile Object shared = "shared"; static volatile int sharedNumber = 3; }
+
+    private static void unsafe() throws Throwable {
+        Unsafe unsafe = Unsafe.getUnsafe();
+        long number = unsafe.objectFieldOffset(Cell.class, "number"); long wide = unsafe.objectFieldOffset(Cell.class, "wide"); long object = unsafe.objectFieldOffset(Cell.class, "object");
+        Object base = unsafe.staticFieldBase(Cell.class.getDeclaredField("shared")); long shared = unsafe.staticFieldOffset(Cell.class.getDeclaredField("shared")); long sharedNumber = unsafe.staticFieldOffset(Cell.class.getDeclaredField("sharedNumber"));
+        Object[] objects = new Object[9]; int[] ints = new int[9]; long[] longs = new long[9];
+        for (int i = 0; i < 9; i++) {
+            Cell cell = new Cell(); String text = "text" + i;
+            add(unsafe.compareAndSetInt(cell, number, 5, -i)); add(cell.number); add(unsafe.compareAndSetInt(cell, number, 5, 7)); add(cell.number); add(unsafe.getInt(cell, number)); add(unsafe.getIntVolatile(cell, number));
+            add(unsafe.compareAndSetLong(cell, wide, 1L << 40, -1L - i)); add(cell.wide); add(unsafe.compareAndSetLong(cell, wide, 1L << 40, 7)); add(cell.wide); add(unsafe.getLong(cell, wide)); add(unsafe.getLongVolatile(cell, wide));
+            add(unsafe.compareAndSetReference(cell, object, "first", text)); add((String) cell.object); add(unsafe.compareAndSetReference(cell, object, "first", null)); add((String) unsafe.getReferenceVolatile(cell, object)); unsafe.putReferenceVolatile(cell, object, "put" + i); add((String) cell.object); add((String) unsafe.getReference(cell, object));
+            long at = Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+            add(unsafe.compareAndSetReference(objects, at, null, text)); add(unsafe.compareAndSetReference(objects, at, null, text)); add((String) unsafe.getReferenceVolatile(objects, at)); if (i % 2 == 0) { unsafe.putReferenceVolatile(objects, at, "even" + i); }
+            add(unsafe.compareAndSetInt(ints, Unsafe.ARRAY_INT_BASE_OFFSET + (long) i * Unsafe.ARRAY_INT_INDEX_SCALE, 0, ~i)); add(unsafe.compareAndSetLong(longs, Unsafe.ARRAY_LONG_BASE_OFFSET + (long) i * Unsafe.ARRAY_LONG_INDEX_SCALE, 0, ~(long) i << 33));
+            Cell.shared = "shared"; Cell.sharedNumber = 3;
+            add(unsafe.compareAndSetReference(base, shared, "shared", text)); add((String) Cell.shared); add((String) unsafe.getReferenceVolatile(base, shared)); unsafe.putReferenceVolatile(base, shared, "again"); add((String) Cell.shared); add(unsafe.compareAndSetInt(base, sharedNumber, 3, i)); add(Cell.sharedNumber);
+        }
+        add(Arrays.toString(objects)); add(Arrays.toString(ints)); add(Arrays.toString(longs));
+        /* New objects into old ones, with collections in between */
+        AtomicReferenceArray<int[]> old = new AtomicReferenceArray<>(1000);
+        for (int i = 0; i < 200000; i++) { int[] value = {i, i + 1}; int slot = i % 1000; if (i % 3 == 0) { old.set(slot, value); } else { int[] before = old.get(slot); add(old.compareAndSet(slot, before, value)); } }
+        long sum = 0; for (int i = 0; i < 1000; i++) { sum += old.get(i)[0] * 31L + old.get(i)[1]; } add(sum);
+        AtomicInteger counter = new AtomicInteger(); AtomicLong wideCounter = new AtomicLong(); ConcurrentHashMap<String, Integer> counts = new ConcurrentHashMap<>();
+        Thread[] threads = new Thread[4];
+        for (int t = 0; t < threads.length; t++) { threads[t] = new Thread(() -> { for (int i = 0; i < 20000; i++) { counter.incrementAndGet(); wideCounter.addAndGet(i); counts.merge("key" + i % 100, 1, Integer::sum); } }); threads[t].start(); }
+        for (Thread thread : threads) { thread.join(); }
+        add(counter.get()); add(wideCounter.get()); add(new TreeMap<>(counts).toString());
+        ThreadLocal<String> local = ThreadLocal.withInitial(() -> "initial"); add(local.get()); local.set("set"); add(local.get()); local.remove(); add(local.get());
+        WeakReference<Object> weak = new WeakReference<>(objects); add(weak.refersTo(objects)); add(weak.refersTo(ints)); add(weak.refersTo(null)); weak.clear(); add(weak.refersTo(null)); add(weak.refersTo(objects)); add(weak.get() == null);
+        WeakReference<Object> none = null; check(() -> none.refersTo(null));
+    }
+
+    private static void identity() {
+        Object[] objects = new Object[3000]; int[] codes = new int[objects.length];
+        for (int i = 0; i < objects.length; i++) {
+            objects[i] = i % 5 == 0 ? new int[i % 9] : i % 5 == 1 ? new Object() : i % 5 == 2 ? new Key(i) : i % 5 == 3 ? new Object[i % 7] : new Cell();
+            codes[i] = System.identityHashCode(objects[i]);
+        }
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < 20000; i++) { new Key(i); byte[] garbage = new byte[100]; garbage[0] = 1; }
+            System.gc();
+            boolean same = true;
+            for (int i = 0; i < objects.length; i++) { same &= System.identityHashCode(objects[i]) == codes[i] && (objects[i] instanceof Key || objects[i].hashCode() == codes[i]); }
+            add(same);
+        }
+        int distinct = (int) Arrays.stream(codes).distinct().count(); add(distinct > 2900);
+        add(System.identityHashCode(null)); Object none = null; check(() -> none.hashCode()); add(new Key(7).hashCode());
+    }
+
+    private static void regex() {
+        String text = "<a href=\"/x/1\">One</a> <a href='/y/22'>Two \u00E9</a> 2024-05-06, 12:30; \u3042\u3044 foo.bar@example ".repeat(20);
+        for (String pattern : new String[] {"(<a)\\s+(href)=([\"'])(.*?)\\3>([^<]*)</a>", "(\\d{4})-(\\d\\d)-(\\d\\d)", "\\s+", "(?i)ONE|two", "(a)|(b)|(x)|(\\d+)", "^", "$", "(?<year>\\d+)(?=-)", "\\p{L}+", "[^\\x00-\\x7F]", "(((((((((((o)))))))))))", "(x+x+)+y", "nothing"}) {
+            Matcher matcher = Pattern.compile(pattern).matcher(text);
+            while (matcher.find()) { for (int i = 0; i <= matcher.groupCount(); i++) { add(matcher.group(i)); add(matcher.start(i)); add(matcher.end(i)); } }
+            add(matcher.reset().replaceAll("[$0]")); add(matcher.replaceFirst("-")); add(matcher.matches()); add(matcher.lookingAt()); add(matcher.find(5)); add(matcher.hitEnd()); add(Pattern.compile(pattern).split(text).length);
+            matcher.region(10, 60); add(matcher.find()); matcher.usePattern(Pattern.compile("(\\w)(\\w)")); add(matcher.find()); check(() -> add(matcher.group(2)));
+        }
+    }
+
     private static void characters() {
         List<Integer> all = new ArrayList<>();
         for (int c = 0; c < 0x300; c++) { all.add(c); }
@@ -350,6 +432,10 @@ public final class IntrinsicsCompare {
             group("latin-1 bytes", IntrinsicsCompare::latin1Bytes);
             group("copies", IntrinsicsCompare::copies);
             group("builders", IntrinsicsCompare::builders);
+            group("appended builders", IntrinsicsCompare::appendedBuilders);
+            group("unsafe", IntrinsicsCompare::unsafe);
+            group("identity", IntrinsicsCompare::identity);
+            group("regex", IntrinsicsCompare::regex);
             group("characters", IntrinsicsCompare::characters);
             group("helpers", IntrinsicsCompare::helpers);
             group("collections", IntrinsicsCompare::collections);
