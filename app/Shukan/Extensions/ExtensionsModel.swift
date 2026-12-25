@@ -331,6 +331,8 @@ final class ExtensionsModel {
                     try? await store.cacheIndex(fetched.index, for: repo.url)
                 case .failure(.index(.keyMismatch)):
                     problems[repo.url] = .keyChanged
+                case .failure(.network(URLError.Code.cancelled.rawValue)):
+                    break   // The screen that asked is gone, which says nothing about the repository.
                 case .failure(let error):
                     problems[repo.url] = .fetch(error)
                 }

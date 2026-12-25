@@ -28,6 +28,7 @@ struct UpdatesView: View {
     @State private var selectedSeries: SeriesRoute?
     @State private var showingSettings = false
     @State private var confirmingClear = false
+    @State private var viewer = UUID()
 
     private struct DaySection: Identifiable {
         let day: Date
@@ -116,10 +117,10 @@ struct UpdatesView: View {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
             .onAppear {
-                updater.isViewingUpdatesTab = true
+                updater.updatesViewers.insert(viewer)
             }
             .onDisappear {
-                updater.isViewingUpdatesTab = false
+                updater.updatesViewers.remove(viewer)
             }
             .navigationDestination(item: $selectedSeries) { route in
                 let entry = libraryEntry(for: route)

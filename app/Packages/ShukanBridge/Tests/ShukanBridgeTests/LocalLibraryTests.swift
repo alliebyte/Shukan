@@ -341,6 +341,49 @@ struct LocalLibraryTests {
         #expect(await library.path(of: files[0]) == nil)
     }
 
+    /// "Inbox" is where iOS puts files sent from other apps, which are never listed.
+    @Test func nothingImportedIsHidden() async throws {
+        let home = try Scratch(), other = try Scratch()
+        let file = try other.zip("1.cbz", ["1.png": page])
+        try other.write("Inbox/1.png")
+        let library = library(home)
+        #expect(try await library.importItems([other.url.appending(path: "Inbox")], series: "").added == 1)
+        #expect(try await library.importItems([file], series: "Inbox").added == 1)
+        #expect(try await library.importItems([file], series: ". .Dots").added == 1)
+        #expect(await library.series().map(\.url) == ["Dots", "Inbox 2"])
+        #expect(try await library.importItems([other.url.appending(path: "Inbox")], series: "").skipped == 1)
+    }
+
+    @Test func aFailedImportLeavesNothing() async throws {
+        let home = try Scratch(), other = try Scratch()
+        let result = try await library(home).importItems([other.url.appending(path: "gone.cbz")], series: "New")
+        #expect(result.failed == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.url.path).isEmpty)
+    }
+
+    /// iOS can end the app during a long copy.
+    @Test func anImportRemovesWhatAnInterruptedOneLeft() async throws {
+        let home = try Scratch(), other = try Scratch()
+        try home.write(".import-ended")
+        try home.write(".other")
+        let file = try other.zip("1.cbz", ["1.png": page])
+        let library = library(home)
+        func names() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: home.url.path).sorted() }
+        // It may belong to an import that is still running, on another device for example.
+        _ = try await library.importItems([file], series: "X")
+        #expect(try names() == [".import-ended", ".other", "X"])
+        _ = try await library.importItems([file], series: "X", now: .now + 7200)
+        #expect(try names() == [".other", "X"])
+    }
+
+    @Test func aFolderKeepsItsWholeName() async throws {
+        let home = try Scratch()
+        try home.write("Example.cbz/1/1.png")
+        let series = try #require(await library(home).series().first)
+        #expect(series.title == "Example.cbz")
+        #expect(try await library(home).update(series).manga.title == "Example.cbz")
+    }
+
     @Test func suggestsASeriesName() {
         #expect(LocalLibrary.suggestedSeries(for: ["Example v01.cbz", "Example v02.cbz"]) == "Example")
         #expect(LocalLibrary.suggestedSeries(for: ["Example - Chapter 9.cbz", "Example - Chapter 10.cbz"]) == "Example")

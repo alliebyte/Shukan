@@ -57,33 +57,33 @@ enum UpdateSettingsKeys {
     }
 }
 
-/// Handles foreground notification display and tap routing to the Updates tab.
+/// Handles foreground notification display and tap routing to the Updates tab. Must be in place before
+/// the app has finished launching, or the tap that launched it is lost.
 final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    private let onOpenUpdates: @MainActor () -> Void
-    private let isViewingUpdates: @MainActor () -> Bool
+    var updater: LibraryUpdateManager?
 
-    init(
-        onOpenUpdates: @escaping @MainActor () -> Void,
-        isViewingUpdates: @escaping @MainActor () -> Bool
+    // UIKit crashes when these are answered off the main thread, which is where the `async` forms of
+    // both methods answer from.
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        self.onOpenUpdates = onOpenUpdates
-        self.isViewingUpdates = isViewingUpdates
-        super.init()
+        nonisolated(unsafe) let answer = completionHandler
+        Task { @MainActor in answer(updater?.isViewingUpdatesTab == true ? [] : [.banner, .list, .sound]) }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        let viewing = await MainActor.run { isViewingUpdates() }
-        return viewing ? [] : [.banner, .list, .sound]
-    }
-
-    nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        await MainActor.run { onOpenUpdates() }
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        nonisolated(unsafe) let answer = completionHandler
+        Task { @MainActor in
+            updater?.opensUpdates = true
+            answer()
+        }
     }
 }
 
@@ -169,8 +169,14 @@ private nonisolated final class OneShotWaitGate: Sendable {
     private(set) var notificationStatus: UNAuthorizationStatus = .notDetermined
     private(set) var unseenDiscoveries: [LibraryStore.DiscoveredChapter] = []
 
-    /// Set by `UpdatesView` while visible so foreground auto-refresh avoids redundant banners.
-    var isViewingUpdatesTab = false {
+    /// Set when a notification was tapped, until the Updates tab is shown.
+    var opensUpdates = false
+
+    /// So foreground auto-refresh avoids redundant banners.
+    var isViewingUpdatesTab: Bool { !updatesViewers.isEmpty }
+
+    /// Each `UpdatesView` that is visible; every window has its own.
+    var updatesViewers: Set<UUID> = [] {
         didSet {
             if isViewingUpdatesTab {
                 unseenDiscoveries.removeAll()
@@ -234,6 +240,7 @@ private nonisolated final class OneShotWaitGate: Sendable {
     func refreshOnOpenIfDue() async {
         let settings = UpdateSettingsKeys.current(from: defaults)
         guard settings.autoRefreshOnOpen else { return }
+        await cancelledRunEnded()
         guard activeTask == nil else { return }
         guard SmartUpdatePlanner.shouldAutoRefresh(
             lastChecked: lastCheckedAt,
@@ -247,8 +254,15 @@ private nonisolated final class OneShotWaitGate: Sendable {
 
     /// Runs a manual Smart Update check from the Updates tab, coalescing onto any active run.
     func refreshManually() async {
+        await cancelledRunEnded()
         let (task, _) = startOrJoinRun(trigger: .manual)
         await task.value
+    }
+
+    /// A run that was cancelled, as iOS does with one in the background, checks nothing more, so a new
+    /// check waits for it to end rather than joining it.
+    private func cancelledRunEnded() async {
+        while let task = activeTask, task.isCancelled { await task.value }
     }
 
     /// Entry point invoked by SwiftUI's `.backgroundTask(.appRefresh(...))`.

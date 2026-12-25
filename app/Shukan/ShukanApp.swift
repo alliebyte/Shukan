@@ -10,14 +10,16 @@ struct ShukanApp: App {
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @State private var library: LibraryStore?
     @State private var updater: LibraryUpdateManager?
-    @State private var selectedTab: AppTab = .library
-    @State private var notificationDelegate: UpdateNotificationDelegate?
+    private let notificationDelegate = UpdateNotificationDelegate()
 
     init() {
         WebBridge.install()
         let store = try? LibraryStore()
+        let updater = store.map { LibraryUpdateManager(library: $0) }
         _library = State(initialValue: store)
-        _updater = State(initialValue: store.map { LibraryUpdateManager(library: $0) })
+        _updater = State(initialValue: updater)
+        notificationDelegate.updater = updater
+        UNUserNotificationCenter.current().delegate = notificationDelegate
     }
 
     var body: some Scene {
@@ -25,13 +27,12 @@ struct ShukanApp: App {
         WindowGroup {
             if let library, let updater {
                 @Bindable var library = library
-                RootView(selectedTab: $selectedTab)
+                RootView()
                     .environment(library)
                     .environment(library.extensions)
                     .environment(updater)
                     .modelContainer(library.database)
                     .task {
-                        installNotificationDelegate(updater: updater)
                         await library.extensions.loadSaved()
                         library.downloads.start()
                         await updater.refreshNotificationStatus()
@@ -40,11 +41,6 @@ struct ShukanApp: App {
                     .task { await library.downloads.watchNetwork() }
                     // A file opens in the window already there, not in a new one beside an open import.
                     .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-                    .onOpenURL { url in
-                        guard url.isFileURL else { return }
-                        library.incomingFiles.append(url)
-                        selectedTab = .browse
-                    }
                     .onChange(of: scenePhase, initial: true) { _, newPhase in
                         library.downloads.conditions.isAppOpen = newPhase != .background
                     }
@@ -84,6 +80,7 @@ struct ShukanApp: App {
                         let store = try? LibraryStore()
                         library = store
                         updater = store.map { LibraryUpdateManager(library: $0) }
+                        notificationDelegate.updater = updater
                     }
                 }
             }
@@ -91,15 +88,5 @@ struct ShukanApp: App {
         .backgroundTask(.appRefresh(LibraryUpdateManager.backgroundTaskIdentifier)) {
             await currentUpdater?.runBackgroundRefresh()
         }
-    }
-
-    private func installNotificationDelegate(updater: LibraryUpdateManager) {
-        guard notificationDelegate == nil else { return }
-        let delegate = UpdateNotificationDelegate(
-            onOpenUpdates: { selectedTab = .updates },
-            isViewingUpdates: { updater.isViewingUpdatesTab }
-        )
-        notificationDelegate = delegate
-        UNUserNotificationCenter.current().delegate = delegate
     }
 }

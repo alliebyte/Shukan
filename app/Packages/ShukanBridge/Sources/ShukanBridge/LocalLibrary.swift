@@ -74,7 +74,8 @@ public actor LocalLibrary {
         let chapters = Self.chapterFiles(series: manga.url, in: roots)
         guard !chapters.isEmpty else { throw Failure.missing }
         var manga = manga
-        manga.title = Self.isArchive(manga.url) ? Self.stem(manga.url) : manga.url
+        let isFolder = chapters.first?.path != manga.url || chapters.first?.item.isFolder == true
+        manga.title = isFolder ? manga.url : Self.stem(manga.url)
         manga.thumbnailUrl = Self.coverURL(series: manga.url, in: roots)
         manga.initialized = true
         return MangaUpdate(manga: manga, chapters: chapters.reversed().map { path, item in
@@ -176,15 +177,17 @@ public actor LocalLibrary {
     /// Copies archives into the series folder `series` (made if needed), and each folder in as a
     /// series of its own, without the files in it that are not manga. Something already there under
     /// the same name is skipped, never replaced, and a copy that fails leaves nothing behind.
-    public func importItems(_ items: [URL], series: String) async throws -> ImportResult {
+    public func importItems(_ items: [URL], series: String, now: Date = .now) async throws -> ImportResult {
         guard let root = await folders().first else { throw Failure.missing }
+        Self.removeLeftovers(in: root, now: now)
         var result = ImportResult()
         var touched = Set<String>()
         for source in items {
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             let isFolder = (try? source.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            let name = Self.normalized(source.lastPathComponent)
+            var name = Self.normalized(source.lastPathComponent)
+            if isFolder { name = Self.visible(name) }
             guard isFolder || Self.isArchive(name) else { result.failed += 1; continue }
             let folder = Self.folderName(series)
             guard isFolder || !folder.isEmpty else { result.failed += 1; continue }
@@ -217,9 +220,11 @@ public actor LocalLibrary {
     /// `text` as a folder name that is safe, visible and not nested.
     public static func folderName(_ text: String) -> String {
         let cleaned = text.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 }
-        let trimmed = String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines).drop { $0 == "." }
-        return normalized(String(trimmed.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmed = String(cleaned).drop { $0 == "." || $0.isWhitespace }
+        return visible(normalized(String(trimmed.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)))
     }
+
+    private static func visible(_ folder: String) -> String { folder == inbox ? "\(inbox) 2" : folder }
 
     /// A series name for some chapter files: what their names share, without a trailing chapter or
     /// volume marker. "Example v01.cbz" and "Example v02.cbz" give "Example".
@@ -237,12 +242,23 @@ public actor LocalLibrary {
         return false
     }
 
+    private static let partialPrefix = ".import-"
+
+    /// Copies the app was ended during. A newer one may still be running, on another device too.
+    private static func removeLeftovers(in root: URL, now: Date) {
+        // Not the modification date, which a copy takes from its original.
+        for url in urls(in: root) where url.lastPathComponent.hasPrefix(partialPrefix) {
+            guard let changed = try? url.resourceValues(forKeys: [.attributeModificationDateKey]).attributeModificationDate,
+                  now.timeIntervalSince(changed) > 3600 else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     @concurrent private static func copy(_ source: URL, to destination: URL, in root: URL) async throws {
         let files = FileManager.default
         // Copied under a hidden name first, so a half-finished copy never shows up as a chapter.
-        let partial = root.appending(path: ".import-\(UUID().uuidString)")
+        let partial = root.appending(path: partialPrefix + UUID().uuidString)
         defer { try? files.removeItem(at: partial) }
-        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Coordinated, so a file from iCloud Drive or another provider is downloaded first.
         var coordination: NSError?
         var copying: Result<Void, any Error> = .failure(Failure.missing)
@@ -263,6 +279,7 @@ public actor LocalLibrary {
         }
         if let coordination { throw coordination }
         try copying.get()
+        try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try files.moveItem(at: partial, to: destination)
     }
 

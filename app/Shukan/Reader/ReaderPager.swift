@@ -449,6 +449,8 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
     private let errorLabel = UILabel()
     private var shownFile: URL?
     private var decodeTask: Task<Void, Never>?
+    /// The room the image was last fitted to.
+    private var fittedSize = CGSize.zero
 
     init(index: Int, model: ReaderModel) {
         self.index = index
@@ -594,14 +596,17 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
     func applyScaling(_ scaling: PageScaling) {
         guard self.scaling != scaling else { return }
         self.scaling = scaling
-        layoutImage(preservingFocus: true)
+        layoutImage(refitting: true)
     }
 
-    private func layoutImage(preservingFocus: Bool = false) {
+    private func layoutImage(refitting: Bool = false) {
         guard let image = imageView.image, image.size.width > 0, image.size.height > 0 else { return }
         let bounds = scrollView.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
-        guard preservingFocus || scrollView.zoomScale == 1 else { return centre() }
+        // A zoomed page is fitted again when the screen turned or the window was resized.
+        let zoomed = scrollView.zoomScale != 1
+        guard !zoomed || refitting || bounds.size != fittedSize else { return centre() }
+        fittedSize = bounds.size
         let width = bounds.width / image.size.width
         let height = bounds.height / image.size.height
         let scale = switch scaling {
@@ -623,7 +628,7 @@ final class ReaderPageViewController: UIViewController, UIScrollViewDelegate, Re
         let size = scrollView.contentSize
         let maxX = max(0, size.width - bounds.width)
         let maxY = max(0, size.height - bounds.height)
-        if preservingFocus, old.width > 0, old.height > 0 {
+        if refitting || zoomed, old.width > 0, old.height > 0 {
             let x = (bounds.midX - old.minX) / old.width * size.width - bounds.width / 2
             let y = (bounds.midY - old.minY) / old.height * size.height - bounds.height / 2
             scrollView.contentOffset = CGPoint(x: min(maxX, max(0, x)), y: min(maxY, max(0, y)))

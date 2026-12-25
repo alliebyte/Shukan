@@ -90,7 +90,7 @@ nonisolated enum SourceMessages {
                 String(localized: "The site answered with an error (error \(host.status ?? 0)). Try again later.")
             case .network:
                 String(localized: "No answer from the site. Check your connection, or the site may be down.")
-            case .timeout:
+            case .timeout, .cancelled:
                 String(localized: "The source took too long to respond. Try again.")
             case .cloudflare:
                 String(localized: "The site's protection check wasn't passed. Tap Open Website, complete the check there, then try again.")

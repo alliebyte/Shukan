@@ -380,22 +380,29 @@ final class HostWebView: NSObject, WKNavigationDelegate, WKScriptMessageHandler,
     }
 
     /// A value from WebKit as JSON text, as Android's evaluateJavascript reports it.
-    nonisolated private static func encode(_ value: Any?) -> String {
+    nonisolated static func encode(_ value: Any?) -> String {
         guard let value, !(value is NSNull) else { return "null" }
         if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
             return number.boolValue ? "true" : "false"
         }
-        if let array = try? JSONSerialization.data(withJSONObject: [value], options: [.fragmentsAllowed]),
+        if let array = try? JSONSerialization.data(withJSONObject: [plain(value)]),
            let text = String(data: array, encoding: .utf8) {
             return String(text.dropFirst().dropLast())
         }
         return "null"
     }
 
-    /// A value from WebKit as something JSONSerialization can write.
-    private static func plain(_ value: Any) -> Any {
-        if value is NSNull || value is String || value is NSNumber { return value }
-        return String(describing: value)
+    /// A value from WebKit as something JSONSerialization can write (it crashes on anything else),
+    /// changed the way `JSON.stringify` changes it.
+    nonisolated private static func plain(_ value: Any) -> Any {
+        switch value {
+        case let number as NSNumber: number.doubleValue.isFinite ? number : NSNull()
+        case is NSNull, is String: value
+        case let list as [Any]: list.map(plain)
+        case let object as [String: Any]: object.mapValues(plain)
+        case let date as Date: date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        default: String(describing: value)
+        }
     }
 
     private static func androidCode(_ error: NSError) -> Int {

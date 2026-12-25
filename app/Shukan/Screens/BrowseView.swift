@@ -17,7 +17,7 @@ import SwiftUI
 
 struct BrowseView: View {
     @Environment(ExtensionsModel.self) private var extensions
-    @Environment(LibraryStore.self) private var library
+    @Environment(ImportInbox.self) private var imports
     @State private var path = NavigationPath()
     @AppStorage(ExtensionSettings.showAdultKey) private var showAdult = false
     @AppStorage(ExtensionSettings.sourceLanguagesKey) private var storedSourceLanguages = ""
@@ -132,10 +132,10 @@ struct BrowseView: View {
             await extensions.loadSaved()
             sync()
         }
-        .onChange(of: library.incomingFiles, initial: true) { _, files in
+        .onChange(of: imports.incomingFiles, initial: true) { _, files in
             // Local Files takes them once it is on screen. During an import it already is, and
             // going there again would close the import's sheet.
-            guard !files.isEmpty, library.importing == nil else { return }
+            guard !files.isEmpty, imports.importing == nil else { return }
             showingExtensions = false
             showingLanguages = false
             path = NavigationPath([LocalFilesRoute()])
@@ -269,6 +269,7 @@ private struct AddSourceGuide: View {
 #Preview {
     let library = try! LibraryStore(folder: URL.temporaryDirectory.appending(path: UUID().uuidString))
     BrowseView()
+        .environment(ImportInbox())
         .environment(library)
         .environment(library.extensions)
         .modelContainer(library.database)

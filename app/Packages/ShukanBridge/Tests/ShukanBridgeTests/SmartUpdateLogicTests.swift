@@ -217,6 +217,25 @@ struct SmartUpdateLogicTests {
         #expect(SmartUpdatePlanner.shouldAutoRefresh(lastChecked: now.addingTimeInterval(-7200), now: now, minimumInterval: 3600))
     }
 
+    /// The device's clock was ahead for a while, as some games invite.
+    @Test("Checks made while the clock was ahead do not stop later ones")
+    func clockSetBack() {
+        let now = Self.makeDate(year: 2026, month: 6, day: 20, hour: 12)
+        let ahead = Self.makeDate(year: 2027, month: 6, day: 20, hour: 12)
+        #expect(SmartUpdatePlanner.shouldAutoRefresh(lastChecked: ahead, now: now, minimumInterval: 3600))
+
+        func decision(_ schedule: FetchIntervalResult) -> SmartUpdateDecision {
+            SmartUpdatePlanner.evaluate(
+                UpdateCandidate(id: UUID(), sourceID: "1", packageName: "p", seriesURL: "/a", title: "A",
+                                fetchIntervalDays: schedule.intervalDays, nextUpdate: schedule.nextUpdate),
+                settings: SmartUpdateSettings(), showAdult: false, now: now)
+        }
+        #expect(decision(FetchInterval.calculate(chapters: [Chapter(url: "/1", name: "1")], now: ahead)) == .eligible)
+        let monthly = [Chapter(url: "/2", name: "2", dateUpload: Int64(now.timeIntervalSince1970 * 1000)),
+                       Chapter(url: "/1", name: "1", dateUpload: Int64((now.timeIntervalSince1970 - 40 * 86_400) * 1000))]
+        #expect(decision(FetchInterval.calculate(chapters: monthly, now: now)) == .skipped(.outsideReleaseWindow))
+    }
+
     // MARK: - ChapterDiff
 
     @Test("ChapterDiff establishes baseline without flooding and detects genuinely new chapters")
