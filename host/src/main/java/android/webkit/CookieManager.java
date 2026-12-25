@@ -25,17 +25,22 @@ public class CookieManager {
         return accept;
     }
 
+    /** Android takes "example.org/path" for "http://example.org/path" here. */
+    private static String address(String url) {
+        return url == null || url.contains("://") ? url : "http://" + url;
+    }
+
     /** The `Cookie` header value for the address, or null if there are none. */
     public String getCookie(String url) {
-        return HostCookies.INSTANCE.get(url);
+        return HostCookies.INSTANCE.get(address(url));
     }
 
     public void setCookie(String url, String value) {
-        HostCookies.INSTANCE.set(url, value);
+        HostCookies.INSTANCE.set(address(url), value);
     }
 
     public void setCookie(String url, String value, ValueCallback<Boolean> callback) {
-        boolean stored = HostCookies.INSTANCE.set(url, value);
+        boolean stored = HostCookies.INSTANCE.set(address(url), value);
         if (callback != null) {
             callback.onReceiveValue(stored);
         }

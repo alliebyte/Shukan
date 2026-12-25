@@ -609,6 +609,12 @@ fun main() {
     check("Dispatchers.Main.immediate too", immediateOk)
 
     CookieManager.getInstance().setCookie(site.base, "pre=1; Path=/")
+    val bare = site.base.removePrefix("http://")
+    check("CookieManager takes an address without http://, like Android", CookieManager.getInstance().getCookie(bare)?.contains("pre=1") == true)
+    CookieManager.getInstance().setCookie("bare.invalid", "bare=1")
+    check("CookieManager stores for an address without http://", CookieManager.getInstance().getCookie("http://bare.invalid/x") == "bare=1") {
+        "${CookieManager.getInstance().getCookie("http://bare.invalid/x")}"
+    }
     val finished = CountDownLatch(1)
     var finishedOnMain = false
     var finishedUrl: String? = null
