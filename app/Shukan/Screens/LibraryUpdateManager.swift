@@ -57,19 +57,10 @@ enum UpdateSettingsKeys {
     }
 }
 
-/// Handles foreground notification display and tap routing to the Updates tab.
+/// Handles foreground notification display and tap routing to the Updates tab. Must be in place before
+/// the app has finished launching, or the tap that launched it is lost.
 final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    private let onOpenUpdates: @MainActor () -> Void
-    private let isViewingUpdates: @MainActor () -> Bool
-
-    init(
-        onOpenUpdates: @escaping @MainActor () -> Void,
-        isViewingUpdates: @escaping @MainActor () -> Bool
-    ) {
-        self.onOpenUpdates = onOpenUpdates
-        self.isViewingUpdates = isViewingUpdates
-        super.init()
-    }
+    var updater: LibraryUpdateManager?
 
     // UIKit crashes when these are answered off the main thread, which is where the `async` forms of
     // both methods answer from.
@@ -80,7 +71,7 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         nonisolated(unsafe) let answer = completionHandler
-        Task { @MainActor in answer(isViewingUpdates() ? [] : [.banner, .list, .sound]) }
+        Task { @MainActor in answer(updater?.isViewingUpdatesTab == true ? [] : [.banner, .list, .sound]) }
     }
 
     nonisolated func userNotificationCenter(
@@ -90,7 +81,7 @@ final class UpdateNotificationDelegate: NSObject, UNUserNotificationCenterDelega
     ) {
         nonisolated(unsafe) let answer = completionHandler
         Task { @MainActor in
-            onOpenUpdates()
+            updater?.opensUpdates = true
             answer()
         }
     }
@@ -177,6 +168,9 @@ private nonisolated final class OneShotWaitGate: Sendable {
     private(set) var lastRunSummary: RunSummary?
     private(set) var notificationStatus: UNAuthorizationStatus = .notDetermined
     private(set) var unseenDiscoveries: [LibraryStore.DiscoveredChapter] = []
+
+    /// Set when a notification was tapped, until the Updates tab is shown.
+    var opensUpdates = false
 
     /// Set by `UpdatesView` while visible so foreground auto-refresh avoids redundant banners.
     var isViewingUpdatesTab = false {
