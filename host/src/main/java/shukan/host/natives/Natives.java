@@ -67,30 +67,35 @@ public final class Natives {
     public static native byte[] encodeImage(int[] pixels, int width, int height, boolean hasAlpha,
                                             int format, int quality);
 
-    // Text. A font is (family, path, style): a family name ("sans-serif", "serif", "monospace" or a
-    // font's name) or, if path is set, a font file; style is Typeface.BOLD / ITALIC bits. scaleX, skewX
+    // Text. A font is (family, file, style): a family name ("sans-serif", "serif", "monospace" or a
+    // font's name) or, if file is set, that font file; style is Typeface.BOLD / ITALIC bits. scaleX, skewX
     // and letterSpacing are Paint's textScaleX, textSkewX and letterSpacing (in ems).
+
+    /** Opens a font file for {@link FontFile}: a CGFontRef to give to {@link #fontClose}, or 0 if it is not a font. */
+    static native long fontOpen(String path);
+
+    static native void fontClose(long font);
 
     /**
      * Writes [width, ascent (negative), descent, leading, top (negative), bottom] of text into out, then
      * the box around its drawn glyphs [left, top, right, bottom], y down from the baseline (all 0 for
      * blank text).
      */
-    public static native void textMeasure(String text, String family, String path, int style, float size,
+    public static native void textMeasure(String text, String family, FontFile file, int style, float size,
                                           float scaleX, float skewX, float letterSpacing, float[] out);
 
     /**
      * Where text breaks into lines no wider than width: the end offset (UTF-16) of each line. Where not
      * even one character fits, each line holds one character.
      */
-    public static native int[] textBreak(String text, String family, String path, int style, float size,
+    public static native int[] textBreak(String text, String family, FontFile file, int style, float size,
                                          float scaleX, float skewX, float letterSpacing, float width);
 
     /**
      * Whether the font, or the font CoreText falls back to for the text, has a glyph for every
      * character of text (false for empty text).
      */
-    public static native boolean textHasGlyph(String text, String family, String path, int style);
+    public static native boolean textHasGlyph(String text, String family, FontFile file, int style);
 
     /**
      * Draws one line of text with its baseline starting at (x, y), transformed by matrix (Canvas's six
@@ -98,7 +103,7 @@ public final class Natives {
      * [left, right) x [top, bottom). paintStyle and join are Paint.Style and Paint.Join ordinals.
      */
     public static native void textDraw(int[] pixels, int bitmapWidth, int left, int top, int right, int bottom,
-                                       String text, String family, String path, int style, float size,
+                                       String text, String family, FontFile file, int style, float size,
                                        float scaleX, float skewX, float letterSpacing, int color,
                                        int paintStyle, float strokeWidth, int join, boolean antiAlias,
                                        float x, float y, float[] matrix);

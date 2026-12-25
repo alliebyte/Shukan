@@ -466,6 +466,18 @@ private fun text() {
         }
         check("getTextBounds is the box around the drawn letters ($name)", wrong.isEmpty()) { wrong.joinToString("; ") }
     }
+    val fontFile = java.io.File.createTempFile("font", ".ttf")
+    java.io.File("/System/Library/Fonts/Supplemental/Impact.ttf").copyTo(fontFile, overwrite = true)
+    val fromFile = Paint().apply { textSize = 40f; typeface = Typeface.createFromFile(fontFile) }
+    val inItsFont = fromFile.measureText("Hello")
+    val bold = Typeface.create(fromFile.typeface, Typeface.BOLD)
+    val inBold = Paint(fromFile).apply { typeface = bold }.measureText("Hello")
+    check("Typeface.createFromFile uses the file's font", inItsFont != Paint().apply { textSize = 40f }.measureText("Hello"))
+    fontFile.delete()
+    check("a font stays loaded after its file is deleted, also in bold", fromFile.measureText("Hello") == inItsFont &&
+        Paint(fromFile).apply { typeface = bold }.measureText("Hello") == inBold)
+    checkThrows("Typeface.createFromFile refuses a missing file", RuntimeException::class.java) { Typeface.createFromFile(fontFile) }
+
     val blank = Rect(1, 2, 3, 4).also { Paint().getTextBounds("  ", 0, 2, it) }
     check("getTextBounds of blank text is empty", blank == Rect()) { "$blank" }
 }

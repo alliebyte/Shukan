@@ -595,7 +595,7 @@ public class Canvas {
                 System.arraycopy(px, row * w + l, before, (row - t) * (r - l), r - l);
             }
         }
-        Natives.textDraw(px, w, l, t, r, b, text, font.family, font.path, font.style,
+        Natives.textDraw(px, w, l, t, r, b, text, font.family, font.file, font.style,
             paint.getTextSize(), paint.getTextScaleX(), paint.getTextSkewX(), paint.getLetterSpacing(), color,
             paint.getStyle().nativeInt, paint.getStrokeWidth(), paint.getStrokeJoin().nativeInt, paint.isAntiAlias(),
             x, y, matrix);

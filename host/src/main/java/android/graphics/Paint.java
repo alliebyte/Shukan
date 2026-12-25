@@ -323,7 +323,7 @@ public class Paint {
     float[] measure(String text) {
         Typeface t = font();
         float[] out = new float[10];
-        Natives.textMeasure(text, t.family, t.path, t.style, textSize, textScaleX, textSkewX, letterSpacing, out);
+        Natives.textMeasure(text, t.family, t.file, t.style, textSize, textScaleX, textSkewX, letterSpacing, out);
         return out;
     }
 
@@ -333,7 +333,7 @@ public class Paint {
      */
     public int[] shukanLineBreaks(String text, float width) {
         Typeface t = font();
-        return Natives.textBreak(text, t.family, t.path, t.style, textSize, textScaleX, textSkewX, letterSpacing,
+        return Natives.textBreak(text, t.family, t.file, t.style, textSize, textScaleX, textSkewX, letterSpacing,
             Math.max(width, 0));
     }
 
@@ -346,7 +346,7 @@ public class Paint {
     public boolean hasGlyph(String string) {
         if (string == null) throw new IllegalArgumentException("string cannot be null");
         Typeface t = font();
-        return Natives.textHasGlyph(string, t.family, t.path, t.style);
+        return Natives.textHasGlyph(string, t.family, t.file, t.style);
     }
 
     public float measureText(String text) {
