@@ -1,0 +1,1498 @@
+diff --git a/make/jdk/src/classes/build/tools/intpoly/FieldGen.java b/make/jdk/src/classes/build/tools/intpoly/FieldGen.java
+index 0d3043605..db8dea266 100644
+--- a/make/jdk/src/classes/build/tools/intpoly/FieldGen.java
++++ b/make/jdk/src/classes/build/tools/intpoly/FieldGen.java
+@@ -603,6 +603,27 @@ public class FieldGen {
+         }
+     }
+ 
++    /** Fields whose products are made in native code: those of the usual TLS key exchanges and signatures. */
++    private static final Set<String> NATIVE_PRODUCTS =
++            Set.of("IntegerPolynomial25519", "IntegerPolynomialP256", "IntegerPolynomialP384");
++
++    private static void appendReduce(CodeBuffer result, FieldParams params) {
++        result.appendLine("@Override");
++        result.appendLine("protected void reduce(long[] a) {");
++        result.incrIndent();
++        result.appendIndent();
++        result.append("carryReduce(a, ");
++        for (int i = 0; i < params.getNumLimbs(); i++) {
++            result.append("a[" + i + "]");
++            if (i < params.getNumLimbs() - 1) {
++                result.append(", ");
++            }
++        }
++        result.append(");\n");
++        result.decrIndent();
++        result.appendLine("}");
++    }
++
+     private String generate(FieldParams params) throws IOException {
+         CodeBuffer result = new CodeBuffer();
+         String header = readHeader();
+@@ -777,6 +798,18 @@ public class FieldGen {
+         result.decrIndent();
+         result.appendLine("}");
+ 
++        if (NATIVE_PRODUCTS.contains(params.getClassName())) {
++            // In libjava (shukan_crypto.c); only the small carryReduce is needed here.
++            result.appendLine("@Override");
++            result.appendLine("protected native void mult(long[] a, long[] b, long[] r);");
++            result.appendLine("@Override");
++            result.appendLine("protected native void square(long[] a, long[] r);");
++            appendReduce(result, params);
++            result.decrIndent();
++            result.appendLine("}");
++            return result.toString();
++        }
++
+         result.appendLine("@Override");
+         result.appendLine("protected void mult(long[] a, long[] b, long[] r) {");
+         result.incrIndent();
+@@ -807,20 +840,7 @@ public class FieldGen {
+         result.decrIndent();
+         result.appendLine("}");
+ 
+-        result.appendLine("@Override");
+-        result.appendLine("protected void reduce(long[] a) {");
+-        result.incrIndent();
+-        result.appendIndent();
+-        result.append("carryReduce(a, ");
+-        for (int i = 0; i < params.getNumLimbs(); i++) {
+-            result.append("a[" + i + "]");
+-            if (i < params.getNumLimbs() - 1) {
+-                result.append(", ");
+-            }
+-        }
+-        result.append(");\n");
+-        result.decrIndent();
+-        result.appendLine("}");
++        appendReduce(result, params);
+ 
+         result.appendLine("@Override");
+         result.appendLine("protected void square(long[] a, long[] r) {");
+diff --git a/src/java.base/share/classes/com/sun/crypto/provider/AESCrypt.java b/src/java.base/share/classes/com/sun/crypto/provider/AESCrypt.java
+index 7d903892b..25e2a882e 100644
+--- a/src/java.base/share/classes/com/sun/crypto/provider/AESCrypt.java
++++ b/src/java.base/share/classes/com/sun/crypto/provider/AESCrypt.java
+@@ -40,8 +40,6 @@ import java.security.InvalidKeyException;
+ import java.security.MessageDigest;
+ import java.util.Arrays;
+ 
+-import jdk.internal.vm.annotation.IntrinsicCandidate;
+-
+ /**
+  * Rijndael --pronounced Reindaal-- is a symmetric cipher with a 128-bit
+  * block size and variable key-size (128-, 192- and 256-bit).
+@@ -51,9 +49,6 @@ import jdk.internal.vm.annotation.IntrinsicCandidate;
+  */
+ final class AESCrypt extends SymmetricCipher implements AESConstants
+ {
+-    private boolean ROUNDS_12 = false;
+-    private boolean ROUNDS_14 = false;
+-
+     /** Session and Sub keys */
+     private int[][] sessionK = null;
+     private int[] K = null;
+@@ -63,9 +58,6 @@ final class AESCrypt extends SymmetricCipher implements AESConstants
+     // the same
+     private byte[] lastKey = null;
+ 
+-    /** ROUNDS * 4 */
+-    private int limit = 0;
+-
+     AESCrypt() {
+         // empty
+     }
+@@ -104,240 +96,6 @@ final class AESCrypt extends SymmetricCipher implements AESConstants
+         this.K = sessionK[(decrypting? 1:0)];
+     }
+ 
+-    /**
+-     * Expand an int[(ROUNDS+1)][4] into int[(ROUNDS+1)*4].
+-     * For decryption round keys, need to rotate right by 4 ints.
+-     * @param kr The round keys for encryption or decryption.
+-     * @param decrypting True if 'kr' is for decryption and false otherwise.
+-     */
+-    private static final int[] expandToSubKey(int[][] kr, boolean decrypting) {
+-        int total = kr.length;
+-        int[] expK = new int[total*4];
+-        if (decrypting) {
+-            // decrypting, rotate right by 4 ints
+-            // i.e. i==0
+-            for(int j=0; j<4; j++) {
+-                expK[j] = kr[total-1][j];
+-            }
+-            for(int i=1; i<total; i++) {
+-                for(int j=0; j<4; j++) {
+-                    expK[i*4 + j] = kr[i-1][j];
+-                }
+-            }
+-        } else {
+-            // encrypting, straight expansion
+-            for(int i=0; i<total; i++) {
+-                for(int j=0; j<4; j++) {
+-                    expK[i*4 + j] = kr[i][j];
+-                }
+-            }
+-        }
+-        return expK;
+-    }
+-
+-    private static int[]
+-        alog = new int[256],
+-        log  = new int[256];
+-
+-    private static final byte[]
+-        S  = new byte[256],
+-        Si = new byte[256];
+-
+-    private static final int[]
+-        T1 = new int[256],
+-        T2 = new int[256],
+-        T3 = new int[256],
+-        T4 = new int[256],
+-        T5 = new int[256],
+-        T6 = new int[256],
+-        T7 = new int[256],
+-        T8 = new int[256];
+-
+-    private static final int[]
+-        U1 = new int[256],
+-        U2 = new int[256],
+-        U3 = new int[256],
+-        U4 = new int[256];
+-
+-    private static final byte[] rcon = new byte[30];
+-
+-
+-    // Static code - to intialise S-boxes and T-boxes
+-    static
+-    {
+-        int ROOT = 0x11B;
+-        int i, j = 0;
+-
+-        //
+-        // produce log and alog tables, needed for multiplying in the
+-        // field GF(2^m) (generator = 3)
+-        //
+-        alog[0] = 1;
+-        for (i = 1; i < 256; i++)
+-        {
+-            j = (alog[i-1] << 1) ^ alog[i-1];
+-            if ((j & 0x100) != 0) {
+-                j ^= ROOT;
+-            }
+-            alog[i] = j;
+-        }
+-        for (i = 1; i < 255; i++) {
+-            log[alog[i]] = i;
+-        }
+-        byte[][] A = new byte[][]
+-        {
+-            {1, 1, 1, 1, 1, 0, 0, 0},
+-            {0, 1, 1, 1, 1, 1, 0, 0},
+-            {0, 0, 1, 1, 1, 1, 1, 0},
+-            {0, 0, 0, 1, 1, 1, 1, 1},
+-            {1, 0, 0, 0, 1, 1, 1, 1},
+-            {1, 1, 0, 0, 0, 1, 1, 1},
+-            {1, 1, 1, 0, 0, 0, 1, 1},
+-            {1, 1, 1, 1, 0, 0, 0, 1}
+-        };
+-        byte[] B = new byte[] { 0, 1, 1, 0, 0, 0, 1, 1};
+-
+-        //
+-        // substitution box based on F^{-1}(x)
+-        //
+-        int t;
+-        byte[][] box = new byte[256][8];
+-        box[1][7] = 1;
+-        for (i = 2; i < 256; i++) {
+-            j = alog[255 - log[i]];
+-            for (t = 0; t < 8; t++) {
+-                box[i][t] = (byte)((j >>> (7 - t)) & 0x01);
+-            }
+-        }
+-        //
+-        // affine transform:  box[i] <- B + A*box[i]
+-        //
+-        byte[][] cox = new byte[256][8];
+-        for (i = 0; i < 256; i++) {
+-            for (t = 0; t < 8; t++) {
+-                cox[i][t] = B[t];
+-                for (j = 0; j < 8; j++) {
+-                    cox[i][t] ^= A[t][j] * box[i][j];
+-                }
+-            }
+-        }
+-        //
+-        // S-boxes and inverse S-boxes
+-        //
+-        for (i = 0; i < 256; i++) {
+-            S[i] = (byte)(cox[i][0] << 7);
+-            for (t = 1; t < 8; t++) {
+-                    S[i] ^= cox[i][t] << (7-t);
+-            }
+-            Si[S[i] & 0xFF] = (byte) i;
+-        }
+-        //
+-        // T-boxes
+-        //
+-        byte[][] G = new byte[][] {
+-            {2, 1, 1, 3},
+-            {3, 2, 1, 1},
+-            {1, 3, 2, 1},
+-            {1, 1, 3, 2}
+-        };
+-        byte[][] AA = new byte[4][8];
+-        for (i = 0; i < 4; i++) {
+-            for (j = 0; j < 4; j++) AA[i][j] = G[i][j];
+-            AA[i][i+4] = 1;
+-        }
+-        byte pivot, tmp;
+-        byte[][] iG = new byte[4][4];
+-        for (i = 0; i < 4; i++) {
+-            pivot = AA[i][i];
+-            if (pivot == 0) {
+-                t = i + 1;
+-                while ((AA[t][i] == 0) && (t < 4)) {
+-                    t++;
+-                }
+-                if (t == 4) {
+-                    throw new RuntimeException("G matrix is not invertible");
+-                }
+-                else {
+-                    for (j = 0; j < 8; j++) {
+-                        tmp = AA[i][j];
+-                        AA[i][j] = AA[t][j];
+-                        AA[t][j] = tmp;
+-                    }
+-                    pivot = AA[i][i];
+-                }
+-            }
+-            for (j = 0; j < 8; j++) {
+-                if (AA[i][j] != 0) {
+-                    AA[i][j] = (byte)
+-                        alog[(255 + log[AA[i][j] & 0xFF] - log[pivot & 0xFF])
+-                        % 255];
+-                }
+-            }
+-            for (t = 0; t < 4; t++) {
+-                if (i != t) {
+-                    for (j = i+1; j < 8; j++) {
+-                        AA[t][j] ^= mul(AA[i][j], AA[t][i]);
+-                    }
+-                    AA[t][i] = 0;
+-                }
+-            }
+-        }
+-        for (i = 0; i < 4; i++) {
+-            for (j = 0; j < 4; j++) {
+-                iG[i][j] = AA[i][j + 4];
+-            }
+-        }
+-
+-        int s;
+-        for (t = 0; t < 256; t++) {
+-            s = S[t];
+-            T1[t] = mul4(s, G[0]);
+-            T2[t] = mul4(s, G[1]);
+-            T3[t] = mul4(s, G[2]);
+-            T4[t] = mul4(s, G[3]);
+-
+-            s = Si[t];
+-            T5[t] = mul4(s, iG[0]);
+-            T6[t] = mul4(s, iG[1]);
+-            T7[t] = mul4(s, iG[2]);
+-            T8[t] = mul4(s, iG[3]);
+-
+-            U1[t] = mul4(t, iG[0]);
+-            U2[t] = mul4(t, iG[1]);
+-            U3[t] = mul4(t, iG[2]);
+-            U4[t] = mul4(t, iG[3]);
+-        }
+-        //
+-        // round constants
+-        //
+-        rcon[0] = 1;
+-        int r = 1;
+-        for (t = 1; t < 30; t++) {
+-            r = mul(2, r);
+-            rcon[t] = (byte) r;
+-        }
+-        log = null;
+-        alog = null;
+-    }
+-
+-    // multiply two elements of GF(2^m)
+-    private static final int mul (int a, int b) {
+-        return (a != 0 && b != 0) ?
+-            alog[(log[a & 0xFF] + log[b & 0xFF]) % 255] :
+-            0;
+-    }
+-
+-    // convenience method used in generating Transposition boxes
+-    private static final int mul4 (int a, byte[] b) {
+-        if (a == 0) return 0;
+-        a = log[a & 0xFF];
+-        int a0 = (b[0] != 0) ? alog[(a + log[b[0] & 0xFF]) % 255] & 0xFF : 0;
+-        int a1 = (b[1] != 0) ? alog[(a + log[b[1] & 0xFF]) % 255] & 0xFF : 0;
+-        int a2 = (b[2] != 0) ? alog[(a + log[b[2] & 0xFF]) % 255] & 0xFF : 0;
+-        int a3 = (b[3] != 0) ? alog[(a + log[b[3] & 0xFF]) % 255] & 0xFF : 0;
+-        return a0 << 24 | a1 << 16 | a2 << 8 | a3;
+-    }
+-
+     // check if the specified length (in bytes) is a valid keysize for AES
+     static final boolean isKeySizeValid(int len) {
+         for (int i = 0; i < AES_KEYSIZES.length; i++) {
+@@ -355,76 +113,37 @@ final class AESCrypt extends SymmetricCipher implements AESConstants
+                       byte[] out, int outOffset) {
+         // Array bound checks are done in caller code, i.e.
+         // FeedbackCipher.encrypt/decrypt(...) to improve performance.
+-        implEncryptBlock(in, inOffset, out, outOffset);
++        cryptBlocks(K, false, in, inOffset, AES_BLOCK_SIZE, out, outOffset);
+     }
+ 
+-    // Encryption operation. Possibly replaced with a compiler intrinsic.
+-    @IntrinsicCandidate
+-    private void implEncryptBlock(byte[] in, int inOffset,
+-                                  byte[] out, int outOffset)
+-    {
+-        int keyOffset = 0;
+-        int t0   = ((in[inOffset++]       ) << 24 |
+-                    (in[inOffset++] & 0xFF) << 16 |
+-                    (in[inOffset++] & 0xFF) <<  8 |
+-                    (in[inOffset++] & 0xFF)        ) ^ K[keyOffset++];
+-        int t1   = ((in[inOffset++]       ) << 24 |
+-                    (in[inOffset++] & 0xFF) << 16 |
+-                    (in[inOffset++] & 0xFF) <<  8 |
+-                    (in[inOffset++] & 0xFF)        ) ^ K[keyOffset++];
+-        int t2   = ((in[inOffset++]       ) << 24 |
+-                    (in[inOffset++] & 0xFF) << 16 |
+-                    (in[inOffset++] & 0xFF) <<  8 |
+-                    (in[inOffset++] & 0xFF)        ) ^ K[keyOffset++];
+-        int t3   = ((in[inOffset++]       ) << 24 |
+-                    (in[inOffset++] & 0xFF) << 16 |
+-                    (in[inOffset++] & 0xFF) <<  8 |
+-                    (in[inOffset++] & 0xFF)        ) ^ K[keyOffset++];
++    // The rest runs in native code (libjava, shukan_crypto.c).
+ 
+-        // apply round transforms
+-        while( keyOffset < limit )
+-        {
+-            int a0, a1, a2;
+-            a0 = T1[(t0 >>> 24)       ] ^
+-                 T2[(t1 >>> 16) & 0xFF] ^
+-                 T3[(t2 >>>  8) & 0xFF] ^
+-                 T4[(t3       ) & 0xFF] ^ K[keyOffset++];
+-            a1 = T1[(t1 >>> 24)       ] ^
+-                 T2[(t2 >>> 16) & 0xFF] ^
+-                 T3[(t3 >>>  8) & 0xFF] ^
+-                 T4[(t0       ) & 0xFF] ^ K[keyOffset++];
+-            a2 = T1[(t2 >>> 24)       ] ^
+-                 T2[(t3 >>> 16) & 0xFF] ^
+-                 T3[(t0 >>>  8) & 0xFF] ^
+-                 T4[(t1       ) & 0xFF] ^ K[keyOffset++];
+-            t3 = T1[(t3 >>> 24)       ] ^
+-                 T2[(t0 >>> 16) & 0xFF] ^
+-                 T3[(t1 >>>  8) & 0xFF] ^
+-                 T4[(t2       ) & 0xFF] ^ K[keyOffset++];
+-            t0 = a0; t1 = a1; t2 = a2;
+-        }
++    /** Fills the round keys, as used by the methods below, for a key of a valid size. */
++    private static native void expandKey(byte[] key, int[] encrypt, int[] decrypt);
++
++    private static native void cryptBlocks(int[] key, boolean decrypt, byte[] in, int inOffset,
++            int length, byte[] out, int outOffset);
+ 
+-        // last round is special
+-        int tt = K[keyOffset++];
+-        out[outOffset++] = (byte)(S[(t0 >>> 24)       ] ^ (tt >>> 24));
+-        out[outOffset++] = (byte)(S[(t1 >>> 16) & 0xFF] ^ (tt >>> 16));
+-        out[outOffset++] = (byte)(S[(t2 >>>  8) & 0xFF] ^ (tt >>>  8));
+-        out[outOffset++] = (byte)(S[(t3       ) & 0xFF] ^ (tt       ));
+-        tt = K[keyOffset++];
+-        out[outOffset++] = (byte)(S[(t1 >>> 24)       ] ^ (tt >>> 24));
+-        out[outOffset++] = (byte)(S[(t2 >>> 16) & 0xFF] ^ (tt >>> 16));
+-        out[outOffset++] = (byte)(S[(t3 >>>  8) & 0xFF] ^ (tt >>>  8));
+-        out[outOffset++] = (byte)(S[(t0       ) & 0xFF] ^ (tt       ));
+-        tt = K[keyOffset++];
+-        out[outOffset++] = (byte)(S[(t2 >>> 24)       ] ^ (tt >>> 24));
+-        out[outOffset++] = (byte)(S[(t3 >>> 16) & 0xFF] ^ (tt >>> 16));
+-        out[outOffset++] = (byte)(S[(t0 >>>  8) & 0xFF] ^ (tt >>>  8));
+-        out[outOffset++] = (byte)(S[(t1       ) & 0xFF] ^ (tt       ));
+-        tt = K[keyOffset++];
+-        out[outOffset++] = (byte)(S[(t3 >>> 24)       ] ^ (tt >>> 24));
+-        out[outOffset++] = (byte)(S[(t0 >>> 16) & 0xFF] ^ (tt >>> 16));
+-        out[outOffset++] = (byte)(S[(t1 >>>  8) & 0xFF] ^ (tt >>>  8));
+-        out[outOffset  ] = (byte)(S[(t2       ) & 0xFF] ^ (tt       ));
++    private static native void cbc(int[] key, boolean decrypt, byte[] iv, byte[] in, int inOffset,
++            int length, byte[] out, int outOffset);
++
++    private static native int ctr(int[] key, byte[] counter, byte[] keystream, int used, byte[] in,
++            int inOffset, int length, byte[] out, int outOffset);
++
++    /** ECB over whole blocks; the callers check the arguments. */
++    void cryptECB(boolean decrypt, byte[] in, int inOffset, int length, byte[] out, int outOffset) {
++        cryptBlocks(K, decrypt, in, inOffset, length, out, outOffset);
++    }
++
++    /** CBC over whole blocks; leaves the last ciphertext block in iv. The callers check the arguments. */
++    void cryptCBC(boolean decrypt, byte[] iv, byte[] in, int inOffset, int length, byte[] out, int outOffset) {
++        cbc(K, decrypt, iv, in, inOffset, length, out, outOffset);
++    }
++
++    /** CTR over any length; returns how much of keystream is used. The callers check the arguments. */
++    int cryptCTR(byte[] counter, byte[] keystream, int used, byte[] in, int inOffset, int length,
++            byte[] out, int outOffset) {
++        return ctr(K, counter, keystream, used, in, inOffset, length, out, outOffset);
+     }
+ 
+     /**
+@@ -434,165 +153,7 @@ final class AESCrypt extends SymmetricCipher implements AESConstants
+                       byte[] out, int outOffset) {
+         // Array bound checks are done in caller code, i.e.
+         // FeedbackCipher.encrypt/decrypt(...) to improve performance.
+-        implDecryptBlock(in, inOffset, out, outOffset);
+-    }
+-
+-    // Decrypt operation. Possibly replaced with a compiler intrinsic.
+-    @IntrinsicCandidate
+-    private void implDecryptBlock(byte[] in, int inOffset,
+-                                  byte[] out, int outOffset)
+-    {
+-        int keyOffset = 4;
+-        int t0 = ((in[inOffset++]       ) << 24 |
+-                  (in[inOffset++] & 0xFF) << 16 |
+-                  (in[inOffset++] & 0xFF) <<  8 |
+-                  (in[inOffset++] & 0xFF)        ) ^ K[keyOffset++];
+-        int t1 = ((in[inOffset++]       ) << 24 |
+-                  (in[inOffset++] & 0xFF) << 16 |
+-                  (in[inOffset++] & 0xFF) <<  8 |
+-                  (in[inOffset++] & 0xFF)        ) ^ K[keyOffset++];
+-        int t2 = ((in[inOffset++]       ) << 24 |
+-                  (in[inOffset++] & 0xFF) << 16 |
+-                  (in[inOffset++] & 0xFF) <<  8 |
+-                  (in[inOffset++] & 0xFF)        ) ^ K[keyOffset++];
+-        int t3 = ((in[inOffset++]       ) << 24 |
+-                  (in[inOffset++] & 0xFF) << 16 |
+-                  (in[inOffset++] & 0xFF) <<  8 |
+-                  (in[inOffset  ] & 0xFF)        ) ^ K[keyOffset++];
+-
+-        int a0, a1, a2;
+-        if(ROUNDS_12)
+-        {
+-            a0 = T5[(t0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-                 T7[(t2>>> 8)&0xFF] ^ T8[(t1     )&0xFF] ^ K[keyOffset++];
+-            a1 = T5[(t1>>>24)     ] ^ T6[(t0>>>16)&0xFF] ^
+-                 T7[(t3>>> 8)&0xFF] ^ T8[(t2     )&0xFF] ^ K[keyOffset++];
+-            a2 = T5[(t2>>>24)     ] ^ T6[(t1>>>16)&0xFF] ^
+-                 T7[(t0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-            t3 = T5[(t3>>>24)     ] ^ T6[(t2>>>16)&0xFF] ^
+-                 T7[(t1>>> 8)&0xFF] ^ T8[(t0     )&0xFF] ^ K[keyOffset++];
+-            t0 = T5[(a0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-                 T7[(a2>>> 8)&0xFF] ^ T8[(a1     )&0xFF] ^ K[keyOffset++];
+-            t1 = T5[(a1>>>24)     ] ^ T6[(a0>>>16)&0xFF] ^
+-                 T7[(t3>>> 8)&0xFF] ^ T8[(a2     )&0xFF] ^ K[keyOffset++];
+-            t2 = T5[(a2>>>24)     ] ^ T6[(a1>>>16)&0xFF] ^
+-                 T7[(a0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-            t3 = T5[(t3>>>24)     ] ^ T6[(a2>>>16)&0xFF] ^
+-                 T7[(a1>>> 8)&0xFF] ^ T8[(a0     )&0xFF] ^ K[keyOffset++];
+-
+-            if(ROUNDS_14)
+-            {
+-                a0 = T5[(t0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-                     T7[(t2>>> 8)&0xFF] ^ T8[(t1     )&0xFF] ^ K[keyOffset++];
+-                a1 = T5[(t1>>>24)     ] ^ T6[(t0>>>16)&0xFF] ^
+-                     T7[(t3>>> 8)&0xFF] ^ T8[(t2     )&0xFF] ^ K[keyOffset++];
+-                a2 = T5[(t2>>>24)     ] ^ T6[(t1>>>16)&0xFF] ^
+-                     T7[(t0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-                t3 = T5[(t3>>>24)     ] ^ T6[(t2>>>16)&0xFF] ^
+-                     T7[(t1>>> 8)&0xFF] ^ T8[(t0     )&0xFF] ^ K[keyOffset++];
+-                t0 = T5[(a0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-                     T7[(a2>>> 8)&0xFF] ^ T8[(a1     )&0xFF] ^ K[keyOffset++];
+-                t1 = T5[(a1>>>24)     ] ^ T6[(a0>>>16)&0xFF] ^
+-                     T7[(t3>>> 8)&0xFF] ^ T8[(a2     )&0xFF] ^ K[keyOffset++];
+-                t2 = T5[(a2>>>24)     ] ^ T6[(a1>>>16)&0xFF] ^
+-                     T7[(a0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-                t3 = T5[(t3>>>24)     ] ^ T6[(a2>>>16)&0xFF] ^
+-                     T7[(a1>>> 8)&0xFF] ^ T8[(a0     )&0xFF] ^ K[keyOffset++];
+-            }
+-        }
+-        a0 = T5[(t0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(t2>>> 8)&0xFF] ^ T8[(t1     )&0xFF] ^ K[keyOffset++];
+-        a1 = T5[(t1>>>24)     ] ^ T6[(t0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(t2     )&0xFF] ^ K[keyOffset++];
+-        a2 = T5[(t2>>>24)     ] ^ T6[(t1>>>16)&0xFF] ^
+-             T7[(t0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(t2>>>16)&0xFF] ^
+-             T7[(t1>>> 8)&0xFF] ^ T8[(t0     )&0xFF] ^ K[keyOffset++];
+-        t0 = T5[(a0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(a2>>> 8)&0xFF] ^ T8[(a1     )&0xFF] ^ K[keyOffset++];
+-        t1 = T5[(a1>>>24)     ] ^ T6[(a0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(a2     )&0xFF] ^ K[keyOffset++];
+-        t2 = T5[(a2>>>24)     ] ^ T6[(a1>>>16)&0xFF] ^
+-             T7[(a0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(a2>>>16)&0xFF] ^
+-             T7[(a1>>> 8)&0xFF] ^ T8[(a0     )&0xFF] ^ K[keyOffset++];
+-        a0 = T5[(t0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(t2>>> 8)&0xFF] ^ T8[(t1     )&0xFF] ^ K[keyOffset++];
+-        a1 = T5[(t1>>>24)     ] ^ T6[(t0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(t2     )&0xFF] ^ K[keyOffset++];
+-        a2 = T5[(t2>>>24)     ] ^ T6[(t1>>>16)&0xFF] ^
+-             T7[(t0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(t2>>>16)&0xFF] ^
+-             T7[(t1>>> 8)&0xFF] ^ T8[(t0     )&0xFF] ^ K[keyOffset++];
+-        t0 = T5[(a0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(a2>>> 8)&0xFF] ^ T8[(a1     )&0xFF] ^ K[keyOffset++];
+-        t1 = T5[(a1>>>24)     ] ^ T6[(a0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(a2     )&0xFF] ^ K[keyOffset++];
+-        t2 = T5[(a2>>>24)     ] ^ T6[(a1>>>16)&0xFF] ^
+-             T7[(a0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(a2>>>16)&0xFF] ^
+-             T7[(a1>>> 8)&0xFF] ^ T8[(a0     )&0xFF] ^ K[keyOffset++];
+-        a0 = T5[(t0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(t2>>> 8)&0xFF] ^ T8[(t1     )&0xFF] ^ K[keyOffset++];
+-        a1 = T5[(t1>>>24)     ] ^ T6[(t0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(t2     )&0xFF] ^ K[keyOffset++];
+-        a2 = T5[(t2>>>24)     ] ^ T6[(t1>>>16)&0xFF] ^
+-             T7[(t0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(t2>>>16)&0xFF] ^
+-             T7[(t1>>> 8)&0xFF] ^ T8[(t0     )&0xFF] ^ K[keyOffset++];
+-        t0 = T5[(a0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(a2>>> 8)&0xFF] ^ T8[(a1     )&0xFF] ^ K[keyOffset++];
+-        t1 = T5[(a1>>>24)     ] ^ T6[(a0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(a2     )&0xFF] ^ K[keyOffset++];
+-        t2 = T5[(a2>>>24)     ] ^ T6[(a1>>>16)&0xFF] ^
+-             T7[(a0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(a2>>>16)&0xFF] ^
+-             T7[(a1>>> 8)&0xFF] ^ T8[(a0     )&0xFF] ^ K[keyOffset++];
+-        a0 = T5[(t0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(t2>>> 8)&0xFF] ^ T8[(t1     )&0xFF] ^ K[keyOffset++];
+-        a1 = T5[(t1>>>24)     ] ^ T6[(t0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(t2     )&0xFF] ^ K[keyOffset++];
+-        a2 = T5[(t2>>>24)     ] ^ T6[(t1>>>16)&0xFF] ^
+-             T7[(t0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(t2>>>16)&0xFF] ^
+-             T7[(t1>>> 8)&0xFF] ^ T8[(t0     )&0xFF] ^ K[keyOffset++];
+-        t0 = T5[(a0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(a2>>> 8)&0xFF] ^ T8[(a1     )&0xFF] ^ K[keyOffset++];
+-        t1 = T5[(a1>>>24)     ] ^ T6[(a0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(a2     )&0xFF] ^ K[keyOffset++];
+-        t2 = T5[(a2>>>24)     ] ^ T6[(a1>>>16)&0xFF] ^
+-             T7[(a0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(a2>>>16)&0xFF] ^
+-             T7[(a1>>> 8)&0xFF] ^ T8[(a0     )&0xFF] ^ K[keyOffset++];
+-        a0 = T5[(t0>>>24)     ] ^ T6[(t3>>>16)&0xFF] ^
+-             T7[(t2>>> 8)&0xFF] ^ T8[(t1     )&0xFF] ^ K[keyOffset++];
+-        a1 = T5[(t1>>>24)     ] ^ T6[(t0>>>16)&0xFF] ^
+-             T7[(t3>>> 8)&0xFF] ^ T8[(t2     )&0xFF] ^ K[keyOffset++];
+-        a2 = T5[(t2>>>24)     ] ^ T6[(t1>>>16)&0xFF] ^
+-             T7[(t0>>> 8)&0xFF] ^ T8[(t3     )&0xFF] ^ K[keyOffset++];
+-        t3 = T5[(t3>>>24)     ] ^ T6[(t2>>>16)&0xFF] ^
+-             T7[(t1>>> 8)&0xFF] ^ T8[(t0     )&0xFF] ^ K[keyOffset++];
+-
+-        t1 = K[0];
+-        out[outOffset++] = (byte)(Si[(a0 >>> 24)       ] ^ (t1 >>> 24));
+-        out[outOffset++] = (byte)(Si[(t3 >>> 16) & 0xFF] ^ (t1 >>> 16));
+-        out[outOffset++] = (byte)(Si[(a2 >>>  8) & 0xFF] ^ (t1 >>>  8));
+-        out[outOffset++] = (byte)(Si[(a1       ) & 0xFF] ^ (t1       ));
+-        t1 = K[1];
+-        out[outOffset++] = (byte)(Si[(a1 >>> 24)       ] ^ (t1 >>> 24));
+-        out[outOffset++] = (byte)(Si[(a0 >>> 16) & 0xFF] ^ (t1 >>> 16));
+-        out[outOffset++] = (byte)(Si[(t3 >>>  8) & 0xFF] ^ (t1 >>>  8));
+-        out[outOffset++] = (byte)(Si[(a2       ) & 0xFF] ^ (t1       ));
+-        t1 = K[2];
+-        out[outOffset++] = (byte)(Si[(a2 >>> 24)       ] ^ (t1 >>> 24));
+-        out[outOffset++] = (byte)(Si[(a1 >>> 16) & 0xFF] ^ (t1 >>> 16));
+-        out[outOffset++] = (byte)(Si[(a0 >>>  8) & 0xFF] ^ (t1 >>>  8));
+-        out[outOffset++] = (byte)(Si[(t3       ) & 0xFF] ^ (t1       ));
+-        t1 = K[3];
+-        out[outOffset++] = (byte)(Si[(t3 >>> 24)       ] ^ (t1 >>> 24));
+-        out[outOffset++] = (byte)(Si[(a2 >>> 16) & 0xFF] ^ (t1 >>> 16));
+-        out[outOffset++] = (byte)(Si[(a1 >>>  8) & 0xFF] ^ (t1 >>>  8));
+-        out[outOffset  ] = (byte)(Si[(a0       ) & 0xFF] ^ (t1       ));
++        cryptBlocks(K, true, in, inOffset, AES_BLOCK_SIZE, out, outOffset);
+     }
+ 
+     /**
+@@ -609,83 +170,9 @@ final class AESCrypt extends SymmetricCipher implements AESConstants
+              throw new InvalidKeyException("Invalid AES key length: " +
+                                            k.length + " bytes");
+         }
+-        int ROUNDS          = getRounds(k.length);
+-        int ROUND_KEY_COUNT = (ROUNDS + 1) * 4;
+-
+-        int BC = 4;
+-        int[][] Ke = new int[ROUNDS + 1][4]; // encryption round keys
+-        int[][] Kd = new int[ROUNDS + 1][4]; // decryption round keys
+-
+-        int KC = k.length/4; // keylen in 32-bit elements
+-
+-        int[] tk = new int[KC];
+-        int i, j;
+-
+-        // copy user material bytes into temporary ints
+-        for (i = 0, j = 0; i < KC; i++, j+=4) {
+-            tk[i] = (k[j]       ) << 24 |
+-                    (k[j+1] & 0xFF) << 16 |
+-                    (k[j+2] & 0xFF) <<  8 |
+-                    (k[j+3] & 0xFF);
+-        }
+-
+-        // copy values into round key arrays
+-        int t = 0;
+-        for (j = 0; (j < KC) && (t < ROUND_KEY_COUNT); j++, t++) {
+-            Ke[t / 4][t % 4] = tk[j];
+-            Kd[ROUNDS - (t / 4)][t % 4] = tk[j];
+-        }
+-        int tt, rconpointer = 0;
+-        while (t < ROUND_KEY_COUNT) {
+-            // extrapolate using phi (the round key evolution function)
+-            tt = tk[KC - 1];
+-            tk[0] ^= (S[(tt >>> 16) & 0xFF]       ) << 24 ^
+-                     (S[(tt >>>  8) & 0xFF] & 0xFF) << 16 ^
+-                     (S[(tt       ) & 0xFF] & 0xFF) <<  8 ^
+-                     (S[(tt >>> 24)       ] & 0xFF)       ^
+-                     (rcon[rconpointer++]         ) << 24;
+-            if (KC != 8)
+-                for (i = 1, j = 0; i < KC; i++, j++) tk[i] ^= tk[j];
+-            else {
+-                for (i = 1, j = 0; i < KC / 2; i++, j++) tk[i] ^= tk[j];
+-                tt = tk[KC / 2 - 1];
+-                tk[KC / 2] ^= (S[(tt       ) & 0xFF] & 0xFF)       ^
+-                              (S[(tt >>>  8) & 0xFF] & 0xFF) <<  8 ^
+-                              (S[(tt >>> 16) & 0xFF] & 0xFF) << 16 ^
+-                              (S[(tt >>> 24)       ]       ) << 24;
+-                for (j = KC / 2, i = j + 1; i < KC; i++, j++) tk[i] ^= tk[j];
+-            }
+-            // copy values into round key arrays
+-            for (j = 0; (j < KC) && (t < ROUND_KEY_COUNT); j++, t++) {
+-                Ke[t / 4][t % 4] = tk[j];
+-                Kd[ROUNDS - (t / 4)][t % 4] = tk[j];
+-            }
+-        }
+-        for (int r = 1; r < ROUNDS; r++) {
+-            // inverse MixColumn where needed
+-            for (j = 0; j < BC; j++) {
+-                tt = Kd[r][j];
+-                Kd[r][j] = U1[(tt >>> 24) & 0xFF] ^
+-                           U2[(tt >>> 16) & 0xFF] ^
+-                           U3[(tt >>>  8) & 0xFF] ^
+-                           U4[ tt         & 0xFF];
+-            }
+-        }
+-
+-        // assemble the encryption (Ke) and decryption (Kd) round keys
+-        // and expand them into arrays of ints.
+-        int[] expandedKe = expandToSubKey(Ke, false); // decrypting==false
+-        int[] expandedKd = expandToSubKey(Kd, true);  // decrypting==true
+-        Arrays.fill(tk, 0);
+-        for (int[] ia: Ke) {
+-            Arrays.fill(ia, 0);
+-        }
+-        for (int[] ia: Kd) {
+-            Arrays.fill(ia, 0);
+-        }
+-        ROUNDS_12 = (ROUNDS>=12);
+-        ROUNDS_14 = (ROUNDS==14);
+-        limit = ROUNDS*4;
++        int[] expandedKe = new int[(getRounds(k.length) + 1) * 4];
++        int[] expandedKd = new int[expandedKe.length];
++        expandKey(k, expandedKe, expandedKd);
+ 
+         // store the expanded sub keys into 'sessionK'
+         if (sessionK != null) {
+diff --git a/src/java.base/share/classes/com/sun/crypto/provider/CipherBlockChaining.java b/src/java.base/share/classes/com/sun/crypto/provider/CipherBlockChaining.java
+index 4fc5a34b4..e2a67a129 100644
+--- a/src/java.base/share/classes/com/sun/crypto/provider/CipherBlockChaining.java
++++ b/src/java.base/share/classes/com/sun/crypto/provider/CipherBlockChaining.java
+@@ -157,6 +157,10 @@ class CipherBlockChaining extends FeedbackCipher  {
+     private int implEncrypt(byte[] plain, int plainOffset, int plainLen,
+                             byte[] cipher, int cipherOffset)
+     {
++        if (embeddedCipher instanceof AESCrypt aes) {
++            aes.cryptCBC(false, r, plain, plainOffset, plainLen, cipher, cipherOffset);
++            return plainLen;
++        }
+         int endIndex = plainOffset + plainLen;
+ 
+         for (; plainOffset < endIndex;
+@@ -207,6 +211,10 @@ class CipherBlockChaining extends FeedbackCipher  {
+     private int implDecrypt(byte[] cipher, int cipherOffset, int cipherLen,
+                             byte[] plain, int plainOffset)
+     {
++        if (embeddedCipher instanceof AESCrypt aes) {
++            aes.cryptCBC(true, r, cipher, cipherOffset, cipherLen, plain, plainOffset);
++            return cipherLen;
++        }
+         int endIndex = cipherOffset + cipherLen;
+ 
+         for (; cipherOffset < endIndex;
+diff --git a/src/java.base/share/classes/com/sun/crypto/provider/CounterMode.java b/src/java.base/share/classes/com/sun/crypto/provider/CounterMode.java
+index 3f9c8bc4b..aefd52caa 100644
+--- a/src/java.base/share/classes/com/sun/crypto/provider/CounterMode.java
++++ b/src/java.base/share/classes/com/sun/crypto/provider/CounterMode.java
+@@ -185,6 +185,10 @@ class CounterMode extends FeedbackCipher {
+     @IntrinsicCandidate
+     private int implCrypt(byte[] in, int inOff, int len, byte[] out, int outOff) {
+         int result = len;
++        if (embeddedCipher instanceof AESCrypt aes) {
++            used = aes.cryptCTR(counter, encryptedCounter, used, in, inOff, len, out, outOff);
++            return result;
++        }
+         while (len-- > 0) {
+             if (used >= blockSize) {
+                 embeddedCipher.encryptBlock(counter, 0, encryptedCounter, 0);
+diff --git a/src/java.base/share/classes/com/sun/crypto/provider/ElectronicCodeBook.java b/src/java.base/share/classes/com/sun/crypto/provider/ElectronicCodeBook.java
+index c20858164..9c4e2ed63 100644
+--- a/src/java.base/share/classes/com/sun/crypto/provider/ElectronicCodeBook.java
++++ b/src/java.base/share/classes/com/sun/crypto/provider/ElectronicCodeBook.java
+@@ -99,6 +99,10 @@ final class ElectronicCodeBook extends FeedbackCipher {
+ 
+     @IntrinsicCandidate
+     private int implECBEncrypt(byte [] in, int inOff, int len, byte[] out, int outOff) {
++        if (embeddedCipher instanceof AESCrypt aes) {
++            aes.cryptECB(false, in, inOff, len, out, outOff);
++            return len;
++        }
+         for (int i = len; i >= blockSize; i -= blockSize) {
+             embeddedCipher.encryptBlock(in, inOff, out, outOff);
+             inOff += blockSize;
+@@ -133,6 +137,10 @@ final class ElectronicCodeBook extends FeedbackCipher {
+ 
+     @IntrinsicCandidate
+     private int implECBDecrypt(byte [] in, int inOff, int len, byte[] out, int outOff) {
++        if (embeddedCipher instanceof AESCrypt aes) {
++            aes.cryptECB(true, in, inOff, len, out, outOff);
++            return len;
++        }
+         for (int i = len; i >= blockSize; i -= blockSize) {
+             embeddedCipher.decryptBlock(in, inOff, out, outOff);
+             inOff += blockSize;
+diff --git a/src/java.base/share/classes/com/sun/crypto/provider/GHASH.java b/src/java.base/share/classes/com/sun/crypto/provider/GHASH.java
+index c0815524d..6807e067c 100644
+--- a/src/java.base/share/classes/com/sun/crypto/provider/GHASH.java
++++ b/src/java.base/share/classes/com/sun/crypto/provider/GHASH.java
+@@ -35,7 +35,6 @@ import java.nio.ByteBuffer;
+ import java.nio.ByteOrder;
+ import java.security.ProviderException;
+ 
+-import jdk.internal.vm.annotation.IntrinsicCandidate;
+ 
+ /**
+  * This class represents the GHASH function defined in NIST 800-38D
+@@ -60,66 +59,6 @@ final class GHASH implements Cloneable, GCM {
+     // Maximum buffer size rotating ByteBuffer->byte[] intrinsic copy
+     private static final int MAX_LEN = 1024;
+ 
+-    // Multiplies state[0], state[1] by subkeyH[0], subkeyH[1].
+-    private static void blockMult(long[] st, long[] subH) {
+-        long Z0 = 0;
+-        long Z1 = 0;
+-        long V0 = subH[0];
+-        long V1 = subH[1];
+-        long X;
+-
+-        // Separate loops for processing state[0] and state[1].
+-        X = st[0];
+-        for (int i = 0; i < 64; i++) {
+-            // Zi+1 = Zi if bit i of x is 0
+-            long mask = X >> 63;
+-            Z0 ^= V0 & mask;
+-            Z1 ^= V1 & mask;
+-
+-            // Save mask for conditional reduction below.
+-            mask = (V1 << 63) >> 63;
+-
+-            // V = rightshift(V)
+-            long carry = V0 & 1;
+-            V0 = V0 >>> 1;
+-            V1 = (V1 >>> 1) | (carry << 63);
+-
+-            // Conditional reduction modulo P128.
+-            V0 ^= 0xe100000000000000L & mask;
+-            X <<= 1;
+-        }
+-
+-        X = st[1];
+-        for (int i = 64; i < 127; i++) {
+-            // Zi+1 = Zi if bit i of x is 0
+-            long mask = X >> 63;
+-            Z0 ^= V0 & mask;
+-            Z1 ^= V1 & mask;
+-
+-            // Save mask for conditional reduction below.
+-            mask = (V1 << 63) >> 63;
+-
+-            // V = rightshift(V)
+-            long carry = V0 & 1;
+-            V0 = V0 >>> 1;
+-            V1 = (V1 >>> 1) | (carry << 63);
+-
+-            // Conditional reduction.
+-            V0 ^= 0xe100000000000000L & mask;
+-            X <<= 1;
+-        }
+-
+-        // calculate Z128
+-        long mask = X >> 63;
+-        Z0 ^= V0 & mask;
+-        Z1 ^= V1 & mask;
+-
+-        // Save result.
+-        st[0] = Z0;
+-        st[1] = Z1;
+-
+-    }
+-
+     /* subkeyHtbl and state are stored in long[] for GHASH intrinsic use */
+ 
+     // hashtable subkeyHtbl holds 2*9 powers of subkeyH computed using
+@@ -159,13 +98,6 @@ final class GHASH implements Cloneable, GCM {
+         return new GHASH(this);
+     }
+ 
+-    private static void processBlock(byte[] data, int ofs, long[] st,
+-        long[] subH) {
+-        st[0] ^= (long)asLongView.get(data, ofs);
+-        st[1] ^= (long)asLongView.get(data, ofs + 8);
+-        blockMult(st, subH);
+-    }
+-
+     int update(byte[] in) {
+         return update(in, 0, in.length);
+     }
+@@ -269,21 +201,9 @@ final class GHASH implements Cloneable, GCM {
+                                        subH.length);
+         }
+     }
+-    /*
+-     * This is an intrinsified method.  The method's argument list must match
+-     * the hotspot signature.  This method and methods called by it, cannot
+-     * throw exceptions or allocate arrays as it will breaking intrinsics
+-     */
+-    @IntrinsicCandidate
+-    private static void processBlocks(byte[] data, int inOfs, int blocks,
+-        long[] st, long[] subH) {
+-        int offset = inOfs;
+-        while (blocks > 0) {
+-            processBlock(data, offset, st, subH);
+-            blocks--;
+-            offset += AES_BLOCK_SIZE;
+-        }
+-    }
++    /** In native code (libjava, shukan_crypto.c); the callers check the arguments. */
++    private static native void processBlocks(byte[] data, int inOfs, int blocks,
++        long[] st, long[] subH);
+ 
+     // ProcessBlock for Direct ByteBuffers
+     private void processBlocksDirect(ByteBuffer ct, int inLen) {
+diff --git a/src/java.base/share/classes/java/math/BigInteger.java b/src/java.base/share/classes/java/math/BigInteger.java
+index d42b82248..194b49fe4 100644
+--- a/src/java.base/share/classes/java/math/BigInteger.java
++++ b/src/java.base/share/classes/java/math/BigInteger.java
+@@ -1764,6 +1764,17 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
+         return implMultiplyToLen(x, xlen, y, ylen, z);
+     }
+ 
++    /** From this many words on, a product is made in native code (libjava, shukan_crypto.c). */
++    private static final int NATIVE_WORDS = 4;
++
++    /** Writes x * y into z[0, xlen + ylen); the callers check the arguments. */
++    private static native void multiplyWords(int[] x, int xlen, int[] y, int ylen, int[] z);
++
++    /** Writes a * b / 2^(32 * len) mod n into product[0, len); the callers check the arguments. */
++    private static native void montgomeryWords(int[] a, int[] b, int[] n, int len, long inv, int[] product);
++
++    private static native int mulAddWords(int[] out, int[] in, int offset, int len, int k);
++
+     @IntrinsicCandidate
+     private static int[] implMultiplyToLen(int[] x, int xlen, int[] y, int ylen, int[] z) {
+         int xstart = xlen - 1;
+@@ -1772,6 +1783,11 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
+         if (z == null || z.length < (xlen+ ylen))
+              z = new int[xlen+ylen];
+ 
++        if (xlen >= NATIVE_WORDS && ylen >= NATIVE_WORDS) {
++            multiplyWords(x, xlen, y, ylen, z);
++            return z;
++        }
++
+         long carry = 0;
+         for (int j=ystart, k=ystart+1+xstart; j >= 0; j--, k--) {
+             long product = (y[j] & LONG_MASK) *
+@@ -2863,14 +2879,14 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
+     @IntrinsicCandidate
+     private static int[] implMontgomeryMultiply(int[] a, int[] b, int[] n, int len,
+                                          long inv, int[] product) {
+-        product = multiplyToLen(a, len, b, len, product);
+-        return montReduce(product, n, len, (int)inv);
++        montgomeryWords(a, b, n, len, inv, product);
++        return product;
+     }
+     @IntrinsicCandidate
+     private static int[] implMontgomerySquare(int[] a, int[] n, int len,
+                                        long inv, int[] product) {
+-        product = squareToLen(a, len, product);
+-        return montReduce(product, n, len, (int)inv);
++        montgomeryWords(a, a, n, len, inv, product);
++        return product;
+     }
+ 
+     static int[] bnExpModThreshTable = {7, 25, 81, 241, 673, 1793,
+@@ -3200,6 +3216,9 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
+      */
+     @IntrinsicCandidate
+     private static int implMulAdd(int[] out, int[] in, int offset, int len, int k) {
++        if (len >= 2 * NATIVE_WORDS) {
++            return mulAddWords(out, in, offset, len, k);
++        }
+         long kLong = k & LONG_MASK;
+         long carry = 0;
+ 
+diff --git a/src/java.base/share/classes/sun/security/provider/DigestBase.java b/src/java.base/share/classes/sun/security/provider/DigestBase.java
+index 476623814..b789ac499 100644
+--- a/src/java.base/share/classes/sun/security/provider/DigestBase.java
++++ b/src/java.base/share/classes/sun/security/provider/DigestBase.java
+@@ -37,7 +37,6 @@ import java.security.ProviderException;
+ import java.util.Arrays;
+ import java.util.Objects;
+ 
+-import jdk.internal.vm.annotation.IntrinsicCandidate;
+ 
+ /*[IF CRIU_SUPPORT]*/
+ import openj9.internal.criu.CRIUSECProvider;
+@@ -161,8 +160,8 @@ abstract class DigestBase extends MessageDigestSpi implements Cloneable {
+         return implCompressMultiBlock0(b, ofs, limit);
+     }
+ 
+-    @IntrinsicCandidate
+-    private int implCompressMultiBlock0(byte[] b, int ofs, int limit) {
++    /** Overridden where native code compresses all blocks in one call. */
++    int implCompressMultiBlock0(byte[] b, int ofs, int limit) {
+         for (; ofs <= limit; ofs += blockSize) {
+             implCompress(b, ofs);
+         }
+diff --git a/src/java.base/share/classes/sun/security/provider/MD5.java b/src/java.base/share/classes/sun/security/provider/MD5.java
+index 941a2c007..a1e3d4998 100644
+--- a/src/java.base/share/classes/sun/security/provider/MD5.java
++++ b/src/java.base/share/classes/sun/security/provider/MD5.java
+@@ -32,7 +32,6 @@ import java.util.Arrays;
+ import java.util.Objects;
+ 
+ import static sun.security.provider.ByteArrayAccess.*;
+-import jdk.internal.vm.annotation.IntrinsicCandidate;
+ 
+ /**
+  * The MD5 class is used to compute an MD5 message digest over a given
+@@ -157,111 +156,21 @@ public final class MD5 extends DigestBase {
+         }
+     }
+ 
+-    // The method 'implCompress0 seems not to use its parameters.
+-    // The method can, however, be replaced with a compiler intrinsic
+-    // that operates directly on the array 'buf' (starting from
+-    // offset 'ofs') and not on array 'x', therefore 'buf' and 'ofs'
+-    // must be passed as parameter to the method.
+-    @IntrinsicCandidate
+-    void implCompress0(byte[] buf, int ofs) {
+-        int a = state[0];
+-        int b = state[1];
+-        int c = state[2];
+-        int d = state[3];
+-
+-        int x0 = (int) LE.INT_ARRAY.get(buf, ofs);
+-        int x1 = (int) LE.INT_ARRAY.get(buf, ofs + 4);
+-        int x2 = (int) LE.INT_ARRAY.get(buf, ofs + 8);
+-        int x3 = (int) LE.INT_ARRAY.get(buf, ofs + 12);
+-        int x4 = (int) LE.INT_ARRAY.get(buf, ofs + 16);
+-        int x5 = (int) LE.INT_ARRAY.get(buf, ofs + 20);
+-        int x6 = (int) LE.INT_ARRAY.get(buf, ofs + 24);
+-        int x7 = (int) LE.INT_ARRAY.get(buf, ofs + 28);
+-        int x8 = (int) LE.INT_ARRAY.get(buf, ofs + 32);
+-        int x9 = (int) LE.INT_ARRAY.get(buf, ofs + 36);
+-        int x10 = (int) LE.INT_ARRAY.get(buf, ofs + 40);
+-        int x11 = (int) LE.INT_ARRAY.get(buf, ofs + 44);
+-        int x12 = (int) LE.INT_ARRAY.get(buf, ofs + 48);
+-        int x13 = (int) LE.INT_ARRAY.get(buf, ofs + 52);
+-        int x14 = (int) LE.INT_ARRAY.get(buf, ofs + 56);
+-        int x15 = (int) LE.INT_ARRAY.get(buf, ofs + 60);
+-
+-        /* Round 1 */
+-        a = FF ( a, b, c, d, x0,  S11, 0xd76aa478); /* 1 */
+-        d = FF ( d, a, b, c, x1,  S12, 0xe8c7b756); /* 2 */
+-        c = FF ( c, d, a, b, x2,  S13, 0x242070db); /* 3 */
+-        b = FF ( b, c, d, a, x3,  S14, 0xc1bdceee); /* 4 */
+-        a = FF ( a, b, c, d, x4,  S11, 0xf57c0faf); /* 5 */
+-        d = FF ( d, a, b, c, x5,  S12, 0x4787c62a); /* 6 */
+-        c = FF ( c, d, a, b, x6,  S13, 0xa8304613); /* 7 */
+-        b = FF ( b, c, d, a, x7,  S14, 0xfd469501); /* 8 */
+-        a = FF ( a, b, c, d, x8,  S11, 0x698098d8); /* 9 */
+-        d = FF ( d, a, b, c, x9,  S12, 0x8b44f7af); /* 10 */
+-        c = FF ( c, d, a, b, x10, S13, 0xffff5bb1); /* 11 */
+-        b = FF ( b, c, d, a, x11, S14, 0x895cd7be); /* 12 */
+-        a = FF ( a, b, c, d, x12, S11, 0x6b901122); /* 13 */
+-        d = FF ( d, a, b, c, x13, S12, 0xfd987193); /* 14 */
+-        c = FF ( c, d, a, b, x14, S13, 0xa679438e); /* 15 */
+-        b = FF ( b, c, d, a, x15, S14, 0x49b40821); /* 16 */
+-
+-        /* Round 2 */
+-        a = GG ( a, b, c, d, x1,  S21, 0xf61e2562); /* 17 */
+-        d = GG ( d, a, b, c, x6,  S22, 0xc040b340); /* 18 */
+-        c = GG ( c, d, a, b, x11, S23, 0x265e5a51); /* 19 */
+-        b = GG ( b, c, d, a, x0,  S24, 0xe9b6c7aa); /* 20 */
+-        a = GG ( a, b, c, d, x5,  S21, 0xd62f105d); /* 21 */
+-        d = GG ( d, a, b, c, x10, S22,  0x2441453); /* 22 */
+-        c = GG ( c, d, a, b, x15, S23, 0xd8a1e681); /* 23 */
+-        b = GG ( b, c, d, a, x4,  S24, 0xe7d3fbc8); /* 24 */
+-        a = GG ( a, b, c, d, x9,  S21, 0x21e1cde6); /* 25 */
+-        d = GG ( d, a, b, c, x14, S22, 0xc33707d6); /* 26 */
+-        c = GG ( c, d, a, b, x3,  S23, 0xf4d50d87); /* 27 */
+-        b = GG ( b, c, d, a, x8,  S24, 0x455a14ed); /* 28 */
+-        a = GG ( a, b, c, d, x13, S21, 0xa9e3e905); /* 29 */
+-        d = GG ( d, a, b, c, x2,  S22, 0xfcefa3f8); /* 30 */
+-        c = GG ( c, d, a, b, x7,  S23, 0x676f02d9); /* 31 */
+-        b = GG ( b, c, d, a, x12, S24, 0x8d2a4c8a); /* 32 */
+-
+-        /* Round 3 */
+-        a = HH ( a, b, c, d, x5,  S31, 0xfffa3942); /* 33 */
+-        d = HH ( d, a, b, c, x8,  S32, 0x8771f681); /* 34 */
+-        c = HH ( c, d, a, b, x11, S33, 0x6d9d6122); /* 35 */
+-        b = HH ( b, c, d, a, x14, S34, 0xfde5380c); /* 36 */
+-        a = HH ( a, b, c, d, x1,  S31, 0xa4beea44); /* 37 */
+-        d = HH ( d, a, b, c, x4,  S32, 0x4bdecfa9); /* 38 */
+-        c = HH ( c, d, a, b, x7,  S33, 0xf6bb4b60); /* 39 */
+-        b = HH ( b, c, d, a, x10, S34, 0xbebfbc70); /* 40 */
+-        a = HH ( a, b, c, d, x13, S31, 0x289b7ec6); /* 41 */
+-        d = HH ( d, a, b, c, x0,  S32, 0xeaa127fa); /* 42 */
+-        c = HH ( c, d, a, b, x3,  S33, 0xd4ef3085); /* 43 */
+-        b = HH ( b, c, d, a, x6,  S34,  0x4881d05); /* 44 */
+-        a = HH ( a, b, c, d, x9,  S31, 0xd9d4d039); /* 45 */
+-        d = HH ( d, a, b, c, x12, S32, 0xe6db99e5); /* 46 */
+-        c = HH ( c, d, a, b, x15, S33, 0x1fa27cf8); /* 47 */
+-        b = HH ( b, c, d, a, x2,  S34, 0xc4ac5665); /* 48 */
+-
+-        /* Round 4 */
+-        a = II ( a, b, c, d, x0,  S41, 0xf4292244); /* 49 */
+-        d = II ( d, a, b, c, x7,  S42, 0x432aff97); /* 50 */
+-        c = II ( c, d, a, b, x14, S43, 0xab9423a7); /* 51 */
+-        b = II ( b, c, d, a, x5,  S44, 0xfc93a039); /* 52 */
+-        a = II ( a, b, c, d, x12, S41, 0x655b59c3); /* 53 */
+-        d = II ( d, a, b, c, x3,  S42, 0x8f0ccc92); /* 54 */
+-        c = II ( c, d, a, b, x10, S43, 0xffeff47d); /* 55 */
+-        b = II ( b, c, d, a, x1,  S44, 0x85845dd1); /* 56 */
+-        a = II ( a, b, c, d, x8,  S41, 0x6fa87e4f); /* 57 */
+-        d = II ( d, a, b, c, x15, S42, 0xfe2ce6e0); /* 58 */
+-        c = II ( c, d, a, b, x6,  S43, 0xa3014314); /* 59 */
+-        b = II ( b, c, d, a, x13, S44, 0x4e0811a1); /* 60 */
+-        a = II ( a, b, c, d, x4,  S41, 0xf7537e82); /* 61 */
+-        d = II ( d, a, b, c, x11, S42, 0xbd3af235); /* 62 */
+-        c = II ( c, d, a, b, x2,  S43, 0x2ad7d2bb); /* 63 */
+-        b = II ( b, c, d, a, x9,  S44, 0xeb86d391); /* 64 */
++    private void implCompress0(byte[] buf, int ofs) {
++        compress(state, buf, ofs, 1);
++    }
+ 
+-        state[0] += a;
+-        state[1] += b;
+-        state[2] += c;
+-        state[3] += d;
++    @Override
++    int implCompressMultiBlock0(byte[] b, int ofs, int limit) {
++        if (ofs > limit) {
++            return ofs;
++        }
++        int blocks = (limit - ofs) / 64 + 1;
++        compress(state, b, ofs, blocks);
++        return ofs + blocks * 64;
+     }
+ 
++    /** In native code (libjava, shukan_crypto.c); the callers check the arguments. */
++    private static native void compress(int[] state, byte[] data, int offset, int blocks);
++
+ }
+diff --git a/src/java.base/share/classes/sun/security/provider/SHA.java b/src/java.base/share/classes/sun/security/provider/SHA.java
+index 94958b3c3..e11daf1cf 100644
+--- a/src/java.base/share/classes/sun/security/provider/SHA.java
++++ b/src/java.base/share/classes/sun/security/provider/SHA.java
+@@ -29,7 +29,6 @@ import java.util.Arrays;
+ import java.util.Objects;
+ 
+ import static sun.security.provider.ByteArrayAccess.*;
+-import jdk.internal.vm.annotation.IntrinsicCandidate;
+ 
+ /**
+  * This class implements the Secure Hash Algorithm (SHA) developed by
+@@ -47,12 +46,6 @@ import jdk.internal.vm.annotation.IntrinsicCandidate;
+  */
+ public final class SHA extends DigestBase {
+ 
+-    // Buffer of int's and count of characters accumulated
+-    // 64 bytes are included in each hash block so the low order
+-    // bits of count are used to know how to pack the bytes into ints
+-    // and to know when to compute the block and start the next one.
+-    private int[] W;
+-
+     // state of this
+     private int[] state;
+ 
+@@ -71,7 +64,6 @@ public final class SHA extends DigestBase {
+     public Object clone() throws CloneNotSupportedException {
+         SHA copy = (SHA) super.clone();
+         copy.state = copy.state.clone();
+-        copy.W = null;
+         return copy;
+     }
+ 
+@@ -82,9 +74,6 @@ public final class SHA extends DigestBase {
+         // Load magic initialization constants.
+         resetHashes();
+         // clear out old data
+-        if (W != null) {
+-            Arrays.fill(W, 0);
+-        }
+     }
+ 
+     private void resetHashes() {
+@@ -141,78 +130,21 @@ public final class SHA extends DigestBase {
+         }
+     }
+ 
+-    // The method 'implCompress0 seems not to use its parameters.
+-    // The method can, however, be replaced with a compiler intrinsic
+-    // that operates directly on the array 'buf' (starting from
+-    // offset 'ofs') and not on array 'W', therefore 'buf' and 'ofs'
+-    // must be passed as parameter to the method.
+-    @IntrinsicCandidate
+     private void implCompress0(byte[] buf, int ofs) {
+-        if (W == null) {
+-            W = new int[80];
+-        }
+-        b2iBig64(buf, ofs, W);
+-        // The first 16 ints have the byte stream, compute the rest of
+-        // the buffer
+-        for (int t = 16; t <= 79; t++) {
+-            int temp = W[t-3] ^ W[t-8] ^ W[t-14] ^ W[t-16];
+-            W[t] = (temp << 1) | (temp >>> 31);
+-        }
+-
+-        int a = state[0];
+-        int b = state[1];
+-        int c = state[2];
+-        int d = state[3];
+-        int e = state[4];
+-
+-        // Round 1
+-        for (int i = 0; i < 20; i++) {
+-            int temp = ((a<<5) | (a>>>(32-5))) +
+-                ((b&c)|((~b)&d))+ e + W[i] + round1_kt;
+-            e = d;
+-            d = c;
+-            c = ((b<<30) | (b>>>(32-30)));
+-            b = a;
+-            a = temp;
+-        }
+-
+-        // Round 2
+-        for (int i = 20; i < 40; i++) {
+-            int temp = ((a<<5) | (a>>>(32-5))) +
+-                (b ^ c ^ d) + e + W[i] + round2_kt;
+-            e = d;
+-            d = c;
+-            c = ((b<<30) | (b>>>(32-30)));
+-            b = a;
+-            a = temp;
+-        }
+-
+-        // Round 3
+-        for (int i = 40; i < 60; i++) {
+-            int temp = ((a<<5) | (a>>>(32-5))) +
+-                ((b&c)|(b&d)|(c&d)) + e + W[i] + round3_kt;
+-            e = d;
+-            d = c;
+-            c = ((b<<30) | (b>>>(32-30)));
+-            b = a;
+-            a = temp;
+-        }
++        compress(state, buf, ofs, 1);
++    }
+ 
+-        // Round 4
+-        for (int i = 60; i < 80; i++) {
+-            int temp = ((a<<5) | (a>>>(32-5))) +
+-                (b ^ c ^ d) + e + W[i] + round4_kt;
+-            e = d;
+-            d = c;
+-            c = ((b<<30) | (b>>>(32-30)));
+-            b = a;
+-            a = temp;
++    @Override
++    int implCompressMultiBlock0(byte[] b, int ofs, int limit) {
++        if (ofs > limit) {
++            return ofs;
+         }
+-        state[0] += a;
+-        state[1] += b;
+-        state[2] += c;
+-        state[3] += d;
+-        state[4] += e;
++        int blocks = (limit - ofs) / 64 + 1;
++        compress(state, b, ofs, blocks);
++        return ofs + blocks * 64;
+     }
+ 
++    /** In native code (libjava, shukan_crypto.c); the callers check the arguments. */
++    private static native void compress(int[] state, byte[] data, int offset, int blocks);
++
+ }
+diff --git a/src/java.base/share/classes/sun/security/provider/SHA2.java b/src/java.base/share/classes/sun/security/provider/SHA2.java
+index 6c006feb0..4f43d2caf 100644
+--- a/src/java.base/share/classes/sun/security/provider/SHA2.java
++++ b/src/java.base/share/classes/sun/security/provider/SHA2.java
+@@ -28,7 +28,6 @@ package sun.security.provider;
+ import java.util.Arrays;
+ import java.util.Objects;
+ 
+-import jdk.internal.vm.annotation.IntrinsicCandidate;
+ import static sun.security.provider.ByteArrayAccess.*;
+ 
+ /**
+@@ -67,9 +66,6 @@ abstract class SHA2 extends DigestBase {
+         0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+     };
+ 
+-    // buffer used by implCompress()
+-    private int[] W;
+-
+     // state of this object
+     private int[] state;
+ 
+@@ -91,9 +87,6 @@ abstract class SHA2 extends DigestBase {
+      */
+     void implReset() {
+         resetHashes();
+-        if (W != null) {
+-            Arrays.fill(W, 0);
+-        }
+     }
+ 
+     private void resetHashes() {
+@@ -133,100 +126,26 @@ abstract class SHA2 extends DigestBase {
+         }
+     }
+ 
+-    // The method 'implCompressImpl' seems not to use its parameters.
+-    // The method can, however, be replaced with a compiler intrinsic
+-    // that operates directly on the array 'buf' (starting from
+-    // offset 'ofs') and not on array 'W', therefore 'buf' and 'ofs'
+-    // must be passed as parameter to the method.
+-    @IntrinsicCandidate
+     private void implCompress0(byte[] buf, int ofs) {
+-        if (W == null) {
+-            W = new int[64];
+-        }
+-        b2iBig64(buf, ofs, W);
+-        // The first 16 ints are from the byte stream, compute the rest of
+-        // the W[]'s
+-        for (int t = 16; t < ITERATION; t++) {
+-            int W_t2 = W[t - 2];
+-            int W_t15 = W[t - 15];
+-
+-            // S(x,s) is right rotation of x by s positions:
+-            //   S(x,s) = (x >>> s) | (x << (32 - s))
+-            // R(x,s) is right shift of x by s positions:
+-            //   R(x,s) = (x >>> s)
+-
+-            // delta0(x) = S(x, 7) ^ S(x, 18) ^ R(x, 3)
+-            int delta0_W_t15 =
+-                    ((W_t15 >>>  7) | (W_t15 << 25)) ^
+-                    ((W_t15 >>> 18) | (W_t15 << 14)) ^
+-                     (W_t15 >>>  3);
+-
+-            // delta1(x) = S(x, 17) ^ S(x, 19) ^ R(x, 10)
+-            int delta1_W_t2 =
+-                    ((W_t2 >>> 17) | (W_t2 << 15)) ^
+-                    ((W_t2 >>> 19) | (W_t2 << 13)) ^
+-                     (W_t2 >>> 10);
+-
+-            W[t] = delta0_W_t15 + delta1_W_t2 + W[t-7] + W[t-16];
+-        }
+-
+-        int a = state[0];
+-        int b = state[1];
+-        int c = state[2];
+-        int d = state[3];
+-        int e = state[4];
+-        int f = state[5];
+-        int g = state[6];
+-        int h = state[7];
+-
+-        for (int i = 0; i < ITERATION; i++) {
+-            // S(x,s) is right rotation of x by s positions:
+-            //   S(x,s) = (x >>> s) | (x << (32 - s))
+-
+-            // sigma0(x) = S(x,2) xor S(x,13) xor S(x,22)
+-            int sigma0_a =
+-                    ((a >>>  2) | (a << 30)) ^
+-                    ((a >>> 13) | (a << 19)) ^
+-                    ((a >>> 22) | (a << 10));
+-
+-            // sigma1(x) = S(x,6) xor S(x,11) xor S(x,25)
+-            int sigma1_e =
+-                    ((e >>>  6) | (e << 26)) ^
+-                    ((e >>> 11) | (e << 21)) ^
+-                    ((e >>> 25) | (e <<  7));
+-
+-            // ch(x,y,z) = (x and y) xor ((complement x) and z)
+-            int ch_efg = (e & f) ^ ((~e) & g);
+-
+-            // maj(x,y,z) = (x and y) xor (x and z) xor (y and z)
+-            int maj_abc = (a & b) ^ (a & c) ^ (b & c);
++        compress(state, buf, ofs, 1);
++    }
+ 
+-            int T1 = h + sigma1_e + ch_efg + ROUND_CONSTS[i] + W[i];
+-            int T2 = sigma0_a + maj_abc;
+-            h = g;
+-            g = f;
+-            f = e;
+-            e = d + T1;
+-            d = c;
+-            c = b;
+-            b = a;
+-            a = T1 + T2;
++    @Override
++    int implCompressMultiBlock0(byte[] b, int ofs, int limit) {
++        if (ofs > limit) {
++            return ofs;
+         }
+-
+-        state[0] += a;
+-        state[1] += b;
+-        state[2] += c;
+-        state[3] += d;
+-        state[4] += e;
+-        state[5] += f;
+-        state[6] += g;
+-        state[7] += h;
++        int blocks = (limit - ofs) / 64 + 1;
++        compress(state, b, ofs, blocks);
++        return ofs + blocks * 64;
+     }
+ 
++    /** In native code (libjava, shukan_crypto.c); the callers check the arguments. */
++    private static native void compress(int[] state, byte[] data, int offset, int blocks);
++
+     public Object clone() throws CloneNotSupportedException {
+         SHA2 copy = (SHA2) super.clone();
+         copy.state = copy.state.clone();
+-        copy.W = null;
+         return copy;
+     }
+ 
+diff --git a/src/java.base/share/classes/sun/security/provider/SHA5.java b/src/java.base/share/classes/sun/security/provider/SHA5.java
+index 5ab91c644..609876ccf 100644
+--- a/src/java.base/share/classes/sun/security/provider/SHA5.java
++++ b/src/java.base/share/classes/sun/security/provider/SHA5.java
+@@ -28,7 +28,6 @@ package sun.security.provider;
+ import java.util.Arrays;
+ import java.util.Objects;
+ 
+-import jdk.internal.vm.annotation.IntrinsicCandidate;
+ import static sun.security.provider.ByteArrayAccess.*;
+ 
+ /**
+@@ -82,9 +81,6 @@ abstract class SHA5 extends DigestBase {
+         0x5FCB6FAB3AD6FAECL, 0x6C44198C4A475817L
+     };
+ 
+-    // buffer used by implCompress()
+-    private long[] W;
+-
+     // state of this object
+     private long[] state;
+ 
+@@ -103,9 +99,6 @@ abstract class SHA5 extends DigestBase {
+ 
+     final void implReset() {
+         resetHashes();
+-        if (W != null) {
+-            Arrays.fill(W, 0L);
+-        }
+     }
+ 
+     private void resetHashes() {
+@@ -234,59 +227,26 @@ abstract class SHA5 extends DigestBase {
+         }
+     }
+ 
+-    // The method 'implCompressImpl' seems not to use its parameters.
+-    // The method can, however, be replaced with a compiler intrinsic
+-    // that operates directly on the array 'buf' (starting from
+-    // offset 'ofs') and not on array 'W', therefore 'buf' and 'ofs'
+-    // must be passed as parameter to the method.
+-    @IntrinsicCandidate
+-    private final void implCompress0(byte[] buf, int ofs) {
+-        if (W == null) {
+-            W = new long[80];
+-        }
+-        b2lBig128(buf, ofs, W);
+-        // The first 16 longs are from the byte stream, compute the rest of
+-        // the W[]'s
+-        for (int t = 16; t < ITERATION; t++) {
+-            W[t] = lf_delta1(W[t-2]) + W[t-7] + lf_delta0(W[t-15])
+-                   + W[t-16];
+-        }
++    private void implCompress0(byte[] buf, int ofs) {
++        compress(state, buf, ofs, 1);
++    }
+ 
+-        long a = state[0];
+-        long b = state[1];
+-        long c = state[2];
+-        long d = state[3];
+-        long e = state[4];
+-        long f = state[5];
+-        long g = state[6];
+-        long h = state[7];
+-
+-        for (int i = 0; i < ITERATION; i++) {
+-            long T1 = h + lf_sigma1(e) + lf_ch(e,f,g) + ROUND_CONSTS[i] + W[i];
+-            long T2 = lf_sigma0(a) + lf_maj(a,b,c);
+-            h = g;
+-            g = f;
+-            f = e;
+-            e = d + T1;
+-            d = c;
+-            c = b;
+-            b = a;
+-            a = T1 + T2;
++    @Override
++    int implCompressMultiBlock0(byte[] b, int ofs, int limit) {
++        if (ofs > limit) {
++            return ofs;
+         }
+-        state[0] += a;
+-        state[1] += b;
+-        state[2] += c;
+-        state[3] += d;
+-        state[4] += e;
+-        state[5] += f;
+-        state[6] += g;
+-        state[7] += h;
++        int blocks = (limit - ofs) / 128 + 1;
++        compress(state, b, ofs, blocks);
++        return ofs + blocks * 128;
+     }
+ 
++    /** In native code (libjava, shukan_crypto.c); the callers check the arguments. */
++    private static native void compress(long[] state, byte[] data, int offset, int blocks);
++
+     public Object clone() throws CloneNotSupportedException {
+         SHA5 copy = (SHA5) super.clone();
+         copy.state = copy.state.clone();
+-        copy.W = null;
+         return copy;
+     }
+ 

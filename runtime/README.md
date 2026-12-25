@@ -35,5 +35,6 @@ App Store builds cannot ship loose dylibs, so the app links `libopenj9-runtime.a
 
 Applied in order by every script; iOS-only patches are guarded with `TARGET_OS_IPHONE`:
 - `jdk/0001` extra no-JIT platforms; `0002` iOS `libjava`/`libnet` fixes; `0003` strip `statfs`/`statvfs` (privacy manifest).
+- `jdk/0004` AES, GHASH, SHA-1/2, MD5, RSA and P-256/P-384/X25519 inner loops as native methods (`natives/shukan_crypto.c`, which `env.sh` copies into `libjava`). HotSpot has intrinsics for the same methods; interpreted they were 50 to 400 times slower. Step 50 compares them with the unmodified JDK (`tests/CryptoCompare.java`).
 - `openj9/0001` Xcode 27 `.cfi` label order; `0002` skip JIT compiler dir; `0003` built-in VM libs & `<app>/jre`.
 - `omr/0001` no core dumps; `0002` no `libproc.h`; `0003` `sys_icache_invalidate`; `0004` no JIT write-protect; `0005` built-in libs; `0006` strip `statfs`/`statvfs`.
