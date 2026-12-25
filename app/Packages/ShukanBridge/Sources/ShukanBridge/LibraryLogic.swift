@@ -87,6 +87,26 @@ public enum ChapterBatch {
         return chapters[(index + 1)...].map(\.chapter.url)
     }
 
+    /// What each row of a chapter list needs to know about `previousChapterURLs`, worked out once
+    /// for the whole list.
+    public struct Previous {
+        private let indices: [Int: Int]
+        private let count: Int
+        private let lastUnread: Int
+
+        public init(in chapters: [ChapterRow], progressByURL: [String: ChapterProgress]) {
+            indices = Dictionary(chapters.enumerated().map { ($0.element.position, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            count = chapters.count
+            lastUnread = chapters.lastIndex { progressByURL[$0.chapter.url]?.isRead != true } ?? -1
+        }
+
+        /// Whether chapters come before `row`, and whether all of them are read.
+        public func state(of row: ChapterRow) -> (exist: Bool, areRead: Bool) {
+            guard let index = indices[row.position], index + 1 < count else { return (false, false) }
+            return (true, lastUnread <= index)
+        }
+    }
+
     /// The primary action shown above a series' chapter list.
     public enum PrimaryAction: Equatable, Sendable {
         /// Never read before: opens the first (oldest) chapter.

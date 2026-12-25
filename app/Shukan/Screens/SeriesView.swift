@@ -474,6 +474,7 @@ struct SeriesView: View {
         }
         let sourceID = route.source.id.rawValue
         let seriesURL = route.manga.url
+        let previous = ChapterBatch.Previous(in: details.chapters, progressByURL: progressMap)
         let primaryAction = ChapterBatch.primaryAction(in: details.chapters, progressByURL: progressMap)
 
         Section {
@@ -525,9 +526,7 @@ struct SeriesView: View {
                     let progress = progressMap[row.chapter.url]
                     let isRead = progress?.isRead ?? false
                     let isBookmarked = progress?.isBookmarked ?? false
-                    let previousURLs = ChapterBatch.previousChapterURLs(from: row, in: details.chapters)
-                    let allPreviousRead = !previousURLs.isEmpty
-                        && previousURLs.allSatisfy { progressMap[$0]?.isRead == true }
+                    let (hasPrevious, allPreviousRead) = previous.state(of: row)
 
                     let download = downloads.item(series: route, chapter: row.chapter)
 
@@ -582,11 +581,11 @@ struct SeriesView: View {
                         }
                         Divider()
                         downloadMenuItems(row: row, item: download)
-                        if !previousURLs.isEmpty {
+                        if hasPrevious {
                             Divider()
                             Button {
                                 library.setRead(!allPreviousRead, sourceID: sourceID, seriesURL: seriesURL,
-                                                chapterURLs: previousURLs)
+                                                chapterURLs: ChapterBatch.previousChapterURLs(from: row, in: details.chapters))
                             } label: {
                                 Label(allPreviousRead ? "Mark Previous as Unread" : "Mark Previous as Read",
                                       systemImage: allPreviousRead ? "circle" : "checkmark.circle.badge.plus")

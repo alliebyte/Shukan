@@ -12,10 +12,13 @@ public struct DownloadedPages: PageImageProvider {
         folder = root.appending(path: id.uuidString, directoryHint: .isDirectory)
     }
 
-    private func file(_ index: Int) -> URL { folder.appending(path: "\(index).img") }
+    private func name(_ index: Int) -> String { "\(index).img" }
+    private func file(_ index: Int) -> URL { folder.appending(path: name(index)) }
 
     public func containsAll(_ count: Int) -> Bool {
-        count > 0 && (0..<count).allSatisfy { FileManager.default.fileExists(atPath: file($0).path) }
+        guard count > 0, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return false }
+        let files = Set(names)
+        return (0..<count).allSatisfy { files.contains(name($0)) }
     }
 
     public func remove() throws {
