@@ -25,6 +25,9 @@ final class CloudflareSolve: NSObject, WKNavigationDelegate, UIAdaptivePresentat
 
     private var webView: WKWebView?
     private var sheet: UINavigationController?
+    /// The sheet's title: the site of the page on screen, which may have led away from `host`. A long
+    /// name loses its start, because its end says whose site it is.
+    private let siteLabel = UILabel()
     private var timer: Timer?
     private var started = Date()
     private var finished = false
@@ -39,6 +42,9 @@ final class CloudflareSolve: NSObject, WKNavigationDelegate, UIAdaptivePresentat
         self.hidden = hidden
         self.timeout = timeout
         self.ended = ended
+        siteLabel.text = host
+        siteLabel.font = .preferredFont(forTextStyle: .headline)
+        siteLabel.lineBreakMode = .byTruncatingHead
     }
 
     func start() {
@@ -132,7 +138,7 @@ final class CloudflareSolve: NSObject, WKNavigationDelegate, UIAdaptivePresentat
         guard let webView, let presenter = WebBridge.presenter else { return }
         log("showing the sheet")
         let controller = UIViewController()
-        controller.title = host
+        controller.navigationItem.titleView = siteLabel
         controller.navigationItem.prompt = String(localized: "Complete the check to continue")
         controller.navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .cancel,
@@ -147,6 +153,12 @@ final class CloudflareSolve: NSObject, WKNavigationDelegate, UIAdaptivePresentat
         navigation.presentationController?.delegate = self
         sheet = navigation
         presenter.present(navigation, animated: true)
+    }
+
+    /// Only once a page is on screen: before that `url` may already name a site still loading.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        siteLabel.text = webView.url?.host
+        siteLabel.sizeToFit()
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
