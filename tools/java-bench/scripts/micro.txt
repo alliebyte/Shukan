@@ -1,0 +1,29 @@
+# Single kinds of work (host/src/bench/kotlin/shukan/bench/Micro.kt): each once to warm up, then counted.
+host-init	1	call	{"id":"b1","method":"host.init","args":{"dataDirectory":"@WORK@/data","persistentDirectory":"@WORK@/data","contractVersion":1}}
+*	1	java	shukan/bench/Micro sha256 @FIXTURES@
+sha256 x3	3	java	shukan/bench/Micro sha256 @FIXTURES@
+*	1	java	shukan/bench/Micro sha1 @FIXTURES@
+sha1 x3	3	java	shukan/bench/Micro sha1 @FIXTURES@
+*	1	java	shukan/bench/Micro md5 @FIXTURES@
+md5 x3	3	java	shukan/bench/Micro md5 @FIXTURES@
+*	1	java	shukan/bench/Micro hmac @FIXTURES@
+hmac x3	3	java	shukan/bench/Micro hmac @FIXTURES@
+*	1	java	shukan/bench/Micro aesCbc @FIXTURES@
+aesCbc x1	1	java	shukan/bench/Micro aesCbc @FIXTURES@
+*	1	java	shukan/bench/Micro aesGcm @FIXTURES@
+aesGcm x1	1	java	shukan/bench/Micro aesGcm @FIXTURES@
+*	1	java	shukan/bench/Micro gzip @FIXTURES@
+gzip x3	3	java	shukan/bench/Micro gzip @FIXTURES@
+*	1	java	shukan/bench/Micro regex @FIXTURES@
+regex x10	10	java	shukan/bench/Micro regex @FIXTURES@
+*	1	java	shukan/bench/Micro jsoup @FIXTURES@
+jsoup x10	10	java	shukan/bench/Micro jsoup @FIXTURES@
+*	1	java	shukan/bench/Micro json @FIXTURES@
+json x10	10	java	shukan/bench/Micro json @FIXTURES@
+*	1	java	shukan/bench/Micro strings @FIXTURES@
+strings x10	10	java	shukan/bench/Micro strings @FIXTURES@
+tls 1st	1	java	shukan/bench/Micro tls @FIXTURES@
+tls x5	5	java	shukan/bench/Micro tls @FIXTURES@
+*	1	java	shukan/bench/Micro tlsDownload @FIXTURES@
+tlsDownload x1	1	java	shukan/bench/Micro tlsDownload @FIXTURES@
+inspect x3	3	call	{"id":"b19","method":"extension.inspect","args":{"jar":"@ROOT@/build/bundled-extensions/komga/tachiyomi-all.komga-v1.6.76.jar"}}

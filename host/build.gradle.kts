@@ -75,6 +75,10 @@ sourceSets {
     create("testExtension") {
         compileClasspath += mainSources.output + mainSources.compileClasspath
     }
+    // An invented extension and single workloads for tools/java-bench/run.sh; never bundled.
+    create("bench") {
+        compileClasspath += mainSources.output + mainSources.compileClasspath
+    }
 }
 
 val unsignedTestExtensionJar =
