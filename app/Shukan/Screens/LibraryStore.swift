@@ -790,7 +790,7 @@ import SwiftUI
 
     // MARK: - M13: Descriptors for Sort, Filter & Search
 
-    struct SeriesKey: Hashable {
+    nonisolated struct SeriesKey: Hashable {
         let sourceID: String
         let seriesURL: String
     }
