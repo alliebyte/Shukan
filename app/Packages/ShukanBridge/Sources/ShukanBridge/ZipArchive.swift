@@ -38,9 +38,9 @@ public struct ZipArchive: Sendable {
         }
     }
 
-    /// The largest entry unpacked. A page image is a few megabytes; this only stops an archive
-    /// built to fill the storage.
-    static let maxEntrySize = 512 * 1024 * 1024
+    /// The largest entry unpacked, the same as the host's limit for a downloaded image. A page is a
+    /// few megabytes, a long strip some tens; this only stops an archive built to fill the storage.
+    static let maxEntrySize = 128 * 1024 * 1024
     private static let maxDirectorySize = 64 * 1024 * 1024
 
     public let url: URL
