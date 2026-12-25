@@ -40,6 +40,10 @@ App Store builds cannot ship loose dylibs, so the app links `libopenj9-runtime.a
 - **Collector:** the store check is written for `gencon`. With another policy or object layout the VM uses only `run()`.
 - **Self-test:** step 50 compares every kind of bytecode with the unmodified JDK (`tests/BytecodeCompare.java`), also with a heap so small that objects move all the time.
 
+## Idle Memory
+
+OpenJ9 keeps the heap it once needed, and on Apple systems even the parts it frees stay in the app's footprint. With `omr/0007` and `-XX:+IdleTuningGcOnIdle`, `System.gc()` returns them. The host calls it after a pause (`IdleMemory.kt`), the app when it goes to the background or gets a memory warning (`HostRuntime.swift`).
+
 ## Class Cache
 
 The app bundles an OpenJ9 shared class cache: the classes that start-up, the host and extensions usually need, already parsed. The VM maps it read-only, so those classes cost no jar reading, unzipping or parsing, and their memory is clean file pages.
@@ -54,5 +58,5 @@ The app bundles an OpenJ9 shared class cache: the classes that start-up, the hos
 Applied in order by every script; iOS-only patches are guarded with `TARGET_OS_IPHONE`:
 - `jdk/0001` extra no-JIT platforms; `0002` iOS `libjava`/`libnet` fixes; `0003` strip `statfs`/`statvfs` (privacy manifest).
 - `jdk/0004` AES, GHASH, SHA-1/2, MD5, RSA and P-256/P-384/X25519 inner loops as native methods (`natives/shukan_crypto.c`, which `env.sh` copies into `libjava`). HotSpot has intrinsics for the same methods; interpreted they were 50 to 400 times slower. Step 50 compares them with the unmodified JDK (`tests/CryptoCompare.java`).
-- `openj9/0001` Xcode 27 `.cfi` label order; `0002` skip JIT compiler dir; `0003` built-in VM libs & `<app>/jre`; `0004` no search for memory below 4 GB at start-up; `0005` a class cache that may move with the app's folder; `0006` a loop of its own for the common bytecodes.
-- `omr/0001` no core dumps; `0002` no `libproc.h`; `0003` `sys_icache_invalidate`; `0004` no JIT write-protect; `0005` built-in libs; `0006` strip `statfs`/`statvfs`.
+- `openj9/0001` Xcode 27 `.cfi` label order; `0002` skip JIT compiler dir; `0003` built-in VM libs & `<app>/jre`; `0004` no search for memory below 4 GB at start-up; `0005` a class cache that may move with the app's folder; `0006` a loop of its own for the common bytecodes; `0007` accept `-XX:+IdleTuningGcOnIdle`.
+- `omr/0001` no core dumps; `0002` no `libproc.h`; `0003` `sys_icache_invalidate`; `0004` no JIT write-protect; `0005` built-in libs; `0006` strip `statfs`/`statvfs`; `0007` really give free heap memory back to the system.

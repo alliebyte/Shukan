@@ -18,6 +18,7 @@ import shukan.host.bridge.CallState
 import shukan.host.bridge.Dispatcher
 import shukan.host.bridge.HostState
 import shukan.host.bridge.HostThreads
+import shukan.host.bridge.IdleMemory
 import shukan.host.bridge.describeFailure
 import java.io.File
 
@@ -128,6 +129,7 @@ object Bridge {
                         answer
                     } finally {
                         HostState.calls.remove(requestId, state)
+                        IdleMemory.callEnded()
                     }
                 JsonObject(mapOf("ok" to result))
             } catch (t: Throwable) {

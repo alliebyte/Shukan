@@ -46,7 +46,7 @@ mkdir -p "$BYTECODES"
 "$BOOT_JDK/bin/javac" --release 17 -Xlint:all -d "$BYTECODES" "$RUNTIME_DIR/tests/BytecodeCompare.java"
 "$BOOT_JDK/bin/java" -cp "$BYTECODES" BytecodeCompare > "$BYTECODES/expected.txt"
 # Once like the app, and once with little memory, so that objects move all the time.
-for memory in -Xmx512m "-Xmn1m -Xmx40m"; do
+for memory in "-Xmx512m -Xgcthreads1 -XX:+IdleTuningGcOnIdle" "-Xmn1m -Xmx40m"; do
     # shellcheck disable=SC2086
     "$HOST_JAVA" -Xdump:none $memory -cp "$BYTECODES" BytecodeCompare > "$BYTECODES/actual.txt"
     diff "$BYTECODES/expected.txt" "$BYTECODES/actual.txt"

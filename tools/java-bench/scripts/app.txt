@@ -17,4 +17,4 @@ image 1st	1	call	{"id":"b14","method":"source.pageImage","args":{"sourceId":"144
 image x10	10	call	{"id":"b15","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?n=1"},"destination":"@WORK@/page.jpg"}}
 image shuffled 1st	1	call	{"id":"b16","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?shuffled=1"},"destination":"@WORK@/page.jpg"}}
 image shuffled x5	5	call	{"id":"b17","method":"source.pageImage","args":{"sourceId":"1441373392861797173","page":{"index":0,"imageUrl":"http://127.0.0.1:18794/page.jpg?shuffled=1"},"destination":"@WORK@/page.jpg"}}
-idle 3 s	3000	sleep	
+idle 4 s	4000	sleep	

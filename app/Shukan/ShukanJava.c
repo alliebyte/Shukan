@@ -7,6 +7,7 @@
 #include "Natives/ShukanNatives.h"
 
 #include <jni.h>
+#include <malloc/malloc.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -193,6 +194,7 @@ static void *javaThread(void *unused)
 	OPTION("-Xrs");                /* leave signal handling to iOS where possible */
 	OPTION("-Xmx512m");
 	OPTION("-Xgcthreads1");        /* more threads only cost memory and CPU time with heaps this small */
+	OPTION("-XX:+IdleTuningGcOnIdle"); /* System.gc() gives free memory back; the host calls it when idle */
 #undef OPTION
 
 	arguments.version = JNI_VERSION_1_8;
@@ -263,6 +265,25 @@ static int runOnJavaThread(JavaJob job)
 	pthread_mutex_unlock(&jobs.jobLock);
 	pthread_mutex_unlock(&jobs.callerLock);
 	return 0;
+}
+
+static void collectGarbage(JNIEnv *env)
+{
+	jclass system = (*env)->FindClass(env, "java/lang/System");
+	jmethodID gc = (NULL != system) ? (*env)->GetStaticMethodID(env, system, "gc", "()V") : NULL;
+
+	if (NULL != gc) {
+		(*env)->CallStaticVoidMethod(env, system, gc);
+	}
+	(*env)->ExceptionClear(env);
+	(*env)->DeleteLocalRef(env, system);
+}
+
+void shukan_java_release_memory(void)
+{
+	if (0 == runOnJavaThread(collectGarbage)) {
+		malloc_zone_pressure_relief(NULL, 0);
+	}
 }
 
 

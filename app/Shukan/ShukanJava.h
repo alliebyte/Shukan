@@ -56,6 +56,10 @@ int shukan_java_run_static(const char *className, const char *methodName, const 
 /// not be made (the VM is not running, for example).
 int shukan_java_call(const char *request, int control, char **response);
 
+/// Collects the VM's garbage and gives the free memory back to the system. Blocks for some
+/// milliseconds, so call it off the main thread. Does nothing while the VM is not running.
+void shukan_java_release_memory(void);
+
 /// Releases a response returned by `shukan_java_call`.
 void shukan_java_free(char *text);
 
